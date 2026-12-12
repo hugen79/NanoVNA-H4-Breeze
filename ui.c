@@ -2870,14 +2870,95 @@ static void grid_fill(int x, int y, int w, int h, pixel_t color) {
   lcd_fill(x, y, w, h);
 }
 
-// Draw using the existing variable-width font and LCD buffer.
-static void grid_text(int center, int y, const char *text, int scale,
-                      pixel_t fg, pixel_t bg) {
-  int w = 0;
-  for (const char *c = text; *c; ++c) w += FONT_GET_WIDTH((uint8_t)*c);
-  foreground_color = fg;
-  background_color = bg;
-  lcd_drawstring_size(text, center - w * scale / 2, y, scale);
+// UI 0.2.1: proportional 4-bit antialiased glyphs, generated offline.
+#include "fonts/h4_smooth_generated.h"
+
+static const aa_glyph_t *aa_glyph(const aa_font_t *font, unsigned ch) {
+  if (ch < 22 || ch > 126) ch = '?';
+  return &font->glyph[ch-22];
+}
+
+// RGB565 is byte-swapped in the original LCD driver; blend in native RGB565.
+static pixel_t aa_mix(pixel_t fg, pixel_t bg, unsigned a) {
+  unsigned f = ((fg & 255u)<<8) | (fg>>8);
+  unsigned b = ((bg & 255u)<<8) | (bg>>8);
+  unsigned r = (((f>>11)*a + (b>>11)*(15-a) + 7)/15)<<11;
+  unsigned g = ((((f>>5)&63)*a + ((b>>5)&63)*(15-a) + 7)/15)<<5;
+  unsigned v = r | g | (((f&31)*a + (b&31)*(15-a) + 7)/15);
+  return (pixel_t)((v>>8) | ((v&255u)<<8));
+}
+
+static void aa_palette(pixel_t *palette, pixel_t fg, pixel_t bg) {
+  for (unsigned i=0; i<16; ++i) palette[i]=aa_mix(fg,bg,i);
+}
+
+static int aa_draw_glyph(const aa_font_t *font, unsigned ch, int x, int y,
+                         const pixel_t *palette) {
+  const aa_glyph_t *g=aa_glyph(font,ch);
+  unsigned w=g->width, h=font->height, count=w*h;
+  if (x<0 || y<0 || x+(int)w>LCD_WIDTH || y+(int)h>LCD_HEIGHT ||
+      count>SPI_BUFFER_SIZE || !count) return w;
+  const uint8_t *src=font->data+g->offset;
+  lcd_bulk_finish();
+  unsigned n=0;
+  while (n<count) {
+    unsigned code=*src++, run=(code>>4)+1;
+    if (run>count-n) return w;
+    pixel_t color=palette[code&15];
+    while (run--) spi_buffer[n++]=color;
+  }
+  lcd_bulk(x,y,w,h);
+  return w;
+}
+
+static int aa_line_width(const aa_font_t *font, const unsigned char *p,
+                         const unsigned char *end) {
+  int w=0;
+  while (p<end) {
+    unsigned ch=*p++;
+    if (ch<9) { if (p<end) ++p; continue; }
+    w+=aa_glyph(font,ch)->width;
+  }
+  return w;
+}
+
+static int aa_width(const aa_font_t *font, const char *text) {
+  const unsigned char *p=(const unsigned char *)text;
+  const unsigned char *end=p;
+  while (*end) ++end;
+  return aa_line_width(font,p,end);
+}
+
+static void aa_line(const aa_font_t *font, const unsigned char *p,
+                    const unsigned char *end, int x, int y, int right,
+                    pixel_t *fg, pixel_t bg) {
+  pixel_t palette[16];
+  aa_palette(palette,*fg,bg);
+  while (p<end) {
+    unsigned ch=*p++;
+    if (ch<9) {
+      if (p<end) {
+        unsigned color=*p++;
+        if (ch==2) {
+          *fg=color==LCD_LINK_COLOR ? GRID_HIGHLIGHT : GRID_TEXT;
+          aa_palette(palette,*fg,bg);
+        }
+      }
+      continue;
+    }
+    if (x+aa_glyph(font,ch)->width>right) break;
+    x+=aa_draw_glyph(font,ch,x,y,palette);
+  }
+}
+
+static void grid_text(int center, int mid_y, const char *text,
+                      const aa_font_t *font, int width, pixel_t fg, pixel_t bg) {
+  if (aa_width(font,text)>width) font=&aa_font_13;
+  const unsigned char *p=(const unsigned char *)text, *end=p;
+  while (*end) ++end;
+  int w=aa_line_width(font,p,end);
+  if (w>width) w=width;
+  aa_line(font,p,end,center-w/2,mid_y-font->height/2,center-width/2+width,&fg,bg);
 }
 
 static void grid_draw(uint32_t mask) {
@@ -2892,15 +2973,14 @@ static void grid_draw(uint32_t mask) {
     foreground_color = i == 3 ? GRID_GREEN : GRID_HIGHLIGHT;
     background_color = bg;
     lcd_blitBitmap(x + (GRID_W-32)/2, y+8, 32, 24, grid_icons[i]);
-    // Use 1x for long titles; the 2x font is too wide for CALIBRATION etc.
-    const char *label = menu_top[i].label;
-    int w = 0;
-    for (const char *c = label; *c; ++c) w += FONT_GET_WIDTH((uint8_t)*c);
-    int scale = w*2 <= GRID_W-12 ? 2 : 1;
-    grid_text(x+GRID_W/2, y+39+(2-scale)*5, label, scale, GRID_TEXT, bg);
+    static const char * const titles[GRID_COUNT] = {
+      "Frequency", "Display", "Markers", "Calibration", "Measurement",
+      "Files", "Sweep", "Settings", "Back to plot"
+    };
+    grid_text(x+GRID_W/2,y+50,titles[i],&aa_font_17,GRID_W-12,GRID_TEXT,bg);
     const char *subtitle = grid_subtitle[i];
     if (i == 6) subtitle = (sweep_mode & SWEEP_ENABLE) ? "Running / BW / Power" : "Paused / BW / Power";
-    grid_text(x+GRID_W/2, y+67, subtitle, 1, GRID_SECONDARY, bg);
+    grid_text(x+GRID_W/2,y+72,subtitle,&aa_font_13,GRID_W-12,GRID_SECONDARY,bg);
   }
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
 }
@@ -2989,56 +3069,36 @@ static const char *sub_title(void) {
   return "MEASUREMENT / OPTIONS";
 }
 
-// Skip the original LCD inline color escapes when measuring glyphs.
-// Translate link-color to a readable light blue on the dark background.
-static int sub_line_width(const unsigned char *p, const unsigned char *end) {
-  int w=0;
-  while (p<end) {
-    unsigned ch=*p++;
-    if (ch<9) { if (p<end) ++p; continue; }
-    if (ch<FONT_START_CHAR || ch>0x7e) ch='?';
-    w+=FONT_GET_WIDTH(ch);
-  }
-  return w;
-}
-
+// Pick a real-size font; never magnify a bitmap. Preserve color escapes.
 static void sub_label(sub_rect_t r, const char *text, int left, int right, pixel_t bg) {
   const unsigned char *p=(const unsigned char *)text;
-  int lines=get_lines_count(text), maxw=0;
-  const unsigned char *q=p;
-  while (*q) {
-    const unsigned char *end=q;
-    while (*end && *end!='\n') ++end;
-    int w=sub_line_width(q,end);
-    if (w>maxw) maxw=w;
-    q=*end ? end+1 : end;
+  int lines=get_lines_count(text), width=right-left;
+  const aa_font_t *font=&aa_font_17;
+  for (int attempt=0; attempt<2; ++attempt) {
+    int maxw=0;
+    const unsigned char *q=p;
+    while (*q) {
+      const unsigned char *end=q;
+      while (*end && *end!='\n') ++end;
+      int w=aa_line_width(font,q,end);
+      if (w>maxw) maxw=w;
+      q=*end ? end+1 : end;
+    }
+    if (maxw<=width && lines*(font->height+2)-2<=r.h-6) break;
+    font=&aa_font_13;
   }
-  int width=right-left;
-  int scale=(maxw*2<=width && lines*FONT_STR_HEIGHT*2<=r.h-8) ? 2 : 1;
-  int y=r.y+(r.h-lines*FONT_STR_HEIGHT*scale)/2;
+  int step=font->height+2;
+  int y=r.y+(r.h-(lines*step-2))/2;
+  if (y<r.y+3) y=r.y+3;
   pixel_t fg=GRID_TEXT;
-  while (*p && y+FONT_GET_HEIGHT*scale<=r.y+r.h-2) {
+  while (*p && y+font->height<=r.y+r.h-2) {
     const unsigned char *end=p;
     while (*end && *end!='\n') ++end;
-    int w=sub_line_width(p,end)*scale;
+    int w=aa_line_width(font,p,end);
     int x=left+(w<width ? (width-w)/2 : 0);
-    while (p<end) {
-      unsigned ch=*p++;
-      if (ch<9) {
-        if (p<end) {
-          unsigned color=*p++;
-          if (ch==2) fg=color==LCD_LINK_COLOR ? GRID_HIGHLIGHT : GRID_TEXT;
-        }
-        continue;
-      }
-      if (ch<FONT_START_CHAR || ch>0x7e) ch='?';
-      int cw=FONT_GET_WIDTH(ch)*scale;
-      if (x+cw>right) {p=end; break;}
-      foreground_color=fg; background_color=bg;
-      x+=lcd_drawchar_size(ch,x,y,scale);
-    }
-    if (*p=='\n') ++p;
-    y+=FONT_STR_HEIGHT*scale;
+    aa_line(font,p,end,x,y,right,&fg,bg);
+    p=*end ? end+1 : end;
+    y+=step;
   }
 }
 
@@ -3097,16 +3157,18 @@ static void menu_draw(uint32_t mask) {
     grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
     grid_fill(0,2,LCD_WIDTH,34,GRID_HEADER);
     if (menu_is_grid()) {
-      grid_text(103,8,"MAIN MENU",2,GRID_TEXT,GRID_HEADER);
-      grid_text(426,14,"H4-ZK UI 0.2",1,GRID_SECONDARY,GRID_HEADER);
+      grid_text(103,19,"Main menu",&aa_font_22,190,GRID_TEXT,GRID_HEADER);
+      grid_text(410,19,"H4-ZK UI 0.2.1",&aa_font_13,130,GRID_SECONDARY,GRID_HEADER);
     } else {
       const char *title=sub_title();
-      int w=0;
-      for (const char *c=title; *c; ++c) w+=FONT_GET_WIDTH((uint8_t)*c);
-      int scale=w*2<=SUB_PLOT_X-16 ? 2 : 1;
-      grid_text(8+w*scale/2, (36-FONT_GET_HEIGHT*scale)/2,title,scale,GRID_TEXT,GRID_HEADER);
+      const aa_font_t *font=&aa_font_22;
+      int w=aa_width(font,title);
+      if (w>SUB_PLOT_X-16) {font=&aa_font_17; w=aa_width(font,title);}
+      if (w>SUB_PLOT_X-16) {font=&aa_font_13; w=aa_width(font,title);}
+      if (w>SUB_PLOT_X-16) w=SUB_PLOT_X-16;
+      grid_text(8+w/2,19,title,font,w,GRID_TEXT,GRID_HEADER);
       grid_fill(SUB_PLOT_X,SUB_PLOT_Y,SUB_PLOT_W,SUB_PLOT_H,GRID_EXIT);
-      grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+8,"PLOT",1,GRID_TEXT,GRID_EXIT);
+      grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+SUB_PLOT_H/2,"PLOT",&aa_font_13,SUB_PLOT_W-8,GRID_TEXT,GRID_EXIT);
     }
     mask=(uint32_t)-1;
   }
