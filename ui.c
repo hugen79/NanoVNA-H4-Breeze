@@ -24,6 +24,7 @@
 #include "chprintf.h"
 #include <string.h>
 #include "si5351.h"
+#include "bands.h"
 
 // Use size optimization (UI not need fast speed, better have smallest size)
 #pragma GCC optimize ("Os")
@@ -141,6 +142,9 @@ enum {
   KM_BIN_NAME,
 #endif
 #endif
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+  KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP,
+#endif
   KM_NONE
 };
 
@@ -189,6 +193,8 @@ static uint8_t keyboard_temp;           // Use for custom keyboard processing
 static uint8_t menu_current_level = 0;
 #if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
 #define H4_GRID_MENU 1
+// Temporary developer shortcut: tap top center to capture the current LCD.
+#define H4_DEBUG_SCREENSHOT 1
 static bool grid_menu_visible = false;
 #endif
 static int8_t  selection = -1;
@@ -458,7 +464,7 @@ static void touch_init(void){
 // Main software touch function, should:
 // set last_touch_x and last_touch_x
 // return touch status
-static int touch_check(void) {
+static int touch_check_raw(void) {
   touch_stop_watchdog();
 
   int stat = touch_status();
@@ -492,8 +498,34 @@ static int touch_check(void) {
 //*******************************************************************************
 //                           UI functions
 //*******************************************************************************
+#ifdef H4_DEBUG_SCREENSHOT
+static void touch_position(int *x, int *y);
+static void h4_capture_screen(void);
+#endif
+
+// Intercept only a new press, before dispatch to plot/menu/keypad/browser.
+// Raw release waits and touch calibration deliberately bypass the shortcut.
+static int touch_check(void) {
+  int status = touch_check_raw();
+#ifdef H4_DEBUG_SCREENSHOT
+  if (status == EVT_TOUCH_PRESSED) {
+    int x, y;
+    touch_position(&x, &y);
+    if (x >= LCD_WIDTH/2-24 && x < LCD_WIDTH/2+24 && y < 28) {
+      do {
+        chThdSleepMilliseconds(10);
+        status = touch_check_raw();
+      } while (status == EVT_TOUCH_PRESSED || status == EVT_TOUCH_DOWN);
+      h4_capture_screen();
+      return EVT_TOUCH_NONE;  // never forward this tap to the active screen
+    }
+  }
+#endif
+  return status;
+}
+
 static inline void touch_wait_release(void) {
-  while (touch_check() != EVT_TOUCH_RELEASED)
+  while (touch_check_raw() != EVT_TOUCH_RELEASED)
     ;
 }
 
@@ -539,6 +571,18 @@ void ui_message_box(const char *header, const char *text, uint32_t delay) {
     request_to_redraw(REDRAW_AREA);
   }
 
+#ifdef H4_DEBUG_SCREENSHOT
+  // Keep the shortcut active in timed notifications as well.
+  if (delay != 0) {
+    while (delay) {
+      uint32_t slice = delay > 50 ? 50 : delay;
+      chThdSleepMilliseconds(slice);
+      (void)touch_check();
+      delay -= slice;
+    }
+    return;
+  }
+#endif
   do {
     chThdSleepMilliseconds(delay == 0 ? 50 : delay);
   } while (delay == 0 && btn_check() != EVT_BUTTON_SINGLE_CLICK && touch_check() != EVT_TOUCH_PRESSED);
@@ -610,7 +654,7 @@ void ui_touch_draw_test(void) {
         lcd_line(x0, y0, x1, y1);
         x0 = x1;
         y0 = y1;
-      } while (touch_check() != EVT_TOUCH_RELEASED);
+      } while (touch_check_raw() != EVT_TOUCH_RELEASED);
     }
   }
 }
@@ -1397,6 +1441,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_brightness_acb) {
   lcd_printf(LCD_WIDTH/2-FONT_STR_WIDTH(8), LCD_HEIGHT/2-13, "BRIGHTNESS %3d%% ", value);
   lcd_printf(LCD_WIDTH/2-FONT_STR_WIDTH(11), LCD_HEIGHT/2+2, S_LARROW " USE LEVELER BUTTON " S_RARROW);
   while (TRUE) {
+#ifdef H4_DEBUG_SCREENSHOT
+    (void)touch_check();
+#endif
     uint16_t status = btn_check();
     if (status & (EVT_UP|EVT_DOWN)) {
       do {
@@ -1584,6 +1631,59 @@ static FILE_SAVE_CALLBACK(save_bmp) {
   }
   return res;
 }
+
+#ifdef H4_DEBUG_SCREENSHOT
+// Save the LCD exactly as displayed. Unlike ui_save_file(), this must not
+// leave the active UI mode, draw a progress line, or change sweep state.
+// FatFs objects share the end of spi_buffer; LCD readback uses its beginning.
+_Static_assert(LCD_WIDTH * 3 + sizeof(FATFS) + sizeof(FIL) <= sizeof(spi_buffer),
+               "Screenshot row overlaps FatFs work area");
+
+static FRESULT h4_write_screen_bmp(void) {
+  UINT written;
+  FRESULT res = f_write(fs_file, bmp_header_v4, sizeof(bmp_header_v4), &written);
+  if (res == FR_OK && written != sizeof(bmp_header_v4)) res = FR_DISK_ERR;
+  for (int y = LCD_HEIGHT - 1; y >= 0 && res == FR_OK; --y) {
+    lcd_read_memory(0, y, LCD_WIDTH, 1, (uint16_t *)spi_buffer);
+    swap_bytes((uint16_t *)spi_buffer, LCD_WIDTH);
+    res = f_write(fs_file, spi_buffer, LCD_WIDTH * sizeof(uint16_t), &written);
+    if (res == FR_OK && written != LCD_WIDTH * sizeof(uint16_t)) res = FR_DISK_ERR;
+  }
+  return res;
+}
+
+static void h4_capture_screen(void) {
+  // 8.3-compatible names, case-insensitive FAT collision protection.
+  // Find the first unused name even after a power cycle or card replacement.
+  char name[14];  // /img99999.bmp + NUL
+  unsigned number;
+  lcd_bulk_finish();
+  FRESULT res = f_mount(fs_volume, "", 1);
+  if (res == FR_OK) {
+    for (number = 1; number <= 99999u; ++number) {
+      plot_printf(name, sizeof(name), "/img%02u.bmp", number);
+      res = f_open(fs_file, name, FA_CREATE_NEW | FA_WRITE);
+      if (res != FR_EXIST) break;
+    }
+    if (res == FR_OK) {
+      res = h4_write_screen_bmp();
+      FRESULT closed = f_close(fs_file);
+      if (res == FR_OK) res = closed;
+      if (res != FR_OK) (void)f_unlink(name);  // discard incomplete image only
+    }
+  }
+  // Brief green/red feedback AFTER the capture. Restore the exact old pixels.
+  // There is no open file now, and the same SPI buffer is available again.
+  pixel_t old_bg = background_color;
+  int x = LCD_WIDTH/2-5, y = 3;
+  lcd_read_memory(x, y, 10, 10, (uint16_t *)spi_buffer);
+  background_color = res == FR_OK ? RGB565(70,210,110) : RGB565(240,55,55);
+  lcd_fill(x, y, 10, 10);
+  chThdSleepMilliseconds(180);
+  lcd_bulk(x, y, 10, 10);
+  background_color = old_bg;
+}
+#endif
 
 static FILE_LOAD_CALLBACK(load_bmp) {
   (void)format;
@@ -2248,6 +2348,228 @@ const menuitem_t menu_sweep_points[] = {
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
+#ifdef H4_GRID_MENU
+// Band range editor. All changes remain in the draft until Apply.
+static h4_band_t band_sd[H4_BAND_MAX];
+static const h4_band_t *band_table=h4_default_bands;
+static unsigned band_count;
+static enum { BAND_DEFAULT, BAND_SD, BAND_INVALID } band_source;
+static uint32_t band_mask;
+static h4_range_t band_draft;
+static unsigned band_expansion=30;
+static bool band_per_band=true, band_multi=false, band_manual=true, band_quick=true;
+static bool band_applied, band_input_error;
+static h4_range_t band_last;
+static uint32_t band_last_mask;
+static unsigned band_last_expansion=30;
+static bool band_last_per_band=true, band_last_multi, band_last_manual=true;
+static unsigned band_page;
+static menuitem_t band_picker[13];
+static const menuitem_t menu_band_range[];
+
+// Use the original FatFs workspace; do not draw LCD pixels while it is open.
+static void band_reload(void) {
+  band_table=h4_default_bands;
+  band_count=h4_default_band_count;
+  band_source=BAND_DEFAULT;
+  unsigned count=0, len=0;
+  bool ok=true;
+  char line[H4_BAND_LINE];
+  lcd_bulk_finish();
+  if (f_mount(fs_volume,"",1)!=FR_OK) {f_mount(NULL,"",0); return;}
+  FRESULT res=f_open(fs_file,"bands.ini",FA_OPEN_EXISTING|FA_READ);
+  if (res!=FR_OK) {
+    if (res!=FR_NO_FILE && res!=FR_NO_PATH) band_source=BAND_INVALID;
+    f_mount(NULL,"",0);
+    return;
+  }
+  // Read small chunks into the beginning of spi_buffer, away from FIL/FATFS.
+  char *buf=(char *)spi_buffer;
+  while (ok) {
+    UINT nr=0;
+    res=f_read(fs_file,buf,128,&nr);
+    if (res!=FR_OK) {ok=false; break;}
+    for (unsigned i=0;i<nr && ok;++i) {
+      unsigned char c=(unsigned char)buf[i];
+      if (c=='\n') {
+        line[len]=0;
+        h4_band_t row;
+        int r=h4_band_parse(line,&row);
+        if (r<0 || (r>0 && (row.start<FREQUENCY_MIN || row.stop>FREQUENCY_MAX ||
+            !h4_band_append(band_sd,&count,&row)))) ok=false;
+        len=0;
+      } else if (!c || len>=sizeof(line)-1) ok=false;
+      else line[len++]=(char)c;
+    }
+    if (!nr) break;
+  }
+  if (ok && len) {
+    line[len]=0;
+    h4_band_t row;
+    int r=h4_band_parse(line,&row);
+    if (r<0 || (r>0 && (row.start<FREQUENCY_MIN || row.stop>FREQUENCY_MAX ||
+        !h4_band_append(band_sd,&count,&row)))) ok=false;
+  }
+  if (f_close(fs_file)!=FR_OK) ok=false;
+  f_mount(NULL,"",0);
+  if (ok && count) {
+    band_table=band_sd; band_count=count; band_source=BAND_SD;
+  } else band_source=BAND_INVALID;
+}
+
+static bool band_auto_range(void) {
+  h4_range_t r;
+  if (!h4_band_range(band_table,band_count,band_mask,band_expansion,band_per_band,
+                     FREQUENCY_MIN,FREQUENCY_MAX,&r)) return false;
+  band_draft=r; band_manual=false; return true;
+}
+static bool band_valid_range(void) {
+  return band_draft.start>=FREQUENCY_MIN && band_draft.stop<=FREQUENCY_MAX &&
+         band_draft.start<band_draft.stop;
+}
+static bool band_outside_cal(void) {
+  return (cal_status&CALSTAT_APPLY) &&
+         (band_draft.start<cal_frequency0 || band_draft.stop>cal_frequency1);
+}
+static unsigned band_selected_count(void) {
+  unsigned n=0;
+  for (uint32_t m=band_mask;m;m&=m-1) ++n;
+  return n;
+}
+static void band_sync_plot(void) {
+  band_draft=(h4_range_t){get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP)};
+  band_mask=0; band_manual=true;
+  // Prefer an exact preset if the plot has not already been set by the editor.
+  for (unsigned i=0;i<band_count;++i) {
+    if (band_draft.start==band_table[i].start && band_draft.stop==band_table[i].stop) {
+      band_mask=UINT32_C(1)<<i; break;
+    }
+  }
+}
+static UI_FUNCTION_CALLBACK(menu_band_open_cb) {
+  (void)data;
+  if (!band_count) band_reload();
+  band_input_error=false;
+  band_expansion=band_last_expansion;
+  band_per_band=band_last_per_band;
+  band_multi=band_last_multi;
+  if (!band_applied || band_last.start!=get_sweep_frequency(ST_START) ||
+                       band_last.stop!=get_sweep_frequency(ST_STOP)) band_sync_plot();
+  else {
+    band_draft=band_last;
+    band_mask=band_last_mask;
+    band_manual=band_last_manual;
+  }
+  menu_push_submenu(menu_band_range);
+}
+
+static void band_build_picker(void);
+static UI_FUNCTION_ADV_CALLBACK(menu_band_item_acb) {
+  if (data>=band_count) return;
+  uint32_t bit=UINT32_C(1)<<data;
+  if (b) {
+    b->icon=(band_mask&bit)?BUTTON_ICON_CHECK:BUTTON_ICON_NOCHECK;
+    // Do not feed user-provided strings to printf as format strings.
+    plot_printf(b->label,sizeof(b->label),"%s",band_table[data].name);
+    return;
+  }
+  if (band_multi) band_mask^=bit; else band_mask=bit;
+  band_input_error=false;
+  if (!band_auto_range()) band_manual=true;
+}
+static UI_FUNCTION_CALLBACK(menu_band_page_cb) {
+  if (data==0 && band_page) --band_page;
+  if (data==1) ++band_page;
+  if (data==2) {band_quick=!band_quick; band_page=0;}
+  band_build_picker();
+  menu_set_submenu(band_picker);
+}
+static void band_build_picker(void) {
+  unsigned visible=0, n=0;
+  for (unsigned i=0;i<band_count;++i)
+    if (!band_quick || band_table[i].quick) ++visible;
+  if (!visible) {band_quick=false; visible=band_count;}
+  if (band_page*9>=visible) band_page=visible?(visible-1)/9:0;
+  unsigned skip=band_page*9;
+  for (unsigned i=0;i<band_count && n<9;++i) {
+    if (band_quick && !band_table[i].quick) continue;
+    if (skip) {--skip; continue;}
+    band_picker[n++]=(menuitem_t){MT_ADV_CALLBACK,i,"Band",menu_band_item_acb};
+  }
+  if (band_page) band_picker[n++]=(menuitem_t){MT_CALLBACK,0,"Prev page",menu_band_page_cb};
+  if ((band_page+1)*9<visible) band_picker[n++]=(menuitem_t){MT_CALLBACK,1,"Next page",menu_band_page_cb};
+  band_picker[n++]=(menuitem_t){MT_CALLBACK,2,band_quick?"All bands":"Quick bands",menu_band_page_cb};
+  band_picker[n++]=(menuitem_t){MT_NEXT,0,NULL,menu_back};
+}
+// 9 entries + two page controls + filter + sentinel = 13 array elements.
+static UI_FUNCTION_ADV_CALLBACK(menu_band_select_acb) {
+  (void)data;
+  if (b) {
+    unsigned n=band_selected_count();
+    if (n==1) {
+      for (unsigned i=0;i<band_count;++i) if (band_mask&(UINT32_C(1)<<i)) {
+        plot_printf(b->label,sizeof(b->label),"Bands\n%s",band_table[i].name); break;
+      }
+    } else plot_printf(b->label,sizeof(b->label),"Bands\n%u selected",n);
+    return;
+  }
+  band_page=0; band_build_picker(); menu_push_submenu(band_picker);
+}
+static UI_FUNCTION_ADV_CALLBACK(menu_band_mode_acb) {
+  if (b) {
+    plot_printf(b->label,sizeof(b->label),"%s",data?(band_per_band?"Per-band expansion":"Total expansion"):
+                (band_multi?"Multi band":"Single band"));
+    return;
+  }
+  band_input_error=false;
+  if (data) band_per_band=!band_per_band;
+  else {
+    band_multi=!band_multi;
+    if (!band_multi && band_mask) band_mask&=0u-band_mask;
+  }
+  // Keep manually edited bounds until explicitly choosing a preset or Reset.
+  if (!band_manual) band_auto_range();
+}
+static UI_FUNCTION_ADV_CALLBACK(menu_band_control_acb) {
+  if (b) {
+    if (data==0) plot_printf(b->label,sizeof(b->label),"Reset range\n%s",band_manual?"Custom":"Auto");
+    else if (data==1) {
+      const char *status=band_input_error?"Invalid input":!band_valid_range()?"Invalid range":band_outside_cal()?"Cal will turn off":
+           !(cal_status&CALSTAT_APPLY)?"Uncalibrated":cal_power!=current_props._power?"Cal power differs":
+           band_draft.start==cal_frequency0 && band_draft.stop==cal_frequency1 && sweep_points==cal_sweep_points?"Cal exact":"Cal interpolated";
+      plot_printf(b->label,sizeof(b->label),"Apply\n%s",status);
+    } else plot_printf(b->label,sizeof(b->label),"Reload bands\n%s",band_source==BAND_SD?"microSD":band_source==BAND_INVALID?"Invalid - defaults":"Built-in");
+    return;
+  }
+  if (data==0) {band_input_error=false; if (!band_auto_range()) band_sync_plot();}
+  else if (data==1) {
+    if (band_input_error || !band_valid_range()) return;
+    // Never silently extrapolate calibration beyond its measured frequency range.
+    // Re-enable explicitly in the existing Calibration menu when appropriate.
+    if (band_outside_cal()) cal_status&=~CALSTAT_APPLY;
+    set_sweep_range(band_draft.start,band_draft.stop);
+    band_last=band_draft; band_applied=true;
+    band_last_mask=band_mask; band_last_expansion=band_expansion;
+    band_last_per_band=band_per_band; band_last_multi=band_multi; band_last_manual=band_manual;
+    ui_mode_normal();
+  } else {
+    band_reload(); band_sync_plot(); band_applied=false; band_input_error=false;
+  }
+}
+static const menuitem_t menu_band_range[]={
+  {MT_ADV_CALLBACK,0,"Bands",menu_band_select_acb},
+  {MT_ADV_CALLBACK,0,"Mode",menu_band_mode_acb},
+  {MT_ADV_CALLBACK,KM_BAND_EXPANSION,"Expansion",menu_keyboard_acb},
+  {MT_ADV_CALLBACK,1,"Expansion type",menu_band_mode_acb},
+  {MT_ADV_CALLBACK,KM_BAND_START,"Start",menu_keyboard_acb},
+  {MT_ADV_CALLBACK,KM_BAND_STOP,"Stop",menu_keyboard_acb},
+  {MT_ADV_CALLBACK,0,"Reset range",menu_band_control_acb},
+  {MT_ADV_CALLBACK,1,"Apply",menu_band_control_acb},
+  {MT_ADV_CALLBACK,2,"Reload bands",menu_band_control_acb},
+  {MT_NEXT,0,NULL,menu_back}
+};
+#endif
+
 const menuitem_t menu_stimulus[] = {
   { MT_ADV_CALLBACK, KM_START,  "START",         menu_keyboard_acb },
   { MT_ADV_CALLBACK, KM_STOP,   "STOP",          menu_keyboard_acb },
@@ -2257,6 +2579,9 @@ const menuitem_t menu_stimulus[] = {
   { MT_ADV_CALLBACK, KM_STEP,   "FREQ STEP\n " R_LINK_COLOR "%bF" S_Hz, menu_keyboard_acb },
   { MT_ADV_CALLBACK, KM_VAR,    "JOG STEP\n " R_LINK_COLOR "AUTO",      menu_keyboard_acb },
   { MT_ADV_CALLBACK,      0,    "SWEEP POINTS\n " R_LINK_COLOR "%u",  menu_points_sel_acb },
+#ifdef H4_GRID_MENU
+  { MT_CALLBACK, 0, "Bands / range", menu_band_open_cb },
+#endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
@@ -2531,9 +2856,9 @@ const menuitem_t menu_device[] = {
 };
 
 const menuitem_t menu_config[] = {
-  { MT_CALLBACK,  MENU_CONFIG_TOUCH_CAL, "TOUCH CAL",     menu_config_cb },
+  { MT_CALLBACK,  MENU_CONFIG_TOUCH_CAL, "Touch calibration", menu_config_cb },
   { MT_CALLBACK, MENU_CONFIG_TOUCH_TEST, "TOUCH TEST",    menu_config_cb },
-  { MT_SUBMENU,                       0, "EXPERT\nSETTINGS", menu_device },
+  { MT_SUBMENU,                       0, "Expert settings", menu_device },
   { MT_CALLBACK, MENU_CONFIG_SAVE      , "SAVE CONFIG",   menu_config_cb },
 #ifdef __USE_SERIAL_CONSOLE__
   { MT_SUBMENU,                       0, "CONNECTION",    menu_connection },
@@ -2546,7 +2871,7 @@ const menuitem_t menu_config[] = {
   { MT_SUBMENU,                       0, "DATE/TIME",     menu_rtc },
 #endif
 #if defined(H4_GRID_MENU) && defined(__DFU_SOFTWARE_MODE__)
-  { MT_SUBMENU, 0, "FIRMWARE\nUPDATE", menu_dfu },
+  { MT_SUBMENU, 0, "Firmware update", menu_dfu },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
@@ -2852,7 +3177,7 @@ static const uint8_t grid_icons[GRID_COUNT][96] = {
   }
 };
 static const char * const grid_subtitle[GRID_COUNT] = {
-  "Start / Stop / CW", "Trace / Format", "Search / Delta",
+  "Bands / Start / Stop", "Trace / Format", "Search / Delta",
   "SOLT / Save / Recall", "Filter / Cable", "S1P / S2P / Capture",
   "Points / BW / Power", "System / Expert", "Return to graph"
 };
@@ -2969,7 +3294,8 @@ static void grid_draw(uint32_t mask) {
     pixel_t bg = i == selection ? GRID_SELECTED : (i == 8 ? GRID_EXIT : GRID_TILE);
     pixel_t edge = i == selection ? GRID_HIGHLIGHT : GRID_BORDER;
     grid_fill(x, y, GRID_W, GRID_H, edge);
-    grid_fill(x+2, y+2, GRID_W-4, GRID_H-4, bg);
+    int border = i == selection ? 2 : 1;
+    grid_fill(x+border, y+border, GRID_W-2*border, GRID_H-2*border, bg);
     foreground_color = i == 3 ? GRID_GREEN : GRID_HIGHLIGHT;
     background_color = bg;
     lcd_blitBitmap(x + (GRID_W-32)/2, y+8, 32, 24, grid_icons[i]);
@@ -3030,43 +3356,104 @@ static int sub_hit_test(int x, int y, int count) {
 static const char *sub_title(void) {
   const menuitem_t *m = menu_stack[menu_current_level];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
-    {menu_stimulus,"FREQUENCY"}, {menu_display,"DISPLAY"},
-    {menu_marker,"MARKERS"}, {menu_cal,"CALIBRATION"},
-    {menu_measure,"MEASUREMENT"}, {menu_sdcard,"FILES"},
-    {menu_grid_sweep,"SWEEP"}, {menu_config,"SETTINGS"},
-    {menu_calop,"SOLT CALIBRATION"}, {menu_save,"SAVE CALIBRATION"},
-    {menu_recall,"RECALL CALIBRATION"}, {menu_power,"OUTPUT POWER"},
-    {menu_trace,"TRACES"}, {menu_formatS11,"S11 FORMAT"},
-    {menu_formatS21,"S21 FORMAT"}, {menu_format2,"S11 FORMAT - MORE"},
-    {menu_format3,"S11 FORMAT - MORE"}, {menu_format4,"S21 FORMAT - MORE"},
-    {menu_scale,"SCALE"}, {menu_transform,"TRANSFORM"},
-    {menu_bandwidth,"IF BANDWIDTH"}, {menu_sweep_points,"SWEEP POINTS"},
-    {menu_marker_sel,"SELECT MARKER"}, {menu_marker_ops,"MARKER OPERATIONS"},
-    {menu_marker_s11smith,"S11 SMITH FORMAT"}, {menu_marker_s21smith,"S21 SMITH FORMAT"},
-    {menu_device,"EXPERT SETTINGS"}, {menu_device1,"EXPERT - MORE"},
-    {menu_clear,"CLEAR CONFIG"},
+    {menu_stimulus,"Frequency"}, {menu_display,"Display"},
+    {menu_band_range,"Band range"}, {band_picker,"Select bands"},
+    {menu_marker,"Markers"}, {menu_cal,"Calibration"},
+    {menu_measure,"Measurement"}, {menu_sdcard,"Files"},
+    {menu_grid_sweep,"Sweep"}, {menu_config,"Settings"},
+    {menu_calop,"SOLT calibration"}, {menu_save,"Save calibration"},
+    {menu_recall,"Recall calibration"}, {menu_power,"Output power"},
+    {menu_trace,"Traces"}, {menu_formatS11,"S11 format"},
+    {menu_formatS21,"S21 format"}, {menu_format2,"S11 format - more"},
+    {menu_format3,"S11 format - more"}, {menu_format4,"S21 format - more"},
+    {menu_scale,"Scale"}, {menu_transform,"Transform"},
+    {menu_bandwidth,"IF bandwidth"}, {menu_sweep_points,"Sweep points"},
+    {menu_marker_sel,"Select marker"}, {menu_marker_ops,"Marker operations"},
+    {menu_marker_s11smith,"S11 Smith format"}, {menu_marker_s21smith,"S21 Smith format"},
+    {menu_device,"Expert settings"}, {menu_device1,"Expert - more"},
+    {menu_clear,"Clear config"},
 #ifdef __DFU_SOFTWARE_MODE__
-    {menu_dfu,"FIRMWARE UPDATE"},
+    {menu_dfu,"Firmware update"},
 #endif
 #ifdef __SD_FILE_BROWSER__
-    {menu_sdcard_browse,"LOAD FROM SD"},
+    {menu_sdcard_browse,"Load from SD"},
 #endif
 #ifdef __USE_SERIAL_CONSOLE__
-    {menu_connection,"CONNECTION"}, {menu_serial_speed,"SERIAL SPEED"},
+    {menu_connection,"Connection"}, {menu_serial_speed,"Serial speed"},
 #endif
 #ifdef __USE_RTC__
-    {menu_rtc,"DATE / TIME"},
+    {menu_rtc,"Date / time"},
 #endif
 #ifdef USE_VARIABLE_OFFSET_MENU
-    {menu_offset,"IF OFFSET"},
+    {menu_offset,"IF offset"},
 #endif
 #ifdef __USE_SMOOTH__
-    {menu_smooth_count,"DATA SMOOTH"},
+    {menu_smooth_count,"Data smooth"},
 #endif
   };
   for (unsigned i=0; i<sizeof(titles)/sizeof(titles[0]); ++i)
     if (m == titles[i].menu) return titles[i].title;
-  return "MEASUREMENT / OPTIONS";
+  return "Measurement / options";
+}
+
+// Normalize the first (label) line, not measurement values on following lines.
+// The legacy renderer consumed %% twice; the AA renderer consumes it once.
+static bool sub_keep_word(const char *p, unsigned n) {
+  static const char * const keep[] = {
+    "IF", "BW", "CW", "RF", "SWR", "USB", "UID", "DFU", "RTC", "TCXO",
+    "VBAT", "ADC", "DAC", "DSP", "SD", "RAM", "ROM", "SOLT", "BMP",
+    "TIFF", "DC", "AC", "RLC", "REFL", "THRU", "LOGMAG", "ZEETK", "VNA",
+    "LC", "RMS", "ISOLN", "SNP", "SMITH", "ESR", "LR", "RX", "TX", "PPM"
+  };
+  if (n <= 1) return true;
+  for (unsigned i=0; i<sizeof(keep)/sizeof(keep[0]); ++i)
+    if (strlen(keep[i])==n && !memcmp(p, keep[i], n)) return true;
+  return false;
+}
+
+static void sub_pretty_label(char *out, unsigned capacity, const char *in, bool plain, bool flatten) {
+  unsigned n=0;
+  bool first=true, label=true;
+  while (*in && n+1<capacity) {
+    unsigned char ch=(unsigned char)*in;
+    if (ch<9) {  // preserve two-byte foreground/background controls
+      if (!in[1] || n+2>=capacity) break;
+      out[n++]=*in++;
+      out[n++]=*in++;
+      label=false; // the colored suffix is a value, even on the same line
+      continue;
+    }
+    if (ch=='\n') {
+      if (plain && flatten) {
+        out[n++]=' ';
+        ++in;
+        continue;
+      }
+      label=plain;
+      first=true;
+    }
+    if (label && ch>='A' && ch<='Z') {
+      const char *start=in;
+      bool all_upper=true;
+      do {
+        if (*in<'A' || *in>'Z') all_upper=false;
+        ++in;
+      } while ((*in>='A' && *in<='Z') || (*in>='a' && *in<='z') || (*in>='0' && *in<='9'));
+      unsigned len=in-start;
+      bool lower=all_upper && !sub_keep_word(start,len);
+      for (unsigned j=0; j<len && n+1<capacity; ++j) {
+        char c=start[j];
+        if (lower && !(first && j==0)) c += 'a'-'A';
+        out[n++]=c;
+      }
+      first=false;
+      continue;
+    }
+    if (label && ch>='a' && ch<='z') first=false;
+    if (ch=='%' && in[1]=='%') ++in;
+    out[n++]=*in++;
+  }
+  out[n]=0;
 }
 
 // Pick a real-size font; never magnify a bitmap. Preserve color escapes.
@@ -3087,9 +3474,16 @@ static void sub_label(sub_rect_t r, const char *text, int left, int right, pixel
     if (maxw<=width && lines*(font->height+2)-2<=r.h-6) break;
     font=&aa_font_13;
   }
-  int step=font->height+2;
-  int y=r.y+(r.h-(lines*step-2))/2;
-  if (y<r.y+3) y=r.y+3;
+  // Three 15-pixel AA lines fit a 50-pixel tile with compact spacing.
+  // Use the entire interior, leaving two pixels at each edge.
+  int gap=2;
+  if (lines>1 && lines*font->height+(lines-1)*gap>r.h-4) {
+    gap=(r.h-4-lines*font->height)/(lines-1);
+    if (gap<0) gap=0;
+  }
+  int step=font->height+gap;
+  int y=r.y+(r.h-(lines*font->height+(lines-1)*gap))/2;
+  if (y<r.y+2) y=r.y+2;
   pixel_t fg=GRID_TEXT;
   while (*p && y+font->height<=r.y+r.h-2) {
     const unsigned char *end=p;
@@ -3130,7 +3524,8 @@ static void sub_draw(uint32_t mask) {
     pixel_t bg=i==selection ? GRID_SELECTED : (back ? GRID_EXIT : GRID_TILE);
     pixel_t edge=i==selection ? GRID_HIGHLIGHT : GRID_BORDER;
     grid_fill(r.x,r.y,r.w,r.h,edge);
-    grid_fill(r.x+2,r.y+2,r.w-4,r.h-4,bg);
+    int border = i == selection ? 2 : 1;
+    grid_fill(r.x+border,r.y+border,r.w-2*border,r.h-2*border,bg);
     int left=r.x+8, right=r.x+r.w-8;
     // Preserve the original trace/calibration color as a separate stripe.
     if (custom) {grid_fill(r.x+2,r.y+2,4,r.h-4,GET_PALTETTE_COLOR(b.bg)); left+=4;}
@@ -3143,7 +3538,34 @@ static void sub_draw(uint32_t mask) {
       lcd_drawchar(S_RARROW[0],right-FONT_WIDTH,r.y+(r.h-FONT_GET_HEIGHT)/2);
       right-=FONT_WIDTH+4;
     }
-    sub_label(r,text,left,right,bg);
+    char pretty[64];
+    // Plain multiline button captions may fit comfortably on one line.
+    // Keep dynamic value lines and all printf/control sequences intact.
+    bool plain = strcmp(text,m->label)==0 && !strchr(text,'%') && !strchr(text,2);
+    sub_pretty_label(pretty,sizeof(pretty),text,plain,plain);
+    if (plain && aa_width(&aa_font_17,pretty)>right-left)
+      sub_pretty_label(pretty,sizeof(pretty),text,plain,false);
+    // Calibration range is a three-line status tile. Format into the
+    // larger display buffer, so the end frequency cannot be truncated by
+    // the legacy 32-byte callback label. C0..C6 match the plot slot IDs;
+    // C* is unslotted calibration (RAM or a calibration loaded from SD).
+    if (m->reference==(const void *)menu_cal_range_acb && strchr(text,'\n')) {
+      if (lastsaveid<SAVEAREA_MAX)
+        plot_printf(pretty,sizeof(pretty),"C%u: %up\nStart %.6F" S_Hz "\nStop %.6F" S_Hz,
+                    (unsigned)lastsaveid,(unsigned)cal_sweep_points,
+                    (float)cal_frequency0,(float)cal_frequency1);
+      else
+        plot_printf(pretty,sizeof(pretty),"C*: %up\nStart %.6F" S_Hz "\nStop %.6F" S_Hz,
+                    (unsigned)cal_sweep_points,(float)cal_frequency0,(float)cal_frequency1);
+    } else if ((m->reference==(const void *)menu_save_acb ||
+                m->reference==(const void *)menu_recall_acb) && strchr(text,'\n')) {
+      // Identify occupied slots, while leaving empty slots unchanged.
+      const properties_t *prop=get_properties(m->data);
+      if (prop)
+        plot_printf(pretty,sizeof(pretty),"C%u\n%.6F" S_Hz "\n%.6F" S_Hz,
+                    (unsigned)m->data,(float)prop->_frequency0,(float)prop->_frequency1);
+    }
+    sub_label(r,pretty,left,right,bg);
   }
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
@@ -3158,7 +3580,7 @@ static void menu_draw(uint32_t mask) {
     grid_fill(0,2,LCD_WIDTH,34,GRID_HEADER);
     if (menu_is_grid()) {
       grid_text(103,19,"Main menu",&aa_font_22,190,GRID_TEXT,GRID_HEADER);
-      grid_text(410,19,"H4-ZK UI 0.2.1",&aa_font_13,130,GRID_SECONDARY,GRID_HEADER);
+      grid_text(410,19,"H4-ZK UI 0.3.0",&aa_font_13,130,GRID_SECONDARY,GRID_HEADER);
     } else {
       const char *title=sub_title();
       const aa_font_t *font=&aa_font_22;
@@ -3168,7 +3590,7 @@ static void menu_draw(uint32_t mask) {
       if (w>SUB_PLOT_X-16) w=SUB_PLOT_X-16;
       grid_text(8+w/2,19,title,font,w,GRID_TEXT,GRID_HEADER);
       grid_fill(SUB_PLOT_X,SUB_PLOT_Y,SUB_PLOT_W,SUB_PLOT_H,GRID_EXIT);
-      grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+SUB_PLOT_H/2,"PLOT",&aa_font_13,SUB_PLOT_W-8,GRID_TEXT,GRID_EXIT);
+      grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+SUB_PLOT_H/2,"Plot",&aa_font_13,SUB_PLOT_W-8,GRID_TEXT,GRID_EXIT);
     }
     mask=(uint32_t)-1;
   }
@@ -3663,7 +4085,45 @@ UI_KEYBOARD_CALLBACK(input_filename) {
 }
 #endif
 
+#ifdef H4_GRID_MENU
+static void input_band_range(uint16_t data, button_t *b) {
+  if (b) {
+    if (data==KM_BAND_EXPANSION)
+      plot_printf(b->label,sizeof(b->label),"Expansion\n%u%%",band_expansion);
+    else plot_printf(b->label,sizeof(b->label),"%s\n%u Hz",
+                     data==KM_BAND_START?"Start":"Stop",
+                     (unsigned)(data==KM_BAND_START?band_draft.start:band_draft.stop));
+    return;
+  }
+  uint32_t value;
+  // Frequency keypad leaves a decimal fraction when entering e.g. 7.123M.
+  // After applying the multiplier, accept only the integer Hz portion.
+  char *dot=strchr(kp_buf,'.');
+  if (dot) {
+    // Reject a fractional percentage rather than silently rounding it.
+    if (data==KM_BAND_EXPANSION) {
+      for (char *p=dot+1;*p;++p) if (*p!='0') {band_input_error=true; return;}
+    }
+    *dot=0;
+  }
+  band_input_error=!h4_band_uint(kp_buf,data==KM_BAND_EXPANSION?H4_BAND_EXP_MAX:FREQUENCY_MAX,&value);
+  if (band_input_error) return;
+  if (data==KM_BAND_EXPANSION) {
+    band_expansion=value;
+    if (!band_manual) band_auto_range();
+  } else if (value>=FREQUENCY_MIN) {
+    if (data==KM_BAND_START) band_draft.start=value; else band_draft.stop=value;
+    band_manual=true;
+  } else band_input_error=true;
+}
+#endif
+
 const keypads_list keypads_mode_tbl[KM_NONE] = {
+#ifdef H4_GRID_MENU
+[KM_BAND_EXPANSION] = {KEYPAD_PERCENT, KM_BAND_EXPANSION, "EXPANSION", input_band_range},
+[KM_BAND_START] = {KEYPAD_FREQ, KM_BAND_START, "BAND START", input_band_range},
+[KM_BAND_STOP] = {KEYPAD_FREQ, KM_BAND_STOP, "BAND STOP", input_band_range},
+#endif
 //                      key format     data for cb    text at bottom        callback function
 [KM_START]           = {KEYPAD_FREQ,   ST_START,      "START",              input_freq     }, // start
 [KM_STOP]            = {KEYPAD_FREQ,   ST_STOP,       "STOP",               input_freq     }, // stop
@@ -3778,7 +4238,7 @@ static void draw_numeric_input(const char *buf) {
   uint16_t y = LCD_HEIGHT-(NUM_FONT_GET_HEIGHT+NUM_INPUT_HEIGHT)/2;
   uint32_t xsim;
 #ifdef __USE_RTC__
-  if ((1<<keypad_mode)&((1<<KM_RTC_DATE)|(1<<KM_RTC_TIME)))
+  if ((keypad_mode==KM_RTC_DATE || keypad_mode==KM_RTC_TIME))
     xsim = 0b01010100;
   else
 #endif
@@ -3842,7 +4302,7 @@ static int num_keypad_click(int c, int kp_index) {
     return K_DONE;
   }
 #ifdef __USE_RTC__
-  int maxlength = (1<<keypad_mode)&((1<<KM_RTC_DATE)|(1<<KM_RTC_TIME)) ? 6 : NUMINPUT_LEN;
+  int maxlength = (keypad_mode==KM_RTC_DATE || keypad_mode==KM_RTC_TIME) ? 6 : NUMINPUT_LEN;
 #else
   int maxlength = NUMINPUT_LEN;
 #endif
@@ -3907,8 +4367,17 @@ static void keypad_click(int key) {
   int result = keypads->type == NUM_KEYBOARD ? num_keypad_click(c, index) : txt_keypad_click(c, index);
   if (result == K_DONE) ui_keyboard_cb(keypad_mode, NULL); // apply input done
   // Exit loop on done or cancel
-  if (result != K_CONTINUE)
+  if (result != K_CONTINUE) {
+#ifdef H4_GRID_MENU
+    if (keypad_mode==KM_BAND_EXPANSION || keypad_mode==KM_BAND_START || keypad_mode==KM_BAND_STOP) {
+      ui_mode=UI_MENU;
+      selection=-1;
+      menu_draw(-1);
+      return;
+    }
+#endif
     ui_mode_normal();
+  }
 }
 
 static void ui_keypad_touch(int touch_x, int touch_y) {
@@ -4100,7 +4569,7 @@ static bool touch_pickup_marker(int touch_x, int touch_y) {
       redraw_marker(active_marker);
     } else
       chThdSleepMilliseconds(50); // Not check new position too fast
-  } while (touch_check()!= EVT_TOUCH_RELEASED);
+  } while (touch_check_raw()!= EVT_TOUCH_RELEASED);
   return TRUE;
 }
 
@@ -4293,6 +4762,9 @@ void ui_init() {
   init_EXT();
   // Init touch subsystem
   touch_init();
+#ifdef H4_GRID_MENU
+  band_reload();
+#endif
   // Set LCD display brightness
  //#ifdef  __LCD_BRIGHTNESS__
  //  lcd_setBrightness(config._brightness);

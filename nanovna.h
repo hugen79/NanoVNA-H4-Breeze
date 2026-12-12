@@ -337,6 +337,7 @@ freq_t get_marker_frequency(int marker);
 
 void   reset_sweep_frequency(void);
 void   set_sweep_frequency(uint16_t type, freq_t frequency);
+void   set_sweep_range(freq_t start, freq_t stop);
 
 void set_bandwidth(uint16_t bw_count);
 uint32_t get_bandwidth_frequency(uint16_t bw_freq);

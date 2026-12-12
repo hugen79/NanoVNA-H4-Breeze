@@ -1593,6 +1593,15 @@ set_sweep_frequency(uint16_t type, freq_t freq)
   update_frequencies();
 }
 
+// Apply the entire range once, avoiding intermediate sweep/calibration updates.
+void set_sweep_range(freq_t start, freq_t stop) {
+  if (start < FREQUENCY_MIN || stop > FREQUENCY_MAX || start >= stop) return;
+  FREQ_STARTSTOP();
+  frequency0 = start;
+  frequency1 = stop;
+  update_frequencies();
+}
+
 void reset_sweep_frequency(void){
   frequency0 = cal_frequency0;
   frequency1 = cal_frequency1;
