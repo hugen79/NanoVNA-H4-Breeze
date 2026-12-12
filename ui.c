@@ -2545,6 +2545,9 @@ const menuitem_t menu_config[] = {
 #ifdef __USE_RTC__
   { MT_SUBMENU,                       0, "DATE/TIME",     menu_rtc },
 #endif
+#if defined(H4_GRID_MENU) && defined(__DFU_SOFTWARE_MODE__)
+  { MT_SUBMENU, 0, "FIRMWARE\nUPDATE", menu_dfu },
+#endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
@@ -2691,6 +2694,7 @@ static void menu_invoke(int item) {
 //=====================================================================================================
 //                                      UI Menu processing
 //=====================================================================================================
+#ifndef H4_GRID_MENU
 static void menu_draw_buttons(const menuitem_t *m, uint32_t mask) {
   int i;
   int y = MENU_BUTTON_Y_OFFSET;
@@ -2750,6 +2754,7 @@ static void menu_draw_buttons(const menuitem_t *m, uint32_t mask) {
   }
   lcd_set_font(FONT_NORMAL);
 }
+#endif
 
 #ifdef H4_GRID_MENU
 // Full-screen launcher: fixed layout for 480x320, no extra framebuffer.
@@ -2908,33 +2913,208 @@ static int grid_hit_test(int x, int y) {
       x % GRID_DX >= GRID_W || y % GRID_DY >= GRID_H) return -1;
   return (y / GRID_DY) * 3 + x / GRID_DX;
 }
+
+// UI 0.2: adaptive full-screen submenus. Existing callback tables are reused.
+#define SUB_X 7
+#define SUB_Y 42
+#define SUB_GAP 5
+#define SUB_BOTTOM 315
+#define SUB_PLOT_X 378
+#define SUB_PLOT_Y 5
+#define SUB_PLOT_W 95
+#define SUB_PLOT_H 28
+
+typedef struct { int x, y, w, h; } sub_rect_t;
+
+static sub_rect_t sub_rect(int index, int count) {
+  int cols = count > 10 ? 3 : 2;
+  int rows = (count + cols - 1) / cols;
+  int dx = (LCD_WIDTH - 2*SUB_X + SUB_GAP) / cols;
+  int dy = (SUB_BOTTOM - SUB_Y + SUB_GAP) / rows;
+  // Cap tile height for short menus; leave remaining space empty.
+  if (dy > 90) dy = 90;
+  return (sub_rect_t){SUB_X + index%cols*dx, SUB_Y + index/cols*dy,
+                       dx-SUB_GAP, dy-SUB_GAP};
+}
+
+static int sub_hit_test(int x, int y, int count) {
+  if (x >= SUB_PLOT_X && x < SUB_PLOT_X+SUB_PLOT_W &&
+      y >= SUB_PLOT_Y && y < SUB_PLOT_Y+SUB_PLOT_H) return -2;
+  for (int i=0; i<count; ++i) {
+    sub_rect_t r = sub_rect(i, count);
+    if (x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h) return i;
+  }
+  return -1;
+}
+
+static const char *sub_title(void) {
+  const menuitem_t *m = menu_stack[menu_current_level];
+  static const struct { const menuitem_t *menu; const char *title; } titles[] = {
+    {menu_stimulus,"FREQUENCY"}, {menu_display,"DISPLAY"},
+    {menu_marker,"MARKERS"}, {menu_cal,"CALIBRATION"},
+    {menu_measure,"MEASUREMENT"}, {menu_sdcard,"FILES"},
+    {menu_grid_sweep,"SWEEP"}, {menu_config,"SETTINGS"},
+    {menu_calop,"SOLT CALIBRATION"}, {menu_save,"SAVE CALIBRATION"},
+    {menu_recall,"RECALL CALIBRATION"}, {menu_power,"OUTPUT POWER"},
+    {menu_trace,"TRACES"}, {menu_formatS11,"S11 FORMAT"},
+    {menu_formatS21,"S21 FORMAT"}, {menu_format2,"S11 FORMAT - MORE"},
+    {menu_format3,"S11 FORMAT - MORE"}, {menu_format4,"S21 FORMAT - MORE"},
+    {menu_scale,"SCALE"}, {menu_transform,"TRANSFORM"},
+    {menu_bandwidth,"IF BANDWIDTH"}, {menu_sweep_points,"SWEEP POINTS"},
+    {menu_marker_sel,"SELECT MARKER"}, {menu_marker_ops,"MARKER OPERATIONS"},
+    {menu_marker_s11smith,"S11 SMITH FORMAT"}, {menu_marker_s21smith,"S21 SMITH FORMAT"},
+    {menu_device,"EXPERT SETTINGS"}, {menu_device1,"EXPERT - MORE"},
+    {menu_clear,"CLEAR CONFIG"},
+#ifdef __DFU_SOFTWARE_MODE__
+    {menu_dfu,"FIRMWARE UPDATE"},
+#endif
+#ifdef __SD_FILE_BROWSER__
+    {menu_sdcard_browse,"LOAD FROM SD"},
+#endif
+#ifdef __USE_SERIAL_CONSOLE__
+    {menu_connection,"CONNECTION"}, {menu_serial_speed,"SERIAL SPEED"},
+#endif
+#ifdef __USE_RTC__
+    {menu_rtc,"DATE / TIME"},
+#endif
+#ifdef USE_VARIABLE_OFFSET_MENU
+    {menu_offset,"IF OFFSET"},
+#endif
+#ifdef __USE_SMOOTH__
+    {menu_smooth_count,"DATA SMOOTH"},
+#endif
+  };
+  for (unsigned i=0; i<sizeof(titles)/sizeof(titles[0]); ++i)
+    if (m == titles[i].menu) return titles[i].title;
+  return "MEASUREMENT / OPTIONS";
+}
+
+// Skip the original LCD inline color escapes when measuring glyphs.
+// Translate link-color to a readable light blue on the dark background.
+static int sub_line_width(const unsigned char *p, const unsigned char *end) {
+  int w=0;
+  while (p<end) {
+    unsigned ch=*p++;
+    if (ch<9) { if (p<end) ++p; continue; }
+    if (ch<FONT_START_CHAR || ch>0x7e) ch='?';
+    w+=FONT_GET_WIDTH(ch);
+  }
+  return w;
+}
+
+static void sub_label(sub_rect_t r, const char *text, int left, int right, pixel_t bg) {
+  const unsigned char *p=(const unsigned char *)text;
+  int lines=get_lines_count(text), maxw=0;
+  const unsigned char *q=p;
+  while (*q) {
+    const unsigned char *end=q;
+    while (*end && *end!='\n') ++end;
+    int w=sub_line_width(q,end);
+    if (w>maxw) maxw=w;
+    q=*end ? end+1 : end;
+  }
+  int width=right-left;
+  int scale=(maxw*2<=width && lines*FONT_STR_HEIGHT*2<=r.h-8) ? 2 : 1;
+  int y=r.y+(r.h-lines*FONT_STR_HEIGHT*scale)/2;
+  pixel_t fg=GRID_TEXT;
+  while (*p && y+FONT_GET_HEIGHT*scale<=r.y+r.h-2) {
+    const unsigned char *end=p;
+    while (*end && *end!='\n') ++end;
+    int w=sub_line_width(p,end)*scale;
+    int x=left+(w<width ? (width-w)/2 : 0);
+    while (p<end) {
+      unsigned ch=*p++;
+      if (ch<9) {
+        if (p<end) {
+          unsigned color=*p++;
+          if (ch==2) fg=color==LCD_LINK_COLOR ? GRID_HIGHLIGHT : GRID_TEXT;
+        }
+        continue;
+      }
+      if (ch<FONT_START_CHAR || ch>0x7e) ch='?';
+      int cw=FONT_GET_WIDTH(ch)*scale;
+      if (x+cw>right) {p=end; break;}
+      foreground_color=fg; background_color=bg;
+      x+=lcd_drawchar_size(ch,x,y,scale);
+    }
+    if (*p=='\n') ++p;
+    y+=FONT_STR_HEIGHT*scale;
+  }
+}
+
+static void sub_draw(uint32_t mask) {
+  int count=current_menu_get_count();
+  if (count<=0) return;
+  const menuitem_t *m=menu_stack[menu_current_level];
+  for (int i=0; i<count && m; ++i, m=menu_next_item(m)) {
+    if (!(mask & menu_selection_mask(i))) continue;
+    sub_rect_t r=sub_rect(i,count);
+    button_t b={0};
+    b.fg=LCD_MENU_TEXT_COLOR;
+    b.bg=i==selection ? LCD_MENU_ACTIVE_COLOR : LCD_MENU_COLOR;
+    b.icon=BUTTON_ICON_NONE;
+    const char *text=m->label;
+    if (m->type==MT_ADV_CALLBACK) {
+      if (m->reference) ((menuaction_acb_t)m->reference)(m->data,&b);
+      if (!b.label[0]) plot_printf(b.label,sizeof(b.label),m->label,b.p1.u);
+      text=b.label;
+    }
+    // Show current frequency values without modifying the input callbacks.
+    if (m==&menu_stimulus[0] || m==&menu_stimulus[1] || m==&menu_stimulus[2] || m==&menu_stimulus[3]) {
+      static const uint8_t freq_types[]={ST_START,ST_STOP,ST_CENTER,ST_SPAN};
+      plot_printf(b.label,sizeof(b.label),"%s\n" R_LINK_COLOR "%.6q" S_Hz,m->label,get_sweep_frequency(freq_types[m-menu_stimulus]));
+      text=b.label;
+    }
+    bool back=m->reference==(const void *)menu_back_cb;
+    bool custom=b.bg!=LCD_MENU_COLOR && b.bg!=LCD_MENU_ACTIVE_COLOR;
+    pixel_t bg=i==selection ? GRID_SELECTED : (back ? GRID_EXIT : GRID_TILE);
+    pixel_t edge=i==selection ? GRID_HIGHLIGHT : GRID_BORDER;
+    grid_fill(r.x,r.y,r.w,r.h,edge);
+    grid_fill(r.x+2,r.y+2,r.w-4,r.h-4,bg);
+    int left=r.x+8, right=r.x+r.w-8;
+    // Preserve the original trace/calibration color as a separate stripe.
+    if (custom) {grid_fill(r.x+2,r.y+2,4,r.h-4,GET_PALTETTE_COLOR(b.bg)); left+=4;}
+    if (b.icon>=0) {
+      foreground_color=GRID_GREEN; background_color=bg;
+      lcd_blitBitmap(left,r.y+(r.h-ICON_HEIGHT)/2,ICON_WIDTH,ICON_HEIGHT,ICON_GET_DATA(b.icon));
+      left+=ICON_WIDTH+5;
+    } else if (m->type==MT_SUBMENU) {
+      foreground_color=GRID_HIGHLIGHT; background_color=bg;
+      lcd_drawchar(S_RARROW[0],right-FONT_WIDTH,r.y+(r.h-FONT_GET_HEIGHT)/2);
+      right-=FONT_WIDTH+4;
+    }
+    sub_label(r,text,left,right,bg);
+  }
+  lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+}
 #endif
 
 static void menu_draw(uint32_t mask) {
 #ifdef H4_GRID_MENU
-  if (menu_is_grid()) {
-    if (!grid_menu_visible) {
-      grid_menu_visible = true;
-      set_area_size(0, 0); // draw_all must not paint over the launcher
-      grid_fill(0, 0, LCD_WIDTH, LCD_HEIGHT, GRID_BG);
-      grid_fill(0, 2, LCD_WIDTH, 34, GRID_HEADER);
-      grid_text(103, 8, "MAIN MENU", 2, GRID_TEXT, GRID_HEADER);
-      grid_text(426, 14, "H4-ZK UI 0.1", 1, GRID_SECONDARY, GRID_HEADER);
-      mask = (uint32_t)-1;
+  if (!grid_menu_visible || mask==(uint32_t)-1) {
+    grid_menu_visible=true;
+    set_area_size(0,0);
+    grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
+    grid_fill(0,2,LCD_WIDTH,34,GRID_HEADER);
+    if (menu_is_grid()) {
+      grid_text(103,8,"MAIN MENU",2,GRID_TEXT,GRID_HEADER);
+      grid_text(426,14,"H4-ZK UI 0.2",1,GRID_SECONDARY,GRID_HEADER);
+    } else {
+      const char *title=sub_title();
+      int w=0;
+      for (const char *c=title; *c; ++c) w+=FONT_GET_WIDTH((uint8_t)*c);
+      int scale=w*2<=SUB_PLOT_X-16 ? 2 : 1;
+      grid_text(8+w*scale/2, (36-FONT_GET_HEIGHT*scale)/2,title,scale,GRID_TEXT,GRID_HEADER);
+      grid_fill(SUB_PLOT_X,SUB_PLOT_Y,SUB_PLOT_W,SUB_PLOT_H,GRID_EXIT);
+      grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+8,"PLOT",1,GRID_TEXT,GRID_EXIT);
     }
-    grid_draw(mask);
-    return;
+    mask=(uint32_t)-1;
   }
-  if (grid_menu_visible) {
-    // Restore the graph before the original sidebar is drawn.
-    grid_menu_visible = false;
-    set_area_size(AREA_WIDTH_NORMAL - MENU_BUTTON_WIDTH, AREA_HEIGHT_NORMAL);
-    request_to_redraw(REDRAW_ALL | REDRAW_PLOT);
-    draw_all();
-    mask = (uint32_t)-1;
-  }
+  if (menu_is_grid()) grid_draw(mask);
+  else sub_draw(mask);
+#else
+  menu_draw_buttons(menu_stack[menu_current_level],mask);
 #endif
-  menu_draw_buttons(menu_stack[menu_current_level], mask);
 }
 
 #if 0
@@ -2956,8 +3136,10 @@ static void ui_mode_menu(void) {
   menu_stack[0] = menu_top;
   selection = 0;
 #endif
-  // narrowen plotting area
+  // Full-screen H4 menus suppress graph drawing; other targets keep sidebar.
+#ifndef H4_GRID_MENU
   set_area_size(AREA_WIDTH_NORMAL - MENU_BUTTON_WIDTH, AREA_HEIGHT_NORMAL);
+#endif
   ensure_selection();
   menu_draw(-1);
 }
@@ -2965,16 +3147,16 @@ static void ui_mode_menu(void) {
 static void ui_menu_lever(uint16_t status) {
   uint16_t count = current_menu_get_count();
 #ifdef H4_GRID_MENU
-  if (menu_is_grid()) {
+  {
     if (status & EVT_BUTTON_SINGLE_CLICK) {
-      if ((unsigned)selection < GRID_COUNT) menu_invoke(selection);
+      if ((unsigned)selection < count) menu_invoke(selection);
       else ui_mode_normal();
       return;
     }
     do {
       int old = selection;
-      if (status & EVT_UP) selection = (selection < 0 || selection >= GRID_COUNT-1) ? 0 : selection+1;
-      else if (status & EVT_DOWN) selection = selection <= 0 ? GRID_COUNT-1 : selection-1;
+      if (status & EVT_UP) selection = (selection < 0 || selection >= count-1) ? 0 : selection+1;
+      else if (status & EVT_DOWN) selection = selection <= 0 ? count-1 : selection-1;
       else break;
       menu_draw(menu_selection_mask(old) | menu_selection_mask(selection));
       chThdSleepMilliseconds(100);
@@ -3006,8 +3188,9 @@ static void ui_menu_lever(uint16_t status) {
 
 static void ui_menu_touch(int touch_x, int touch_y) {
 #ifdef H4_GRID_MENU
-  if (menu_is_grid()) {
-    int i = grid_hit_test(touch_x, touch_y);
+  {
+    int i = menu_is_grid() ? grid_hit_test(touch_x,touch_y) : sub_hit_test(touch_x,touch_y,current_menu_get_count());
+    if (i == -2) { touch_wait_release(); ui_mode_normal(); return; }
     if (i >= 0) {
       int old = selection;
       selection = i;
@@ -3640,6 +3823,12 @@ static void ui_mode_keypad(int mode) {
     return;
   ui_mode = UI_KEYPAD;
   set_area_size(0, 0);
+#ifdef H4_GRID_MENU
+  if (grid_menu_visible) {
+    lcd_set_background(LCD_BG_COLOR);
+    lcd_clear_screen();
+  }
+#endif
   // keypads array
   keypad_mode = mode;
   keypads = keypad_type_list[keypads_mode_tbl[mode].keypad_type];
