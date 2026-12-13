@@ -26,6 +26,7 @@
 #include "si5351.h"
 #include "bands.h"
 #include "modes.h"
+#include "mode_store.h"
 
 // Use size optimization (UI not need fast speed, better have smallest size)
 #pragma GCC optimize ("Os")
@@ -2400,12 +2401,12 @@ static H4_UI_CCM_ZERO enum { BAND_DEFAULT, BAND_SD, BAND_INVALID } band_source;
 static H4_UI_CCM_ZERO uint32_t band_mask;
 static H4_UI_CCM_ZERO h4_range_t band_draft;
 static H4_UI_CCM_INIT unsigned band_expansion=30;
-static H4_UI_CCM_INIT bool band_per_band=true, band_manual=true, band_quick=true;
+static H4_UI_CCM_INIT bool band_manual=true, band_quick=true;
 static H4_UI_CCM_ZERO bool band_applied, band_input_error;
 static H4_UI_CCM_ZERO h4_range_t band_last;
 static H4_UI_CCM_ZERO uint32_t band_last_mask;
 static H4_UI_CCM_INIT unsigned band_last_expansion=30;
-static H4_UI_CCM_INIT bool band_last_per_band=true, band_last_manual=true;
+static H4_UI_CCM_INIT bool band_last_manual=true;
 static H4_UI_CCM_ZERO unsigned band_page;
 static H4_UI_CCM_ZERO menuitem_t band_picker[13];
 static const menuitem_t menu_band_range[];
@@ -2462,7 +2463,7 @@ static void band_reload(void) {
 
 static bool band_auto_range(void) {
   h4_range_t r;
-  if (!h4_band_range(band_table,band_count,band_mask,band_expansion,band_per_band,
+  if (!h4_band_range(band_table,band_count,band_mask,band_expansion,
                      FREQUENCY_MIN,FREQUENCY_MAX,&r)) return false;
   band_draft=r; band_manual=false; return true;
 }
@@ -2511,7 +2512,6 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_open_cb) {
   if (!band_count) band_reload();
   band_input_error=false;
   band_expansion=band_last_expansion;
-  band_per_band=band_last_per_band;
   if (!band_matches_plot()) band_sync_plot();
   else {
     band_draft=band_last;
@@ -2536,6 +2536,11 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_item_acb) {
   if (!band_auto_range()) band_manual=true;
 }
 static UI_FUNCTION_CALLBACK(menu_band_page_cb) {
+  if (data==3) {
+    // Clear selection, not the current frequencies or expansion settings.
+    band_mask=0; band_manual=true; band_input_error=false;
+    return;
+  }
   if (data==0 && band_page) --band_page;
   if (data==1) ++band_page;
   if (data==2) {band_quick=!band_quick; band_page=0;}
@@ -2547,57 +2552,68 @@ static void band_build_picker(void) {
   for (unsigned i=0;i<band_count;++i)
     if (!band_quick || band_table[i].quick) ++visible;
   if (!visible) {band_quick=false; visible=band_count;}
-  if (band_page*9>=visible) band_page=visible?(visible-1)/9:0;
+  // Keep a second page available for the filter control even on short lists.
+  unsigned last_page=visible>9?(visible-1)/9:1;
+  if (band_page>last_page) band_page=last_page;
   unsigned skip=band_page*9;
   for (unsigned i=0;i<band_count && n<9;++i) {
     if (band_quick && !band_table[i].quick) continue;
     if (skip) {--skip; continue;}
     band_picker[n++]=(menuitem_t){MT_ADV_CALLBACK,i,"Band",menu_band_item_acb};
   }
-  if (band_page) band_picker[n++]=(menuitem_t){MT_CALLBACK,0,"Prev page",menu_band_page_cb};
-  if ((band_page+1)*9<visible) band_picker[n++]=(menuitem_t){MT_CALLBACK,1,"Next page",menu_band_page_cb};
-  band_picker[n++]=(menuitem_t){MT_CALLBACK,2,band_quick?"All bands":"Quick bands",menu_band_page_cb};
-  band_picker[n++]=(menuitem_t){MT_NEXT,0,NULL,menu_back};
+  if (band_page<last_page) band_picker[n++]=(menuitem_t){MT_CALLBACK,1,"Next page",menu_band_page_cb};
+  if (!band_page) band_picker[n++]=(menuitem_t){MT_CALLBACK,3,"Clean",menu_band_page_cb};
+  else band_picker[n++]=(menuitem_t){MT_CALLBACK,2,band_quick?"All bands":"Quick bands",menu_band_page_cb};
+  if (band_page) {
+    band_picker[n++]=(menuitem_t){MT_CALLBACK,0,S_LARROW " Back",menu_band_page_cb};
+    band_picker[n++]=(menuitem_t){MT_NEXT,0,NULL,NULL};
+  } else band_picker[n++]=(menuitem_t){MT_NEXT,0,NULL,menu_back};
 }
-// 9 entries + two page controls + filter + sentinel = 13 array elements.
+// 9 entries + Next + filter + Back + sentinel = 13 array elements.
 static void band_selection_label(char *label, unsigned capacity) {
   unsigned n=band_selected_count(), shown=0;
-  plot_printf(label,capacity,"%s\n",band_manual && n ? "Bands (manual)" : "Bands");
   if (!n) {
     plot_printf(label,capacity,"Bands\nCustom range");
     return;
   }
+  h4_range_t raw;
+  if (!h4_band_range(band_table,band_count,band_mask,0,
+                     FREQUENCY_MIN,FREQUENCY_MAX,&raw)) {
+    plot_printf(label,capacity,"Bands\nInvalid selection");
+    return;
+  }
+  // The actual full-width tile uses a 64-byte label. Reserve its last line
+  // before appending names, so raw endpoints never disappear for long lists.
+  char bounds[40];
+  plot_printf(bounds,sizeof(bounds),"\n%q" S_Hz " - %q" S_Hz,raw.start,raw.stop);
+  unsigned suffix=strlen(bounds);
+  plot_printf(label,capacity,"Bands\n");
   unsigned len=strlen(label);
+  if (capacity<=len+suffix+8) {
+    plot_printf(label,capacity,"Bands\n%u selected",n);
+    return;
+  }
+  unsigned names_cap=capacity-suffix;
   for (unsigned i=0;i<band_count;++i) {
     if (!(band_mask&(UINT32_C(1)<<i))) continue;
     unsigned name_len=strlen(band_table[i].name), sep=shown?3:0;
-    // Reserve room for a remaining-count suffix (at most " +32").
     unsigned reserve=shown+1<n?4:0;
-    if (len+sep+name_len+reserve>=capacity) break;
+    if (len+sep+name_len+reserve>=names_cap) break;
     if (sep) {memcpy(label+len," + ",sep); len+=sep;}
     memcpy(label+len,band_table[i].name,name_len);
     len+=name_len; label[len]=0; ++shown;
   }
   if (shown<n) {
-    if (shown) plot_printf(label+len,capacity-len," +%u",n-shown);
-    else plot_printf(label+len,capacity-len,"%u bands",n);
+    if (shown) plot_printf(label+len,names_cap-len," +%u",n-shown);
+    else plot_printf(label+len,names_cap-len,"%u bands",n);
   }
+  len=strlen(label);
+  memcpy(label+len,bounds,suffix+1);
 }
 static UI_FUNCTION_ADV_CALLBACK(menu_band_select_acb) {
   (void)data;
   if (b) {band_selection_label(b->label,sizeof(b->label)); return;}
   band_page=0; band_build_picker(); menu_push_submenu(band_picker);
-}
-static UI_FUNCTION_ADV_CALLBACK(menu_band_mode_acb) {
-  (void)data;
-  if (b) {
-    plot_printf(b->label,sizeof(b->label),"%s",band_per_band?"Per-band expansion":"Total expansion");
-    return;
-  }
-  band_input_error=false;
-  band_per_band=!band_per_band;
-  // Keep manually edited bounds until the band selection changes.
-  if (!band_manual) band_auto_range();
 }
 // Commit a draft only after validation. Implicit exits never turn calibration off.
 static bool band_commit(bool allow_cal_off) {
@@ -2612,7 +2628,7 @@ static bool band_commit(bool allow_cal_off) {
     set_sweep_range(band_draft.start,band_draft.stop);
   band_last=band_draft; band_applied=true;
   band_last_mask=band_mask; band_last_expansion=band_expansion;
-  band_last_per_band=band_per_band; band_last_manual=band_manual;
+  band_last_manual=band_manual;
   return true;
 }
 static UI_FUNCTION_CALLBACK(menu_band_cancel_cb) {
@@ -2641,7 +2657,6 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_reload_acb) {
 static const menuitem_t menu_band_range[]={
   {MT_ADV_CALLBACK,0,"Bands",menu_band_select_acb},
   {MT_ADV_CALLBACK,KM_BAND_EXPANSION,"Expansion",menu_keyboard_acb},
-  {MT_ADV_CALLBACK,1,"Expansion type",menu_band_mode_acb},
   {MT_ADV_CALLBACK,KM_BAND_START,"Start",menu_keyboard_acb},
   {MT_ADV_CALLBACK,KM_BAND_STOP,"Stop",menu_keyboard_acb},
   {MT_CALLBACK,0,S_LARROW " BACK",menu_back_cb},
@@ -2660,9 +2675,6 @@ const menuitem_t menu_stimulus[] = {
   { MT_ADV_CALLBACK, KM_STEP,   "FREQ STEP\n " R_LINK_COLOR "%bF" S_Hz, menu_keyboard_acb },
   { MT_ADV_CALLBACK, KM_VAR,    "JOG STEP\n " R_LINK_COLOR "AUTO",      menu_keyboard_acb },
   { MT_ADV_CALLBACK,      0,    "SWEEP POINTS\n " R_LINK_COLOR "%u",  menu_points_sel_acb },
-#ifdef H4_GRID_MENU
-  { MT_ADV_CALLBACK, 0, "Bands / range", menu_band_open_cb },
-#endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
@@ -2871,6 +2883,9 @@ const menuitem_t menu_offset[] = {
 };
 #endif
 
+#ifdef H4_GRID_MENU
+static const menuitem_t menu_mode_storage[];
+#endif
 const menuitem_t menu_device1[] = {
   { MT_ADV_CALLBACK, 0,                  "MODE\n " R_LINK_COLOR "%s",      menu_band_sel_acb },
 #ifdef __DIGIT_SEPARATOR__
@@ -2891,6 +2906,7 @@ const menuitem_t menu_device1[] = {
 #endif
 #ifdef H4_GRID_MENU
   { MT_ADV_CALLBACK, 0, "Reload bands", menu_band_reload_acb },
+  { MT_SUBMENU, 0, "Mode profiles", menu_mode_storage },
 #endif
   { MT_SUBMENU, 0,                       "CLEAR CONFIG",                   menu_clear },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
@@ -3001,7 +3017,7 @@ static h4_mode_range mode_current_range(h4_mode_id id) {
   r.valid=mode_valid_range(r.range);
   if (band_matches_plot()) {
     r.mask=band_last_mask; r.expansion=band_last_expansion;
-    r.per_band=band_last_per_band; r.manual=band_last_manual;
+    r.manual=band_last_manual;
   }
   return r;
 }
@@ -3033,14 +3049,14 @@ static h4_mode_range mode_target_range(h4_mode_id id) {
     if (!mask) for (unsigned i=0;i<band_count;++i) if (!strcmp(band_table[i].name,"20m")) {
       mask=UINT32_C(1)<<i; break;
     }
-    if (mask && h4_band_range(band_table,band_count,mask,r.expansion,true,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
+    if (mask && h4_band_range(band_table,band_count,mask,r.expansion,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
       r.mask=mask; r.manual=false;
     }
   } else if (g==H4_GROUP_MULTI) {
     // Overview is a single sweep. Reuse an existing selection without
     // expansion, so the subsequent band editor shows the selected bands.
     uint32_t mask=band_matches_plot()?band_last_mask:0;
-    if (mask && h4_band_range(band_table,band_count,mask,0,true,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
+    if (mask && h4_band_range(band_table,band_count,mask,0,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
       r.mask=mask; r.manual=false;
     }
   } else if (g==H4_GROUP_CABLE) {
@@ -3136,7 +3152,7 @@ static bool mode_apply(h4_mode_id id, bool allow_cal_off, bool keep_range) {
   if (r.points!=sweep_points) set_sweep_points(r.points);
   if (r.bandwidth!=config._bandwidth) set_bandwidth(r.bandwidth);
   band_last=r.range; band_last_mask=r.mask; band_last_expansion=r.expansion;
-  band_last_manual=r.manual; band_last_per_band=r.per_band; band_applied=true;
+  band_last_manual=r.manual; band_applied=true;
   if (h4_mode_group_for(id)==H4_GROUP_CABLE) velocity_factor=r.vf;
   *h4_mode_range_for(id)=r;
   mode_restore_view(id); mode_active=id;
@@ -3216,6 +3232,131 @@ static const menuitem_t menu_mode_cable[]={
   {MT_CALLBACK,H4_MODE_TDR,"TDR\nBandpass transform",menu_mode_open_cb},
   {MT_NEXT,0,NULL,menu_back}
 };
+// Storage is used only in the sweep/UI thread, never from an IRQ or DMA.
+// FATFS/FIL and sector I/O stay in the original DMA-accessible spi_buffer.
+static H4_UI_CCM_ZERO uint32_t mode_disk_checksum;
+static H4_UI_CCM_ZERO bool mode_disk_known, mode_disk_auto;
+static H4_UI_CCM_INIT const char *mode_disk_status="Not saved";
+static const h4_store_limits mode_disk_limits={FREQUENCY_MIN,FREQUENCY_MAX,
+  SWEEP_POINTS_MIN,SWEEP_POINTS_MAX,H4_VIEW_FLAGS,MAX_TRACE_TYPE,MS_END,MEASURE_END};
+typedef struct {unsigned pos, end;} mode_sd_stream;
+_Static_assert(H4_STORE_LINE+1+sizeof(FATFS)+sizeof(FIL)<=sizeof(spi_buffer), "Profile I/O overlaps FatFs");
+static int mode_sd_io(void *ctx, char *line, unsigned size, bool write) {
+  mode_sd_stream *s=ctx;
+  char *buf=(char *)spi_buffer;
+  if (write) {
+    unsigned n=strlen(line); UINT nw=0;
+    if (n>=size) return -1;
+    memcpy(buf,line,n); buf[n++]='\n';
+    return f_write(fs_file,buf,n,&nw)==FR_OK && nw==n?1:-1;
+  }
+  unsigned n=0;
+  for (;;) {
+    if (s->pos==s->end) {
+      UINT nr=0;
+      if (f_read(fs_file,buf,H4_STORE_LINE,&nr)!=FR_OK) return -1;
+      s->pos=0; s->end=nr;
+      if (!nr) return n?-1:0; // a truncated last line is invalid
+    }
+    unsigned char c=(unsigned char)buf[s->pos++];
+    if (c=='\n') {if (n && line[n-1]=='\r') --n; line[n]=0; return 1;}
+    if (!c || n>=size-1) return -1;
+    line[n++]=(char)c;
+  }
+}
+static uint32_t mode_band_hash(void) {return h4_store_band_hash(band_table,band_count);}
+// Caller mounts once and closes every file before another operation or LCD draw.
+static FRESULT mode_read_file(const char *name, h4_mode_id *id, uint32_t *sum) {
+  FRESULT r=f_open(fs_file,name,FA_OPEN_EXISTING|FA_READ);
+  if (r!=FR_OK) return r;
+  mode_sd_stream stream={0};
+  bool ok=h4_store_read(&mode_disk_limits,mode_band_hash(),mode_sd_io,&stream,false,id,sum);
+  r=f_close(fs_file);
+  return r!=FR_OK?r:ok?FR_OK:FR_INVALID_OBJECT;
+}
+static bool mode_file_missing(FRESULT r) {return r==FR_NO_FILE || r==FR_NO_PATH;}
+static void mode_disk_load(void) {
+  lcd_bulk_finish();
+  mode_disk_status="No microSD";
+  mode_disk_auto=false; mode_disk_known=false;
+  if (f_mount(fs_volume,"",1)!=FR_OK) {f_mount(NULL,"",0); return;}
+  mode_disk_auto=true;
+  h4_mode_id last=H4_MODE_NONE; uint32_t sum=0;
+  FRESULT r=mode_read_file("modes.ini",&last,&sum);
+  bool backup=r!=FR_OK;
+  if (backup) {
+    FRESULT br=mode_read_file("modes.bak",&last,&sum);
+    if (br==FR_OK || mode_file_missing(r)) r=br;
+  }
+  bool temporary=false;
+  if (r!=FR_OK) {
+    FRESULT tr=mode_read_file("modes.new",&last,&sum);
+    if (tr==FR_OK) {r=tr; temporary=true;}
+  }
+  f_mount(NULL,"",0);
+  if (r!=FR_OK) {mode_disk_status=mode_file_missing(r)?"No saved profiles":"Invalid / read error"; return;}
+  h4_store_install(); // only after complete validation AND successful file close
+  mode_disk_checksum=sum; mode_disk_known=!backup;
+  mode_active=H4_MODE_NONE; // don't overwrite freshly loaded profiles via mode_save()
+  mode_disk_status=temporary?"Recovered temp":backup?"Backup loaded":"Loaded";
+  if (last!=H4_MODE_NONE) {
+    // Never disable calibration on startup. The profile remains available
+    // through the existing confirmation dialog if incompatible.
+    if (!mode_apply(last,false,false)) mode_disk_status="Cal range differs";
+  }
+}
+static void mode_disk_save(bool force) {
+  if (!force && !mode_disk_auto) return;
+  if (mode_active==H4_MODE_NONE || !mode_valid_range(mode_current_range(mode_active).range)) {
+    if (force) mode_disk_status="Select a valid mode";
+    return;
+  }
+  mode_save();
+  uint32_t hash=mode_band_hash(), sum=0, check=0;
+  if (!h4_store_write(mode_active,hash,NULL,NULL,&sum)) return;
+  if (!force && mode_disk_known && sum==mode_disk_checksum) return;
+  lcd_bulk_finish();
+  FRESULT r=f_mount(fs_volume,"",1);
+  if (r!=FR_OK) {mode_disk_auto=false; mode_disk_status="No microSD"; f_mount(NULL,"",0); return;}
+  mode_disk_auto=true;
+  r=f_open(fs_file,"modes.new",FA_CREATE_ALWAYS|FA_WRITE);
+  if (r==FR_OK) {
+    mode_sd_stream stream={0};
+    bool ok=h4_store_write(mode_active,hash,mode_sd_io,&stream,&check);
+    r=f_close(fs_file);
+    if (!ok || sum!=check) r=FR_DISK_ERR;
+  }
+  h4_mode_id last=H4_MODE_NONE;
+  // Verify new contents before touching the previous file(s).
+  if (r==FR_OK) {
+    r=mode_read_file("modes.new",&last,&check);
+    if (r==FR_OK && (check!=sum || last!=mode_active)) r=FR_INVALID_OBJECT;
+  }
+  if (r==FR_OK) {
+    FRESULT old=mode_read_file("modes.ini",&last,&check);
+    if (old==FR_OK) {
+      r=f_unlink("modes.bak"); if (mode_file_missing(r)) r=FR_OK;
+      if (r==FR_OK) r=f_rename("modes.ini","modes.bak");
+    } else if (old==FR_INVALID_OBJECT) {
+      // Keep any good backup if the primary file was already damaged.
+      r=f_unlink("modes.ini");
+    } else if (!mode_file_missing(old)) r=old;
+    if (r==FR_OK) r=f_rename("modes.new","modes.ini");
+  }
+  f_mount(NULL,"",0);
+  if (r==FR_OK) {mode_disk_known=true;mode_disk_checksum=sum;mode_disk_status="Saved";}
+  else {mode_disk_known=false;mode_disk_status="Save failed";}
+}
+static UI_FUNCTION_ADV_CALLBACK(menu_mode_disk_acb) {
+  if (b) {plot_printf(b->label,sizeof(b->label),"%s\n%s",data?"Load profiles":"Save profiles",mode_disk_status);return;}
+  if (data) mode_disk_load(); else mode_disk_save(true);
+}
+static const menuitem_t menu_mode_storage[]={
+  {MT_ADV_CALLBACK,0,"Save profiles",menu_mode_disk_acb},
+  {MT_ADV_CALLBACK,1,"Load profiles",menu_mode_disk_acb},
+  {MT_NEXT,0,NULL,menu_back}
+};
+
 static const menuitem_t menu_advanced[]={
   { MT_SUBMENU,  0, "FREQUENCY",   menu_stimulus },
   { MT_SUBMENU,  0, "DISPLAY",     menu_display },
@@ -3240,7 +3381,7 @@ const menuitem_t menu_top[] = {
   {MT_CALLBACK,H4_MODE_COMPONENTS,"Components",menu_mode_open_cb},
   {MT_CALLBACK,0,"Advanced",menu_advanced_open_cb},
   {MT_SUBMENU,0,"Calibration",menu_cal},
-  {MT_SUBMENU,0,"Settings",menu_config},
+  {MT_CALLBACK,0,"Back",menu_grid_exit_cb},
 #else
   { MT_SUBMENU, 0, "DISPLAY",   menu_display },
   { MT_SUBMENU, 0, "MARKER",    menu_marker },
@@ -3647,7 +3788,7 @@ static const uint8_t mode_icons[6][96]={
 };
 static const char * const launcher_titles[9]={
   "Frequency response", "Antenna SWR", "Antenna analysis",
-  "Multi-band SWR", "Cable tools", "Components", "Advanced", "Calibration", "Settings"
+  "Multi-band SWR", "Cable tools", "Components", "Advanced", "Calibration", "Back"
 };
 static const char * const launcher_subtitles[6]={
   "S21 / S11 / Filters", "SWR / Tuning", "Bode / Smith / R-X",
@@ -3710,7 +3851,6 @@ static void grid_draw(uint32_t mask) {
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
 static int grid_hit_test(int x, int y) {
-  if (x>=378 && x<473 && y>=5 && y<33) return -2; // Plot header
   bool launcher=menu_is_launcher();
   for(int i=0;i<GRID_COUNT;++i) {
     grid_rect_t r=grid_rect(i,launcher);
@@ -3724,28 +3864,20 @@ static int grid_hit_test(int x, int y) {
 #define SUB_Y 42
 #define SUB_GAP 5
 #define SUB_BOTTOM 315
-#define SUB_PLOT_X 378
-#define SUB_PLOT_Y 5
-#define SUB_PLOT_W 95
-#define SUB_PLOT_H 28
 
 typedef struct { int x, y, w, h; } sub_rect_t;
 
-// Band range has its own layout even when another menu has eight tiles.
+// Band range has its own layout even when another menu has seven tiles.
 #define SUB_BAND_LAYOUT 100
 static bool sub_is_band_range(void) {
   return menu_stack[menu_current_level]==menu_band_range;
 }
-static bool sub_has_plot(void) {
-  const menuitem_t *m=menu_stack[menu_current_level];
-  return !sub_is_band_range() && m!=band_picker && m!=menu_mode_actions &&
-         m!=menu_mode_cable_actions && m!=menu_mode_tdr_actions && m!=menu_mode_confirm;
-}
 static sub_rect_t sub_rect(int index, int count) {
   if (sub_is_band_range()) {
-    if (index==0) return (sub_rect_t){7,42,466,70};
-    if (index<=4) return (sub_rect_t){7+(index-1)%2*235,117+(index-1)/2*65,231,60};
-    return (sub_rect_t){7+(index-5)*157,247,152,68};
+    if (index==0) return (sub_rect_t){7,42,466,82};
+    if (index==1) return (sub_rect_t){7,129,466,55};
+    if (index<=3) return (sub_rect_t){7+(index-2)*235,189,231,60};
+    return (sub_rect_t){7+(index-4)*157,254,152,61};
   }
   int cols = count > 10 ? 3 : 2;
   int rows = (count + cols - 1) / cols;
@@ -3758,8 +3890,6 @@ static sub_rect_t sub_rect(int index, int count) {
 }
 
 static int sub_hit_test(int x, int y, int count) {
-  if (sub_has_plot() && x >= SUB_PLOT_X && x < SUB_PLOT_X+SUB_PLOT_W &&
-      y >= SUB_PLOT_Y && y < SUB_PLOT_Y+SUB_PLOT_H) return -2;
   for (int i=0; i<count; ++i) {
     sub_rect_t r = sub_rect(i, count);
     if (x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h) return i;
@@ -3773,7 +3903,7 @@ static const char *sub_title(void) {
     return mode_active==H4_MODE_MULTI?"Multi-band SWR overview":mode_names[mode_active];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
     {menu_mode_analysis,"Antenna analysis"}, {menu_mode_cable,"Cable tools"},
-    {menu_mode_confirm,"Calibration / range"},
+    {menu_mode_confirm,"Calibration / range"}, {menu_mode_storage,"Mode profiles"},
     {menu_stimulus,"Frequency"}, {menu_display,"Display"},
     {menu_band_range,"Band range"}, {band_picker,"Select bands"},
     {menu_marker,"Markers"}, {menu_cal,"Calibration"},
@@ -3874,44 +4004,71 @@ static void sub_pretty_label(char *out, unsigned capacity, const char *in, bool 
   out[n]=0;
 }
 
-// Pick a real-size font; never magnify a bitmap. Preserve color escapes.
-static void sub_label(sub_rect_t r, const char *text, int left, int right, pixel_t bg) {
+// Choose a font for each line independently. If vertical space is tight,
+// retain the larger font on the earliest fitting lines (normally the title).
+static void sub_label(sub_rect_t r, const char *text, int left, int right, pixel_t bg, pixel_t fg) {
   const unsigned char *p=(const unsigned char *)text;
-  int lines=get_lines_count(text), width=right-left;
-  const aa_font_t *font=&aa_font_17;
-  for (int attempt=0; attempt<2; ++attempt) {
-    int maxw=0;
-    const unsigned char *q=p;
-    while (*q) {
-      const unsigned char *end=q;
-      while (*end && *end!='\n') ++end;
-      int w=aa_line_width(font,q,end);
-      if (w>maxw) maxw=w;
-      q=*end ? end+1 : end;
-    }
-    if (maxw<=width && lines*(font->height+2)-2<=r.h-6) break;
-    font=&aa_font_13;
-  }
-  // Three 15-pixel AA lines fit a 50-pixel tile with compact spacing.
-  // Use the entire interior, leaving two pixels at each edge.
+  int lines=get_lines_count(text), width=right-left, height=r.h-4;
+  int small_h=aa_font_13.height, large_h=aa_font_17.height;
   int gap=2;
-  if (lines>1 && lines*font->height+(lines-1)*gap>r.h-4) {
-    gap=(r.h-4-lines*font->height)/(lines-1);
+  if (lines>1 && lines*small_h+(lines-1)*gap>height) {
+    gap=(height-lines*small_h)/(lines-1);
     if (gap<0) gap=0;
   }
-  int step=font->height+gap;
-  int y=r.y+(r.h-(lines*font->height+(lines-1)*gap))/2;
+  int base=lines*small_h+(lines-1)*gap;
+  int large_limit=(height-base)/(large_h-small_h);
+  if (large_limit<0) large_limit=0;
+  int large_count=0;
+  for (const unsigned char *q=p; *q;) {
+    const unsigned char *end=q;
+    while (*end && *end!='\n') ++end;
+    if (aa_line_width(&aa_font_17,q,end)<=width && large_count<large_limit)
+      ++large_count;
+    q=*end ? end+1 : end;
+  }
+  int y=r.y+(r.h-base-large_count*(large_h-small_h))/2;
   if (y<r.y+2) y=r.y+2;
-  pixel_t fg=GRID_TEXT;
-  while (*p && y+font->height<=r.y+r.h-2) {
+  while (*p) {
     const unsigned char *end=p;
     while (*end && *end!='\n') ++end;
+    const aa_font_t *font=&aa_font_13;
+    if (large_count && aa_line_width(&aa_font_17,p,end)<=width) {
+      font=&aa_font_17;
+      --large_count;
+    }
+    if (y+font->height>r.y+r.h-2) break;
     int w=aa_line_width(font,p,end);
     int x=left+(w<width ? (width-w)/2 : 0);
     aa_line(font,p,end,x,y,right,&fg,bg);
     p=*end ? end+1 : end;
-    y+=step;
+    y+=font->height+gap;
   }
+}
+
+// Same integer-Hz formatter as plot.c:draw_frequencies(), without its
+// fixed-width left padding. Compact spacing only if needed. Avoid the
+// precision-limited %q variant: retain the original formatter's full digits.
+static void sub_sweep_label(char *label, int size, int width) {
+  freq_t start=get_sweep_frequency(ST_START), stop=get_sweep_frequency(ST_STOP);
+  plot_printf(label,size,"Bands / range\n%q" S_Hz " - %q" S_Hz,start,stop);
+  char *value=strchr(label,'\n');
+  if (!value || aa_width(&aa_font_13,++value)<=width) return;
+  char *out=value;
+  for (const char *in=value; *in; ++in)
+    if (*in!=' ') *out++=*in;
+  *out=0;
+  if (aa_width(&aa_font_13,value)<=width) return;
+  // Use one common unit if both endpoints have the same unit.
+  char *dash=strchr(value,'-');
+  if (dash && dash-value>=3 && out-dash>=4 &&
+      (dash[-3]=='G'||dash[-3]=='M'||dash[-3]=='k') &&
+      memcmp(dash-3,out-3,3)==0) {
+    memmove(dash-3,dash,(size_t)(out-dash)+1);
+    if (aa_width(&aa_font_13,value)<=width) return;
+  }
+  // Unusual mixed units: exact integer Hz is always shorter than two
+  // prefixed 1-Hz-resolution values. Never clip a frequency digit.
+  plot_printf(label,size,"Bands / range\n%u - %u Hz",(unsigned)start,(unsigned)stop);
 }
 
 static void sub_draw(uint32_t mask) {
@@ -3937,7 +4094,8 @@ static void sub_draw(uint32_t mask) {
       plot_printf(b.label,sizeof(b.label),"%s\n" R_LINK_COLOR "%.6q" S_Hz,m->label,get_sweep_frequency(freq_types[m-menu_stimulus]));
       text=b.label;
     }
-    bool back=m->reference==(const void *)menu_back_cb;
+    bool back=m->reference==(const void *)menu_back_cb ||
+              (m->reference==(const void *)menu_band_page_cb && m->data==0);
     bool custom=b.bg!=LCD_MENU_COLOR && b.bg!=LCD_MENU_ACTIVE_COLOR;
     bool arrow=b.icon<0 && m->type==MT_SUBMENU;
     pixel_t stripe=custom?GET_PALTETTE_COLOR(b.bg):0;
@@ -3952,19 +4110,19 @@ static void sub_draw(uint32_t mask) {
     sub_pretty_label(pretty,sizeof(pretty),text,plain,plain);
     if (plain && aa_width(&aa_font_17,pretty)>right-left)
       sub_pretty_label(pretty,sizeof(pretty),text,plain,false);
+    // Frequency response: show the applied sweep, not the selected band names.
+    // Use the full display/cache label buffer to fit two exact Hz values.
+    if (mode_active==H4_MODE_RESPONSE && m==&menu_mode_actions[0]) {
+      sub_sweep_label(pretty,sizeof(pretty),right-left);
+    }
     if (m->reference==(const void *)menu_band_select_acb) {
-      // Full-width tile: use the larger display label; keep two lines and
-      // shorten long lists at whole-name boundaries with a remaining count.
-      unsigned cap=sizeof(pretty);
-      do {
-        band_selection_label(pretty,cap);
-        if (aa_width(&aa_font_13,strchr(pretty,'\n')+1)<=right-left || cap<=24) break;
-        cap-=4;
-      } while (true);
+      // Three lines in the 64-byte render/cache buffer. All names that fit
+      // are shown; the original unexpanded endpoints are always reserved.
+      band_selection_label(pretty,sizeof(pretty));
     }
     // Calibration range is a three-line status tile. Format into the
     // larger display buffer, so the end frequency cannot be truncated by
-    // the legacy 32-byte callback label. C0..C6 match the plot slot IDs;
+    // the legacy 32-byte callback label. C0..C3 on H4 match the plot slot IDs;
     // C* is unslotted calibration (RAM or a calibration loaded from SD).
     if (m->reference==(const void *)menu_cal_range_acb && strchr(text,'\n')) {
       if (lastsaveid<SAVEAREA_MAX)
@@ -4000,7 +4158,7 @@ static void sub_draw(uint32_t mask) {
       foreground_color=GRID_HIGHLIGHT; background_color=bg;
       lcd_drawchar(S_RARROW[0],right+4,r.y+(r.h-FONT_GET_HEIGHT)/2);
     }
-    sub_label(r,pretty,left,right,bg);
+    sub_label(r,pretty,left,right,bg,GRID_TEXT);
   }
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
@@ -4026,26 +4184,33 @@ static void menu_draw(uint32_t mask) {
     mask=(uint32_t)-1;
     menu_drawn_layout=layout;
   }
-  if (full || !menu_drawn_title || strcmp(menu_drawn_title,title)!=0) {
+  bool header_changed=full || !menu_drawn_title || strcmp(menu_drawn_title,title)!=0;
+  if (header_changed) {
     grid_fill(0,2,LCD_WIDTH,34,GRID_HEADER);
     if (grid) {
       grid_text(103,19,title,&aa_font_22,190,GRID_TEXT,GRID_HEADER);
-      grid_text(320,19,"UI 0.4.0",&aa_font_13,100,GRID_SECONDARY,GRID_HEADER);
-      grid_fill(SUB_PLOT_X,SUB_PLOT_Y,SUB_PLOT_W,SUB_PLOT_H,GRID_EXIT);
-      grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+SUB_PLOT_H/2,"Plot",&aa_font_13,SUB_PLOT_W-8,GRID_TEXT,GRID_EXIT);
+      grid_text(402,19,"Breeze 0.4.1.8",&aa_font_13,136,GRID_SECONDARY,GRID_HEADER);
     } else {
       const aa_font_t *font=&aa_font_22;
       int w=aa_width(font,title);
-      if (w>SUB_PLOT_X-16) {font=&aa_font_17; w=aa_width(font,title);}
-      if (w>SUB_PLOT_X-16) {font=&aa_font_13; w=aa_width(font,title);}
-      if (w>SUB_PLOT_X-16) w=SUB_PLOT_X-16;
+      if (w>LCD_WIDTH-16) {font=&aa_font_17; w=aa_width(font,title);}
+      if (w>LCD_WIDTH-16) {font=&aa_font_13; w=aa_width(font,title);}
+      if (w>LCD_WIDTH-16) w=LCD_WIDTH-16;
       grid_text(8+w/2,19,title,font,w,GRID_TEXT,GRID_HEADER);
-      if (sub_has_plot()) {
-        grid_fill(SUB_PLOT_X,SUB_PLOT_Y,SUB_PLOT_W,SUB_PLOT_H,GRID_EXIT);
-        grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+SUB_PLOT_H/2,"Plot",&aa_font_13,SUB_PLOT_W-8,GRID_TEXT,GRID_EXIT);
-      }
     }
     menu_drawn_title=title;
+  }
+  if (menu_stack[menu_current_level]==band_picker) {
+    // Picker has at most 12 tiles. Reuse its unused cache slot 15 for the
+    // exact draft range; only redraw the right side of the header on change.
+    char range_label[40];
+    plot_printf(range_label,sizeof(range_label),"%q" S_Hz " - %q" S_Hz,
+                band_draft.start,band_draft.stop);
+    bool changed=menu_tile_changed(15,0x80000000u,range_label);
+    if (header_changed || changed) {
+      if (!header_changed) grid_fill(216,2,LCD_WIDTH-216,34,GRID_HEADER);
+      grid_text(344,19,range_label,&aa_font_13,256,GRID_SECONDARY,GRID_HEADER);
+    }
   }
   // -1 now means compare all tiles, not clear the LCD.
   if (menu_is_grid()) grid_draw(mask);
@@ -4128,7 +4293,6 @@ static void ui_menu_touch(int touch_x, int touch_y) {
 #ifdef H4_GRID_MENU
   {
     int i = menu_is_grid() ? grid_hit_test(touch_x,touch_y) : sub_hit_test(touch_x,touch_y,current_menu_get_count());
-    if (i == -2) { touch_wait_release(); ui_mode_normal(); return; }
     if (i >= 0) {
       int old = selection;
       selection = i;
@@ -4557,9 +4721,9 @@ static void input_band_range(uint16_t data, button_t *b) {
   if (b) {
     if (data==KM_BAND_EXPANSION)
       plot_printf(b->label,sizeof(b->label),"Expansion\n%u%%",band_expansion);
-    else plot_printf(b->label,sizeof(b->label),"%s\n%u Hz",
+    else plot_printf(b->label,sizeof(b->label),"%s\n%q" S_Hz,
                      data==KM_BAND_START?"Start":"Stop",
-                     (unsigned)(data==KM_BAND_START?band_draft.start:band_draft.stop));
+                     data==KM_BAND_START?band_draft.start:band_draft.stop);
     return;
   }
   uint32_t value;
@@ -4576,8 +4740,12 @@ static void input_band_range(uint16_t data, button_t *b) {
   band_input_error=!h4_band_uint(kp_buf,data==KM_BAND_EXPANSION?H4_BAND_EXP_MAX:FREQUENCY_MAX,&value);
   if (band_input_error) return;
   if (data==KM_BAND_EXPANSION) {
+    unsigned old=band_expansion;
     band_expansion=value;
-    if (!band_manual) band_auto_range();
+    if (band_mask && !band_auto_range()) {
+      band_expansion=old;
+      band_input_error=true;
+    }
   } else if (value>=FREQUENCY_MIN) {
     if (data==KM_BAND_START) band_draft.start=value; else band_draft.stop=value;
     band_manual=true;
@@ -5030,6 +5198,9 @@ static void ui_mode_normal(void) {
     request_to_redraw(REDRAW_ALL);
 #endif
   ui_mode = UI_NORMAL;
+#ifdef H4_GRID_MENU
+  mode_disk_save(false);
+#endif
 }
 
 #define MARKER_SPEEDUP  3
@@ -5347,6 +5518,7 @@ void ui_init() {
   touch_init();
 #ifdef H4_GRID_MENU
   band_reload();
+  mode_disk_load();
 #endif
   // Set LCD display brightness
  //#ifdef  __LCD_BRIGHTNESS__

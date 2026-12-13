@@ -175,7 +175,7 @@ void initI2S(void *buffer, uint16_t count);
 
 #define FLASH_PAGESIZE 0x800
 
-#define SAVEAREA_MAX 7
+#define SAVEAREA_MAX 4 // H4: four 16 KiB slots; 190 KiB for firmware
 
 // Depend from config_t size, should be aligned by FLASH_PAGESIZE
 #define SAVE_CONFIG_SIZE        0x00000800

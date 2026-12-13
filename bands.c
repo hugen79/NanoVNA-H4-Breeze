@@ -88,31 +88,27 @@ bool h4_band_append(h4_band_t *table, unsigned *count, const h4_band_t *row) {
     if (!strcmp(table[i].name,row->name)) return false;
   table[(*count)++]=*row; return true;
 }
-/* Expand in uint64_t before clamping: 2 GHz * 1000% exceeds uint32_t. */
-static uint64_t margin(uint32_t span, unsigned expansion) {
-  return ((uint64_t)span*expansion+50u)/100u;
+/* Expand the absolute endpoints in uint64_t, then clamp to hardware limits. */
+static uint64_t margin(uint32_t frequency, unsigned expansion) {
+  return ((uint64_t)frequency*expansion+50u)/100u;
 }
 bool h4_band_range(const h4_band_t *table, unsigned count, uint32_t mask,
-                   unsigned expansion, bool per_band, uint32_t min, uint32_t max,
+                   unsigned expansion, uint32_t min, uint32_t max,
                    h4_range_t *out) {
   if (!count || count>H4_BAND_MAX || !mask || min>=max || expansion>H4_BAND_EXP_MAX ||
       (count<32 && (mask>>count))) return false;
-  uint64_t lo=UINT64_MAX, hi=0;
+  uint32_t lo=UINT32_MAX, hi=0;
   for (unsigned i=0;i<count;++i) {
     if (!(mask&(UINT32_C(1)<<i))) continue;
     uint32_t a=table[i].start, b=table[i].stop;
     if (a>=b || a<min || b>max) return false;
-    uint64_t d=per_band?margin(b-a,expansion):0;
-    uint64_t l=d>a?0:a-d, h=(uint64_t)b+d;
-    if (l<lo) lo=l;
-    if (h>hi) hi=h;
+    if (a<lo) lo=a;
+    if (b>hi) hi=b;
   }
-  if (!per_band) {
-    uint64_t d=margin((uint32_t)(hi-lo),expansion);
-    lo=d>lo?0:lo-d; hi+=d;
-  }
-  if (lo<min) lo=min;
-  if (hi>max) hi=max;
-  if (lo>=hi) return false;
-  out->start=(uint32_t)lo; out->stop=(uint32_t)hi; return true;
+  uint64_t dl=margin(lo,expansion), h=(uint64_t)hi+margin(hi,expansion);
+  uint32_t l=dl>=lo?min:lo-(uint32_t)dl;
+  if (l<min) l=min;
+  if (h>max) h=max;
+  if (l>=h) return false;
+  out->start=l; out->stop=(uint32_t)h; return true;
 }

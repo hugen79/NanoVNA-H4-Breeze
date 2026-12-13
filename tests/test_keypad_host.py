@@ -60,7 +60,7 @@ typedef struct{uint8_t size,type;struct{uint8_t pos,c;}buttons[];}keypads_t;
 static const keypads_t *keypads;
 '''
 font=part('#define GRID_BG','#define GRID_GREEN')+part('static void grid_fill(', '// 32x24 monochrome, generated')
-pretty=part('static bool sub_keep_word(', '// Pick a real-size font')
+pretty=part('static bool sub_keep_word(', '// Choose a font for each line independently.')
 keydata=part('enum {NUM_KEYBOARD, TXT_KEYBOARD};','// Get value from keyboard functions')
 table=r'''
 enum {KM_START, KM_STOP, KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP, KM_RTC_DATE, KM_RTC_TIME, KM_S1P_NAME, KM_FLOAT, KM_NFLOAT, KM_MKUFLOAT, KM_MFLOAT};

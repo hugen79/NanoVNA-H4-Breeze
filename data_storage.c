@@ -28,6 +28,24 @@ uint16_t lastsaveid = 0;
 #error "Increase checksum_ok type for save more cache slots"
 #endif
 
+#if defined(NANOVNA_F303)
+// New H4 flash layout: reject old slots 3..6 at the new slot 0..3 addresses.
+// This tag affects only internal flash checksums, not the SD .cal format.
+#define CAL_FLASH_CHECKSUM_TAG 0x42344634u
+_Static_assert(SAVEAREA_MAX == 4 && SAVE_PROP_CONFIG_ADDR == 0x0802F800u,
+               "H4 calibration addresses must match STM32F303xC.ld");
+_Static_assert(SAVE_CONFIG_ADDR == 0x0803F800u && FLASH_TOTAL_SIZE == 256u*1024u,
+               "H4 config/flash boundary mismatch");
+#else
+#define CAL_FLASH_CHECKSUM_TAG 0u
+#endif
+_Static_assert(sizeof(properties_t) <= SAVE_PROP_CONFIG_SIZE, "Calibration does not fit slot");
+_Static_assert(sizeof(config_t) <= SAVE_CONFIG_SIZE, "Config does not fit page");
+_Static_assert(SAVE_PROP_CONFIG_SIZE % FLASH_PAGESIZE == 0 &&
+               SAVE_CONFIG_SIZE % FLASH_PAGESIZE == 0 &&
+               SAVE_PROP_CONFIG_ADDR % FLASH_PAGESIZE == 0,
+               "Calibration and config must be page aligned");
+
 // properties CRC check cache (max 8 slots)
 static uint8_t checksum_ok = 0;
 
@@ -71,11 +89,14 @@ int caldata_save(uint32_t id) {
 
   // Apply magic word and calculate checksum
   current_props.magic = PROPERTIES_MAGIC;
-  current_props.checksum = checksum(&current_props, sizeof current_props - sizeof current_props.checksum);
+  current_props.checksum = checksum(&current_props, sizeof current_props - sizeof current_props.checksum) ^ CAL_FLASH_CHECKSUM_TAG;
 
   // write to flash
   uint16_t *dst = (uint16_t*)calibration_slot_area(id);
   flash_program_half_word_buffer(dst, (uint16_t*)&current_props, sizeof(properties_t));
+  // RAM and SD files retain the original checksum convention.
+  current_props.checksum ^= CAL_FLASH_CHECKSUM_TAG;
+  checksum_ok &= ~(1u << id);
 
   lastsaveid = id;
   return 0;
@@ -89,7 +110,7 @@ const properties_t * get_properties(uint32_t id) {
   // Check crc cache mask (made it only 1 time)
   if (checksum_ok&(1<<id))
     return src;
-  if (src->magic != PROPERTIES_MAGIC || checksum(src, sizeof *src - sizeof src->checksum) != src->checksum)
+  if (src->magic != PROPERTIES_MAGIC || (checksum(src, sizeof *src - sizeof src->checksum) ^ CAL_FLASH_CHECKSUM_TAG) != src->checksum)
     return NULL;
   checksum_ok|=1<<id;
   return src;
@@ -109,6 +130,7 @@ int caldata_recall(uint32_t id) {
   lastsaveid = id;
   // duplicated saved data onto sram to be able to modify marker/trace
   memcpy(&current_props, src, sizeof(properties_t));
+  current_props.checksum ^= CAL_FLASH_CHECKSUM_TAG;
   return 0;
 }
 

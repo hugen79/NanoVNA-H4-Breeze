@@ -16,7 +16,8 @@ typedef struct {
   uint32_t mask;
   uint16_t points, bandwidth, expansion;
   uint8_t vf;
-  bool valid, manual, per_band;
+  bool valid, manual;
+  bool per_band; // Legacy modes.ini field, no longer selects an algorithm.
 } h4_mode_range;
 typedef struct {
   uint8_t enabled, type, channel, smith;

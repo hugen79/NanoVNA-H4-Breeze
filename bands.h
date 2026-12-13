@@ -18,7 +18,7 @@ typedef struct { uint32_t start, stop; } h4_range_t;
 int h4_band_parse(const char *line, h4_band_t *out);
 bool h4_band_append(h4_band_t *table, unsigned *count, const h4_band_t *row);
 bool h4_band_range(const h4_band_t *table, unsigned count, uint32_t mask,
-                   unsigned expansion, bool per_band, uint32_t min, uint32_t max,
+                   unsigned expansion, uint32_t min, uint32_t max,
                    h4_range_t *out);
 /* Strict decimal integer, bounded without overflow. */
 bool h4_band_uint(const char *s, uint32_t max, uint32_t *out);

@@ -167,7 +167,7 @@ CSRC = $(STARTUPSRC) \
        main.c common.c si5351.c tlv320aic3204.c dsp.c plot.c ui.c lcd.c data_storage.c hardware.c vna_math.c bands.c
 
 ifeq ($(TARGET),F303)
-CSRC += modes.c
+CSRC += modes.c mode_store.c
 endif
 
 # C++ sources that can be compiled in ARM or THUMB mode depending on the global

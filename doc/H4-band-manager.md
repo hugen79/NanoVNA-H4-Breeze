@@ -4,22 +4,27 @@ For the 480 × 320 H4 target. This increment leaves the measurement launcher and
 plot geometry unchanged. Open Main menu → Frequency → Bands / range.
 
 - Bands: choose presets. The quick list shows entries with `true`; All bands
-  shows the complete list. Next/Prev page navigates lists longer than nine.
+  shows the complete list. Clean on page one clears all selected bands, retaining
+  the current draft frequencies. Next page/Back navigates the list, including
+  a second page with the filter control for short custom lists.
 - Tap any band to toggle it; no Single/Multi switch. One or more checked
   bands define one continuous sweep spanning the selection, including gaps.
   Clearing the last band keeps the current draft bounds as a custom range.
   Separate sweeps per band are not implemented yet.
-- Expansion: integer percentage from 0 to 1000, per side. In Per-band mode,
-  expand each selected band's own width and use the minimum start and maximum
-  stop. In Total mode, expand the whole combined span. The actual firmware
+- Expansion: integer percentage from 0 to 1000. In Per-band mode,
+  add that percentage of each selected band's own width on each side, then
+  use the minimum start and maximum stop. In Total mode, increase the complete
+  combined span by that percentage, splitting the added width equally between
+  both sides (rounded to Hz). The actual firmware
   FREQUENCY_MIN/MAX constants bound the result.
-- Start / Stop: enter manual bounds (Hz, k, M or G keypad). Expansion is not
-  reapplied to a manual range until changing the preset selection.
+- Start / Stop: enter manual bounds (Hz, k, M or G keypad). If bands are selected,
+  changing the expansion percentage or algorithm restores automatic bounds.
+  With no bands selected, expansion settings do not change manual frequencies.
 - Apply: validates the draft and applies both endpoints through the original
   sweep/grid update path once. If an enabled calibration does not cover the
   entire new range, it is switched off; enable/calibrate again explicitly using
   the existing Calibration menu. The button warns before applying.
-- Back from the band picker returns to the editor. Back from the editor applies
+- Back on later picker pages returns to the previous page; Back on page one returns to the editor. Back from the editor applies
   a valid range and returns to Frequency. Apply returns to the plot. There is no
   separate Plot shortcut in the editor or picker. If calibration would be switched off, use the explicit Apply button in
   the editor after reading its warning. Invalid drafts stay in the editor.
@@ -115,3 +120,52 @@ the selection restores automatic calculation. Reload bands remains in Expert
 settings → More. Plot is hidden in the range editor and picker, including its
 touch hit area. The existing per-tile refresh cache distinguishes this layout
 from ordinary eight-tile menus. No new static RAM allocations.
+
+### Breeze 0.4.1.2: expansion diagnostics
+
+For 40m + 30m + 20m and Expansion=30%, Per-band gives 6940000–14455000
+Hz and Total gives 4795000–16555000 Hz. The algorithm tile explains equal
+results (no selected bands, zero expansion, one band, or equal bounds).
+On a calculation error, the previous algorithm and bounds are retained and
+Apply is blocked until a valid edit is made. Only changed endpoint tiles
+are explicitly invalidated; no full-screen clear is needed.
+
+### Breeze 0.4.1.3: expansion semantics and picker navigation
+
+Total now means the percentage added to the **whole** sweep width, split
+between the two edges; Per-band remains a percentage added per edge. This
+applies to any nonempty selection, including a single band. For 20m at 30%,
+Per-band is 13895000–14455000 Hz; Total is 13947500–14402500 Hz. For
+40m + 30m + 20m, Per-band is 6940000–14455000 Hz; Total is
+5897500–15452500 Hz. The older 0.4.1.2 Total values above are historical.
+Saved explicit endpoints remain intact until the next automatic calculation.
+With no selected bands, the algorithm button is dimmed and does nothing.
+At zero expansion or when clamped/rounded to the same endpoints, results may
+still coincide. The picker header shows live exact draft START/STOP in Hz;
+only its right part changes when needed, using an unused existing cache slot.
+Back on page two returns to page one (on any later page, the preceding page).
+No new static RAM allocations or changes to measurement code.
+
+
+### Breeze 0.4.1.4: absolute frequency expansion
+
+One full-width Expansion tile replaces both former algorithm controls.
+For selected bands, let lo be the smallest original START and hi the largest
+original STOP. With percentage p, the effective sweep starts at lo-lo*p/100
+and ends at hi+hi*p/100 (rounded to Hz and clamped to hardware limits).
+Example: 10–15 MHz at 30% becomes 7–19.5 MHz. Zero restores the exact preset
+edges. A manual START/STOP edit remains possible; selecting bands or editing
+Expansion recomputes from the original presets, not the previously expanded
+endpoints. With no selected bands, Expansion edits only its stored percentage.
+The full-width Bands tile displays selected names and the original frequency
+interval on the third line, independent of Expansion or manual edits. Long
+lists abbreviate the names with a remaining count rather than losing the
+frequency line. The final sweep endpoints remain in the START/STOP tiles.
+Existing modes.ini files retain their stored actual endpoints until the next
+preset/Expansion edit. Their old per_band field is retained for compatibility
+but ignored by the new calculation. No new static RAM or legacy changes.
+
+Breeze 0.4.1.7: Band range (raw Bands endpoints and draft Start/Stop) and
+Select bands (header draft range) use the native integer-Hz `%q` formatter,
+with automatic units and full 1 Hz precision. Font sizes and geometry are
+unchanged.

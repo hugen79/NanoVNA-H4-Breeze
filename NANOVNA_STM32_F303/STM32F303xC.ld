@@ -19,14 +19,14 @@
  */
 MEMORY
 {
-    flash0  : org = 0x08000000, len = 142k
+    flash0  : org = 0x08000000, len = 190k
     flash1  : org = 0x00000000, len = 0
     flash2  : org = 0x00000000, len = 0
     flash3  : org = 0x00000000, len = 0
     flash4  : org = 0x00000000, len = 0
     flash5  : org = 0x00000000, len = 0
     flash6  : org = 0x00000000, len = 0
-    flash7  : org = 0x0801C800, len = 114k
+    flash7  : org = 0x0802F800, len = 66k
     ram0    : org = 0x20000000, len = 40k
     ram1    : org = 0x00000000, len = 0
     ram2    : org = 0x00000000, len = 0
@@ -94,3 +94,9 @@ SECTIONS
         *(.calsave)
     } > CALDATA_FLASH
 }
+
+/* Keep the firmware and the four 16 KiB calibration slots + 2 KiB config
+   contiguous, page aligned and within the physical 256 KiB Flash. */
+ASSERT(ORIGIN(flash0) + LENGTH(flash0) == ORIGIN(flash7), "H4 firmware/calibration boundary mismatch")
+ASSERT(ORIGIN(flash7) == 0x0802F800 && LENGTH(flash7) == 0x10800, "H4 calibration layout mismatch")
+ASSERT(ORIGIN(flash7) + LENGTH(flash7) == 0x08040000, "H4 flash end mismatch")

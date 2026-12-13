@@ -9,8 +9,9 @@ Six primary tiles: Frequency response, Antenna SWR, Antenna analysis
 (Bode/Smith/R-X), Multi-band SWR (continuous overview), Cable tools
 (native cable length analysis and bandpass TDR), Components (Ls/Cs/Q).
 Advanced opens the previous launcher at the same stack depth, retaining all
-legacy menus. Back from Advanced returns to Measurements; Plot in the header
-returns to the live graph. The active preset is outlined in green. Each mode
+legacy menus. Back from Advanced returns to Measurements; Back on Measurements
+returns to the live graph. Settings is available through Advanced. No menu
+header has a Plot shortcut. The active preset is outlined in green. Each mode
 opens an action menu with direct access to Band range, sweep, markers and
 calibration; cable modes add VF and cable-specific settings. Plot shows the
 existing measurement display. Band range and Select bands retain their UI
@@ -74,3 +75,14 @@ cc -std=gnu11 -Wall -Wextra -Werror -I. tests/test_bands.c bands.c -o /tmp/test-
 Tests use mock native hardware APIs and actual extracted UI logic, not real
 hardware or full firmware. Compile with `make TARGET=F303 -j$(nproc)` and check
 `arm-none-eabi-size -A build/H4.elf` before flashing.
+
+Breeze 0.4.1 persistence: see [Breeze-mode-storage.md](Breeze-mode-storage.md).
+
+Breeze 0.4.1.1: menu navigation and band expansion fixes. Mode action-menu Plot
+tiles are retained; only header Plot shortcuts are removed.
+
+Breeze 0.4.1.6: each submenu label line selects its own font size; the
+Frequency response range tile uses the original plot frequency formatter
+(`%q` with Hz suffix), with compact spacing only when needed. Advanced →
+Frequency retains the original stimulus controls without a Bands / range tile.
+Band Manager remains available in the measurement-mode menus.
