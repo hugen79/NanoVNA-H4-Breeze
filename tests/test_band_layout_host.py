@@ -1,0 +1,132 @@
+"""Host checks for Band range geometry, labels and menu redraw routing.
+Run: python3 tests/test_band_layout_host.py. Does not emulate LCD hardware.
+"""
+from pathlib import Path
+import os
+import shlex
+import subprocess
+import tempfile
+root = Path(__file__).resolve().parents[1]
+s = (root / 'ui.c').read_text()
+def part(a, b):
+    start = s.index(a)
+    return s[start:s.index(b, start)]
+head = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "bands.h"
+#define H4_GRID_MENU 1
+#define H4_UI_CCM_ZERO
+#define H4_UI_CCM_INIT
+#define LCD_WIDTH 480
+#define LCD_HEIGHT 320
+#define GRID_BG 1
+#define GRID_HEADER 2
+#define GRID_TEXT 3
+#define GRID_SECONDARY 4
+#define GRID_EXIT 5
+#define plot_printf snprintf
+typedef int menuitem_t;
+static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, advanced[]={5};
+static const menuitem_t menu_mode_actions[]={6},menu_mode_cable_actions[]={7},menu_mode_tdr_actions[]={8},menu_mode_confirm[]={9};
+static menuitem_t band_picker[]={4};
+static const menuitem_t *menu_stack[1]={menu_band_range};
+static int menu_current_level;
+static unsigned count=8;
+static bool band_manual;
+static uint32_t band_mask;
+static unsigned band_count;
+static const h4_band_t *band_table;
+static bool grid_menu_visible;
+static int menu_drawn_layout=-1;
+static const char *menu_drawn_title;
+static unsigned fills, body_clears, full_clears, plot_labels, tile_writes;
+static unsigned menu_tile_valid;
+static struct {uint32_t state; char label[64];} menu_tile_cache[16];
+#define H4_TILE_CACHE_MAX 16u
+typedef int aa_font_t;
+static const aa_font_t aa_font_22=22,aa_font_17=17,aa_font_13=13;
+static void grid_fill(int x,int y,int w,int h,int color) {
+ assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=480&&y+h<=320); ++fills;
+ if(x==0&&y==36&&w==480&&h==284&&color==GRID_BG) ++body_clears;
+ if(x==0&&y==0&&w==480&&h==320&&color==GRID_BG) ++full_clears;
+}
+static void grid_text(int x,int y,const char *t,const int *font,int width,int fg,int bg){
+ (void)x;(void)y;(void)font;(void)width;(void)fg;(void)bg;
+ if(!strcmp(t,"Plot")) ++plot_labels;
+}
+static int aa_width(const int *font,const char *t){(void)font;return (int)strlen(t)*8;}
+static void set_area_size(int w,int h){assert(!w&&!h);}
+static bool menu_is_launcher(void){return menu_stack[0]==launcher;}
+static bool menu_is_grid(void){return menu_is_launcher()||menu_stack[0]==advanced;}
+static int current_menu_get_count(void){return count;}
+static const char *sub_title(void){return menu_stack[0]==menu_band_range?"Band range":menu_stack[0]==band_picker?"Select bands":"Ordinary";}
+'''
+cache = part('static bool menu_tile_changed(', 'static void menu_invalidate_display(')
+label = part('static unsigned band_selected_count(', 'static void band_sync_plot(') + part('static void band_selection_label(', 'static UI_FUNCTION_ADV_CALLBACK(menu_band_select_acb)')
+geometry = part('#define SUB_X 7', 'static const char *sub_title(')
+# Draw only mock tiles through the actual cache; count header/body fills from
+# actual menu_draw to distinguish geometry changes from ordinary updates.
+stubs = r'''
+static int changed_index=-1;
+static void sub_draw(uint32_t mask){
+ for(unsigned i=0;i<count;++i) if((mask&(1u<<i))&&menu_tile_changed(i,i==changed_index,"Tile")) ++tile_writes;
+}
+static void grid_draw(uint32_t mask){sub_draw(mask);}
+'''.replace('i==changed_index','(int)i==changed_index')
+render = part('static void menu_draw(uint32_t mask) {', '\n#if 0\nstatic void erase_menu_buttons')
+main = r'''
+static void geometry_check(void){
+ for(int i=0;i<8;i++){
+  sub_rect_t a=sub_rect(i,8);
+  assert(a.x>=0&&a.y>=36&&a.x+a.w<=480&&a.y+a.h<=315);
+  assert(sub_hit_test(a.x+a.w/2,a.y+a.h/2,8)==i);
+  assert(sub_hit_test(a.x,a.y,8)==i);
+  assert(sub_hit_test(a.x+a.w-1,a.y+a.h-1,8)==i);
+  for(int j=0;j<i;j++){
+   sub_rect_t b=sub_rect(j,8);
+   assert(a.x>=b.x+b.w||b.x>=a.x+a.w||a.y>=b.y+b.h||b.y>=a.y+a.h);
+  }
+ }
+ assert(sub_rect(0,8).w==466&&sub_rect(0,8).h>=40);
+ assert(sub_rect(1,8).y==sub_rect(2,8).y&&sub_rect(3,8).y==sub_rect(4,8).y);
+ assert(sub_rect(1,8).x==sub_rect(3,8).x&&sub_rect(2,8).x==sub_rect(4,8).x);
+ assert(sub_hit_test(425,18,8)==-1&&sub_hit_test(240,114,8)==-1);
+}
+int main(void){
+ geometry_check();
+ band_table=h4_default_bands;band_count=h4_default_band_count;
+ char text[64];
+ band_mask=(1u<<6)|(1u<<7)|(1u<<8);
+ band_selection_label(text,sizeof(text)); assert(!strcmp(text,"Bands\n40m + 30m + 20m"));
+ band_manual=true;band_selection_label(text,sizeof(text));assert(!strcmp(text,"Bands (manual)\n40m + 30m + 20m"));
+ band_mask=0;band_selection_label(text,sizeof(text));assert(!strcmp(text,"Bands\nCustom range"));
+ h4_band_t long_bands[32];
+ for(unsigned i=0;i<32;i++) {memset(&long_bands[i],0,sizeof(long_bands[i]));snprintf(long_bands[i].name,16,"WWWWWWWWWWWWW%02u",i);}
+ band_table=long_bands;band_count=32;band_mask=UINT32_MAX;
+ for(unsigned cap=24;cap<=64;cap++) {memset(text,0x55,sizeof(text));band_selection_label(text,cap);assert(strlen(text)<cap&&strchr(text,'\n'));if(cap<64)assert(text[cap]==0x55);assert(strstr(text,"bands")||strstr(text," +"));}
+ menu_draw(UINT32_MAX);assert(full_clears==1&&plot_labels==0&&tile_writes==8);
+ unsigned oldfills=fills;menu_draw(UINT32_MAX);assert(fills==oldfills&&tile_writes==8);
+ changed_index=2;menu_draw(UINT32_MAX);assert(fills==oldfills&&tile_writes==9);
+ menu_stack[0]=ordinary;menu_draw(UINT32_MAX);assert(body_clears==1&&plot_labels==1&&tile_writes==17);
+ assert(sub_hit_test(425,18,8)==-2);
+ menu_stack[0]=menu_band_range;menu_draw(UINT32_MAX);assert(body_clears==2&&plot_labels==1&&tile_writes==25);
+ menu_stack[0]=band_picker;menu_draw(UINT32_MAX);assert(body_clears==3&&plot_labels==1&&sub_hit_test(425,18,8)==-1);
+ menu_stack[0]=launcher;count=9;menu_draw(UINT32_MAX);assert(menu_drawn_layout==101&&plot_labels==2);
+ menu_stack[0]=advanced;menu_draw(UINT32_MAX);assert(menu_drawn_layout==0&&plot_labels==3);
+ puts("Band layout, labels, hidden Plot, and partial redraw routing passed.");
+}
+'''
+menu = part('static const menuitem_t menu_band_range[]={', '\n#endif')
+expected = ['menu_band_select_acb', 'KM_BAND_EXPANSION', 'menu_band_mode_acb', 'KM_BAND_START', 'KM_BAND_STOP', 'menu_back_cb', 'menu_band_cancel_cb', 'menu_band_apply_acb']
+positions = [menu.index(x) for x in expected]
+assert positions == sorted(positions) and menu.count('{MT_') == 9
+assert 'Reset range' not in menu and 'Reload bands' not in menu
+with tempfile.TemporaryDirectory(prefix='h4-band-layout-') as tmp:
+    source=Path(tmp)/'test.c'; binary=Path(tmp)/'test'
+    source.write_text(head+cache+label+geometry+stubs+render+main)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-g','-I',str(root),str(source),str(root/'bands.c'),'-o',str(binary)],check=True)
+    subprocess.run([str(binary)],check=True)

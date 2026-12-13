@@ -25,6 +25,7 @@
 #include <string.h>
 #include "si5351.h"
 #include "bands.h"
+#include "modes.h"
 
 // Use size optimization (UI not need fast speed, better have smallest size)
 #pragma GCC optimize ("Os")
@@ -193,9 +194,42 @@ static uint8_t keyboard_temp;           // Use for custom keyboard processing
 static uint8_t menu_current_level = 0;
 #if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
 #define H4_GRID_MENU 1
+// Only new CPU-only UI state belongs in CCM; legacy state and DMA stay in SRAM.
+#define H4_UI_CCM_ZERO __attribute__((section(".ram4_clear.h4_ui"), aligned(4)))
+#define H4_UI_CCM_INIT __attribute__((section(".ram4_init.h4_ui"), aligned(4)))
 // Temporary developer shortcut: tap top center to capture the current LCD.
 #define H4_DEBUG_SCREENSHOT 1
-static bool grid_menu_visible = false;
+static H4_UI_CCM_ZERO bool grid_menu_visible;
+// Cache the visible menu, not a framebuffer. -1 means LCD content was lost.
+static H4_UI_CCM_INIT int menu_drawn_layout = -1;
+static H4_UI_CCM_ZERO const char *menu_drawn_title;
+#define H4_TILE_CACHE_MAX 16u
+static H4_UI_CCM_ZERO struct { uint32_t state; char label[64]; } menu_tile_cache[H4_TILE_CACHE_MAX];
+static H4_UI_CCM_ZERO uint32_t menu_tile_valid;
+// New CPU-only keyboard navigation state; do not move legacy SRAM objects.
+static H4_UI_CCM_ZERO bool keypad_from_menu;
+static H4_UI_CCM_ZERO int8_t keypad_menu_focus;
+
+static bool menu_tile_changed(unsigned i, uint32_t state, const char *label) {
+  if (i>=H4_TILE_CACHE_MAX) return true;
+  uint32_t bit=UINT32_C(1)<<i;
+  if ((menu_tile_valid&bit) && menu_tile_cache[i].state==state &&
+      strcmp(menu_tile_cache[i].label,label)==0) return false;
+  size_t len=strlen(label);
+  if (len>=sizeof(menu_tile_cache[i].label)) {
+    menu_tile_valid&=~bit;
+    return true;
+  }
+  menu_tile_cache[i].state=state;
+  memcpy(menu_tile_cache[i].label,label,len+1);
+  menu_tile_valid|=bit;
+  return true;
+}
+static void menu_invalidate_display(void) {
+  menu_drawn_layout=-1;
+  menu_tile_valid=0;
+  menu_drawn_title=NULL;
+}
 #endif
 static int8_t  selection = -1;
 
@@ -253,6 +287,9 @@ static void menu_draw(uint32_t mask);
 static void menu_move_back(bool leave_ui);
 static void menu_push_submenu(const menuitem_t *submenu);
 static void menu_set_submenu(const menuitem_t *submenu);
+#ifdef H4_GRID_MENU
+static bool band_back_apply(void);
+#endif
 
 // Icons for UI
 #include "icons_menu.c"
@@ -550,6 +587,9 @@ static void ui_draw_button(uint16_t x, uint16_t y, uint16_t w, uint16_t h, butto
 
 // Draw message box function
 void ui_message_box(const char *header, const char *text, uint32_t delay) {
+#ifdef H4_GRID_MENU
+  if (grid_menu_visible) menu_invalidate_display();
+#endif
   button_t b;
   int x , y;
   b.bg = LCD_MENU_COLOR;
@@ -2051,6 +2091,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_stored_trace_acb) {
 //=====================================================================================================
 static UI_FUNCTION_CALLBACK(menu_back_cb) {
   (void)data;
+#ifdef H4_GRID_MENU
+  if (!band_back_apply()) return;
+#endif
   menu_move_back(false);
 }
 
@@ -2350,21 +2393,21 @@ const menuitem_t menu_sweep_points[] = {
 
 #ifdef H4_GRID_MENU
 // Band range editor. All changes remain in the draft until Apply.
-static h4_band_t band_sd[H4_BAND_MAX];
-static const h4_band_t *band_table=h4_default_bands;
-static unsigned band_count;
-static enum { BAND_DEFAULT, BAND_SD, BAND_INVALID } band_source;
-static uint32_t band_mask;
-static h4_range_t band_draft;
-static unsigned band_expansion=30;
-static bool band_per_band=true, band_multi=false, band_manual=true, band_quick=true;
-static bool band_applied, band_input_error;
-static h4_range_t band_last;
-static uint32_t band_last_mask;
-static unsigned band_last_expansion=30;
-static bool band_last_per_band=true, band_last_multi, band_last_manual=true;
-static unsigned band_page;
-static menuitem_t band_picker[13];
+static H4_UI_CCM_ZERO h4_band_t band_sd[H4_BAND_MAX];
+static H4_UI_CCM_INIT const h4_band_t *band_table=h4_default_bands;
+static H4_UI_CCM_ZERO unsigned band_count;
+static H4_UI_CCM_ZERO enum { BAND_DEFAULT, BAND_SD, BAND_INVALID } band_source;
+static H4_UI_CCM_ZERO uint32_t band_mask;
+static H4_UI_CCM_ZERO h4_range_t band_draft;
+static H4_UI_CCM_INIT unsigned band_expansion=30;
+static H4_UI_CCM_INIT bool band_per_band=true, band_manual=true, band_quick=true;
+static H4_UI_CCM_ZERO bool band_applied, band_input_error;
+static H4_UI_CCM_ZERO h4_range_t band_last;
+static H4_UI_CCM_ZERO uint32_t band_last_mask;
+static H4_UI_CCM_INIT unsigned band_last_expansion=30;
+static H4_UI_CCM_INIT bool band_last_per_band=true, band_last_manual=true;
+static H4_UI_CCM_ZERO unsigned band_page;
+static H4_UI_CCM_ZERO menuitem_t band_picker[13];
 static const menuitem_t menu_band_range[];
 
 // Use the original FatFs workspace; do not draw LCD pixels while it is open.
@@ -2446,15 +2489,30 @@ static void band_sync_plot(void) {
     }
   }
 }
-static UI_FUNCTION_CALLBACK(menu_band_open_cb) {
+static bool band_matches_plot(void) {
+  return band_applied && band_last.start==get_sweep_frequency(ST_START) &&
+                         band_last.stop==get_sweep_frequency(ST_STOP);
+}
+static UI_FUNCTION_ADV_CALLBACK(menu_band_open_cb) {
   (void)data;
+  if (b) {
+    unsigned n=0;
+    if (band_matches_plot()) {
+      for (unsigned i=0;i<band_count;++i) {
+        if (!(band_last_mask&(UINT32_C(1)<<i))) continue;
+        ++n;
+        if (n==1) plot_printf(b->label,sizeof(b->label),"Bands / range\n%s",band_table[i].name);
+      }
+    }
+    if (n>1) plot_printf(b->label,sizeof(b->label),"Bands / range\n%u selected",n);
+    else if (!n) plot_printf(b->label,sizeof(b->label),"Bands / range\nCustom");
+    return;
+  }
   if (!band_count) band_reload();
   band_input_error=false;
   band_expansion=band_last_expansion;
   band_per_band=band_last_per_band;
-  band_multi=band_last_multi;
-  if (!band_applied || band_last.start!=get_sweep_frequency(ST_START) ||
-                       band_last.stop!=get_sweep_frequency(ST_STOP)) band_sync_plot();
+  if (!band_matches_plot()) band_sync_plot();
   else {
     band_draft=band_last;
     band_mask=band_last_mask;
@@ -2473,7 +2531,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_item_acb) {
     plot_printf(b->label,sizeof(b->label),"%s",band_table[data].name);
     return;
   }
-  if (band_multi) band_mask^=bit; else band_mask=bit;
+  band_mask^=bit; // one or several bands, no explicit mode switch
   band_input_error=false;
   if (!band_auto_range()) band_manual=true;
 }
@@ -2502,71 +2560,94 @@ static void band_build_picker(void) {
   band_picker[n++]=(menuitem_t){MT_NEXT,0,NULL,menu_back};
 }
 // 9 entries + two page controls + filter + sentinel = 13 array elements.
-static UI_FUNCTION_ADV_CALLBACK(menu_band_select_acb) {
-  (void)data;
-  if (b) {
-    unsigned n=band_selected_count();
-    if (n==1) {
-      for (unsigned i=0;i<band_count;++i) if (band_mask&(UINT32_C(1)<<i)) {
-        plot_printf(b->label,sizeof(b->label),"Bands\n%s",band_table[i].name); break;
-      }
-    } else plot_printf(b->label,sizeof(b->label),"Bands\n%u selected",n);
+static void band_selection_label(char *label, unsigned capacity) {
+  unsigned n=band_selected_count(), shown=0;
+  plot_printf(label,capacity,"%s\n",band_manual && n ? "Bands (manual)" : "Bands");
+  if (!n) {
+    plot_printf(label,capacity,"Bands\nCustom range");
     return;
   }
+  unsigned len=strlen(label);
+  for (unsigned i=0;i<band_count;++i) {
+    if (!(band_mask&(UINT32_C(1)<<i))) continue;
+    unsigned name_len=strlen(band_table[i].name), sep=shown?3:0;
+    // Reserve room for a remaining-count suffix (at most " +32").
+    unsigned reserve=shown+1<n?4:0;
+    if (len+sep+name_len+reserve>=capacity) break;
+    if (sep) {memcpy(label+len," + ",sep); len+=sep;}
+    memcpy(label+len,band_table[i].name,name_len);
+    len+=name_len; label[len]=0; ++shown;
+  }
+  if (shown<n) {
+    if (shown) plot_printf(label+len,capacity-len," +%u",n-shown);
+    else plot_printf(label+len,capacity-len,"%u bands",n);
+  }
+}
+static UI_FUNCTION_ADV_CALLBACK(menu_band_select_acb) {
+  (void)data;
+  if (b) {band_selection_label(b->label,sizeof(b->label)); return;}
   band_page=0; band_build_picker(); menu_push_submenu(band_picker);
 }
 static UI_FUNCTION_ADV_CALLBACK(menu_band_mode_acb) {
+  (void)data;
   if (b) {
-    plot_printf(b->label,sizeof(b->label),"%s",data?(band_per_band?"Per-band expansion":"Total expansion"):
-                (band_multi?"Multi band":"Single band"));
+    plot_printf(b->label,sizeof(b->label),"%s",band_per_band?"Per-band expansion":"Total expansion");
     return;
   }
   band_input_error=false;
-  if (data) band_per_band=!band_per_band;
-  else {
-    band_multi=!band_multi;
-    if (!band_multi && band_mask) band_mask&=0u-band_mask;
-  }
-  // Keep manually edited bounds until explicitly choosing a preset or Reset.
+  band_per_band=!band_per_band;
+  // Keep manually edited bounds until the band selection changes.
   if (!band_manual) band_auto_range();
 }
-static UI_FUNCTION_ADV_CALLBACK(menu_band_control_acb) {
+// Commit a draft only after validation. Implicit exits never turn calibration off.
+static bool band_commit(bool allow_cal_off) {
+  if (band_input_error || !band_valid_range()) return false;
+  bool cal_off=band_outside_cal();
+  if (cal_off) {
+    if (!allow_cal_off) return false;
+    cal_status&=~CALSTAT_APPLY;
+  }
+  if (cal_off || band_draft.start!=get_sweep_frequency(ST_START) ||
+      band_draft.stop!=get_sweep_frequency(ST_STOP))
+    set_sweep_range(band_draft.start,band_draft.stop);
+  band_last=band_draft; band_applied=true;
+  band_last_mask=band_mask; band_last_expansion=band_expansion;
+  band_last_per_band=band_per_band; band_last_manual=band_manual;
+  return true;
+}
+static UI_FUNCTION_CALLBACK(menu_band_cancel_cb) {
+  (void)data;
+  menu_move_back(false);
+}
+static UI_FUNCTION_ADV_CALLBACK(menu_band_apply_acb) {
+  (void)data;
   if (b) {
-    if (data==0) plot_printf(b->label,sizeof(b->label),"Reset range\n%s",band_manual?"Custom":"Auto");
-    else if (data==1) {
-      const char *status=band_input_error?"Invalid input":!band_valid_range()?"Invalid range":band_outside_cal()?"Cal will turn off":
-           !(cal_status&CALSTAT_APPLY)?"Uncalibrated":cal_power!=current_props._power?"Cal power differs":
-           band_draft.start==cal_frequency0 && band_draft.stop==cal_frequency1 && sweep_points==cal_sweep_points?"Cal exact":"Cal interpolated";
-      plot_printf(b->label,sizeof(b->label),"Apply\n%s",status);
-    } else plot_printf(b->label,sizeof(b->label),"Reload bands\n%s",band_source==BAND_SD?"microSD":band_source==BAND_INVALID?"Invalid - defaults":"Built-in");
+    const char *status=band_input_error?"Invalid input":!band_valid_range()?"Invalid range":band_outside_cal()?"Cal will turn off":
+         !(cal_status&CALSTAT_APPLY)?"Uncalibrated":cal_power!=current_props._power?"Cal power differs":
+         band_draft.start==cal_frequency0 && band_draft.stop==cal_frequency1 && sweep_points==cal_sweep_points?"Cal exact":"Cal interpolated";
+    plot_printf(b->label,sizeof(b->label),"Apply\n%s",status);
     return;
   }
-  if (data==0) {band_input_error=false; if (!band_auto_range()) band_sync_plot();}
-  else if (data==1) {
-    if (band_input_error || !band_valid_range()) return;
-    // Never silently extrapolate calibration beyond its measured frequency range.
-    // Re-enable explicitly in the existing Calibration menu when appropriate.
-    if (band_outside_cal()) cal_status&=~CALSTAT_APPLY;
-    set_sweep_range(band_draft.start,band_draft.stop);
-    band_last=band_draft; band_applied=true;
-    band_last_mask=band_mask; band_last_expansion=band_expansion;
-    band_last_per_band=band_per_band; band_last_multi=band_multi; band_last_manual=band_manual;
-    ui_mode_normal();
-  } else {
-    band_reload(); band_sync_plot(); band_applied=false; band_input_error=false;
+  if (band_commit(true)) ui_mode_normal();
+}
+static UI_FUNCTION_ADV_CALLBACK(menu_band_reload_acb) {
+  (void)data;
+  if (b) {
+    plot_printf(b->label,sizeof(b->label),"Reload bands\n%s",band_source==BAND_SD?"microSD":band_source==BAND_INVALID?"Invalid - defaults":"Built-in");
+    return;
   }
+  band_reload(); h4_modes_forget_bands(); band_sync_plot(); band_applied=false; band_input_error=false;
 }
 static const menuitem_t menu_band_range[]={
   {MT_ADV_CALLBACK,0,"Bands",menu_band_select_acb},
-  {MT_ADV_CALLBACK,0,"Mode",menu_band_mode_acb},
   {MT_ADV_CALLBACK,KM_BAND_EXPANSION,"Expansion",menu_keyboard_acb},
   {MT_ADV_CALLBACK,1,"Expansion type",menu_band_mode_acb},
   {MT_ADV_CALLBACK,KM_BAND_START,"Start",menu_keyboard_acb},
   {MT_ADV_CALLBACK,KM_BAND_STOP,"Stop",menu_keyboard_acb},
-  {MT_ADV_CALLBACK,0,"Reset range",menu_band_control_acb},
-  {MT_ADV_CALLBACK,1,"Apply",menu_band_control_acb},
-  {MT_ADV_CALLBACK,2,"Reload bands",menu_band_control_acb},
-  {MT_NEXT,0,NULL,menu_back}
+  {MT_CALLBACK,0,S_LARROW " BACK",menu_back_cb},
+  {MT_CALLBACK,0,"Cancel",menu_band_cancel_cb},
+  {MT_ADV_CALLBACK,0,"Apply",menu_band_apply_acb},
+  {MT_NEXT,0,NULL,NULL}
 };
 #endif
 
@@ -2580,7 +2661,7 @@ const menuitem_t menu_stimulus[] = {
   { MT_ADV_CALLBACK, KM_VAR,    "JOG STEP\n " R_LINK_COLOR "AUTO",      menu_keyboard_acb },
   { MT_ADV_CALLBACK,      0,    "SWEEP POINTS\n " R_LINK_COLOR "%u",  menu_points_sel_acb },
 #ifdef H4_GRID_MENU
-  { MT_CALLBACK, 0, "Bands / range", menu_band_open_cb },
+  { MT_ADV_CALLBACK, 0, "Bands / range", menu_band_open_cb },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
@@ -2808,6 +2889,9 @@ const menuitem_t menu_device1[] = {
   { MT_CALLBACK, MENU_CONFIG_LOAD,       "LOAD\nCONFIG.INI",               menu_config_cb },
 #endif
 #endif
+#ifdef H4_GRID_MENU
+  { MT_ADV_CALLBACK, 0, "Reload bands", menu_band_reload_acb },
+#endif
   { MT_SUBMENU, 0,                       "CLEAR CONFIG",                   menu_clear },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
@@ -2892,8 +2976,247 @@ static const menuitem_t menu_grid_sweep[] = {
 };
 #endif
 
-const menuitem_t menu_top[] = {
 #ifdef H4_GRID_MENU
+// Measurement presets are UI state only. The native sweep, calibration,
+// transform and trace APIs are the only paths into the acquisition engine.
+static H4_UI_CCM_INIT h4_mode_id mode_active=H4_MODE_NONE;
+static H4_UI_CCM_ZERO h4_mode_id mode_pending;
+static const menuitem_t menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_mode_confirm[], menu_advanced[];
+extern const menuitem_t menu_top[];
+static const char * const mode_names[H4_MODE_COUNT]={
+  "Frequency response", "Antenna SWR", "Antenna Bode", "Antenna Smith", "Antenna R/X",
+  "Multi-band SWR", "Cable length", "Cable TDR", "Components"
+};
+#define H4_VIEW_FLAGS (DOMAIN_MODE|TD_FUNC|TD_WINDOW|TD_MARKER_TRACK|TD_MARKER_DELTA)
+_Static_assert(TRACES_MAX==4 && MARKERS_MAX==8, "H4 mode profile dimensions");
+
+static bool mode_valid_range(h4_range_t r) {
+  return r.start>=FREQUENCY_MIN && r.stop<=FREQUENCY_MAX && r.start<r.stop;
+}
+static h4_mode_range mode_current_range(h4_mode_id id) {
+  h4_mode_range r={0};
+  r.range=(h4_range_t){get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP)};
+  r.points=sweep_points; r.bandwidth=config._bandwidth; r.vf=velocity_factor;
+  r.expansion=h4_mode_default_expansion(id); r.per_band=true; r.manual=true;
+  r.valid=mode_valid_range(r.range);
+  if (band_matches_plot()) {
+    r.mask=band_last_mask; r.expansion=band_last_expansion;
+    r.per_band=band_last_per_band; r.manual=band_last_manual;
+  }
+  return r;
+}
+static void mode_save(void) {
+  h4_mode_range *r=h4_mode_range_for(mode_active);
+  h4_mode_view *v=h4_mode_view_for(mode_active);
+  if (!r || !v) return;
+  *r=mode_current_range(mode_active);
+  for (int i=0;i<TRACES_MAX;++i) {
+    v->tr[i]=(h4_mode_trace){trace[i].enabled,trace[i].type,trace[i].channel,trace[i].smith_format,
+                             trace[i].scale,trace[i].refpos};
+  }
+  for (int i=0;i<MARKERS_MAX;++i)
+    v->mk[i]=(h4_mode_marker){markers[i].frequency,markers[i].index,markers[i].enabled};
+  v->flags=props_mode&H4_VIEW_FLAGS;
+  v->active_trace=current_trace; v->marker_active_idx=active_marker; v->marker_previous_idx=previous_marker;
+  v->measure=current_props._measure; v->valid=true;
+}
+static h4_mode_range mode_target_range(h4_mode_id id) {
+  h4_mode_range *saved=h4_mode_range_for(id);
+  if (saved && saved->valid && mode_valid_range(saved->range)) return *saved;
+  h4_mode_range r=mode_current_range(id);
+  r.expansion=h4_mode_default_expansion(id); r.per_band=true; r.mask=0; r.manual=true;
+  h4_mode_group g=h4_mode_group_for(id);
+  // Reuse a deliberately selected band on first visit, with the new mode's
+  // expansion. If there is no selection, use 20m as the initial preset.
+  if (g==H4_GROUP_RESPONSE || g==H4_GROUP_ANTENNA) {
+    uint32_t mask=band_matches_plot()?band_last_mask:0;
+    if (!mask) for (unsigned i=0;i<band_count;++i) if (!strcmp(band_table[i].name,"20m")) {
+      mask=UINT32_C(1)<<i; break;
+    }
+    if (mask && h4_band_range(band_table,band_count,mask,r.expansion,true,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
+      r.mask=mask; r.manual=false;
+    }
+  } else if (g==H4_GROUP_MULTI) {
+    // Overview is a single sweep. Reuse an existing selection without
+    // expansion, so the subsequent band editor shows the selected bands.
+    uint32_t mask=band_matches_plot()?band_last_mask:0;
+    if (mask && h4_band_range(band_table,band_count,mask,0,true,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
+      r.mask=mask; r.manual=false;
+    }
+  } else if (g==H4_GROUP_CABLE) {
+    // Broad initial span for cable tests; TDR defaults to bandpass transform.
+    r.range=(h4_range_t){100000u,100000000u};
+  }
+  if (!mode_valid_range(r.range)) r.range=(h4_range_t){14000000u,14350000u};
+  r.valid=true;
+  return r;
+}
+static bool mode_cal_outside(h4_mode_range r) {
+  return h4_mode_cal_outside(r.range,(cal_status&CALSTAT_APPLY)!=0,cal_frequency0,cal_frequency1);
+}
+static void mode_trace_default(h4_mode_view *v, unsigned i, unsigned type, unsigned channel) {
+  v->tr[i]=(h4_mode_trace){1,type,channel,channel?MS_LOG:MS_RX,
+                         trace_info_list[type].scale_unit,trace_info_list[type].refpos};
+}
+static void mode_default_view(h4_mode_id id, h4_mode_view *v) {
+  memset(v,0,sizeof(*v));
+  v->active_trace=0; v->marker_active_idx=0; v->marker_previous_idx=MARKER_INVALID;
+  v->mk[0].enabled=1; v->mk[0].index=sweep_points/2;
+  switch(id) {
+    case H4_MODE_RESPONSE:
+      mode_trace_default(v,0,TRC_LOGMAG,1); mode_trace_default(v,1,TRC_LOGMAG,0);
+      v->measure=MEASURE_FILTER; break;
+    case H4_MODE_SWR: case H4_MODE_MULTI:
+      mode_trace_default(v,0,TRC_SWR,0);
+      break;
+    case H4_MODE_BODE:
+      mode_trace_default(v,0,TRC_LOGMAG,0); mode_trace_default(v,1,TRC_PHASE,0); break;
+    case H4_MODE_SMITH:
+      mode_trace_default(v,0,TRC_SMITH,0); break;
+    case H4_MODE_RX:
+      mode_trace_default(v,0,TRC_R,0); mode_trace_default(v,1,TRC_X,0);
+      v->measure=MEASURE_S11_RESONANCE; break;
+    case H4_MODE_CABLE:
+      mode_trace_default(v,0,TRC_LOGMAG,0); v->measure=MEASURE_S11_CABLE; break;
+    case H4_MODE_TDR:
+      mode_trace_default(v,0,TRC_LINEAR,0);
+      v->flags=DOMAIN_TIME|TD_FUNC_BANDPASS|TD_WINDOW_NORMAL; break;
+    case H4_MODE_COMPONENTS:
+      mode_trace_default(v,0,TRC_Ls,0); mode_trace_default(v,1,TRC_Cs,0);
+      mode_trace_default(v,2,TRC_Q,0); break;
+    default: break;
+  }
+  v->valid=true;
+}
+static unsigned mode_marker_index(const h4_mode_marker *m, bool time) {
+  if (time || !m->frequency) return m->index<sweep_points?(unsigned)m->index:(unsigned)sweep_points-1;
+  freq_t a=get_sweep_frequency(ST_START), b=get_sweep_frequency(ST_STOP);
+  if (m->frequency<=a || a==b) return 0;
+  if (m->frequency>=b) return sweep_points-1;
+  return (unsigned)(((uint64_t)(m->frequency-a)*(sweep_points-1)+(b-a)/2)/(b-a));
+}
+static void mode_restore_view(h4_mode_id id) {
+  h4_mode_view *v=h4_mode_view_for(id);
+  if (!v->valid) mode_default_view(id,v);
+  props_mode=(props_mode&~H4_VIEW_FLAGS)|v->flags;
+  // Disable unused traces first, then use the existing setters for every enabled trace.
+  for (int i=0;i<TRACES_MAX;++i) if (!v->tr[i].enabled) set_trace_enable(i,false);
+  for (int i=0;i<TRACES_MAX;++i) if (v->tr[i].enabled) {
+    h4_mode_trace *t=&v->tr[i];
+    set_trace_type(i,t->type,t->channel); trace[i].smith_format=t->smith;
+    set_trace_scale(i,t->scale); set_trace_refpos(i,t->refpos); set_trace_enable(i,true);
+  }
+  if (v->active_trace>=0 && v->active_trace<TRACES_MAX && trace[v->active_trace].enabled)
+    set_active_trace(v->active_trace);
+  for (int i=0;i<MARKERS_MAX;++i) {
+    markers[i].enabled=v->mk[i].enabled;
+    set_marker_index(i,mode_marker_index(&v->mk[i],(v->flags&DOMAIN_TIME)!=0));
+  }
+  active_marker=v->marker_active_idx; previous_marker=v->marker_previous_idx;
+  plot_set_measure_mode(v->measure);
+  select_lever_mode(LM_MARKER);
+  request_to_redraw(REDRAW_ALL|REDRAW_PLOT|REDRAW_MARKER|REDRAW_BACKUP);
+}
+static bool mode_apply(h4_mode_id id, bool allow_cal_off, bool keep_range) {
+  if ((unsigned)id>=H4_MODE_COUNT) return false;
+  mode_save();
+  h4_mode_range r=mode_target_range(id);
+  if (keep_range) {
+    h4_mode_range now=mode_current_range(id);
+    if (!now.valid) return false;
+    r.range=now.range; r.mask=now.mask; r.manual=true;
+  }
+  if (mode_cal_outside(r)) {
+    if (!allow_cal_off) return false;
+    cal_status&=~CALSTAT_APPLY;
+  }
+  // Reset the existing sweep cursor even when the frequencies are identical:
+  // the channel mask or the frequency/time-domain view may have changed.
+  set_sweep_range(r.range.start,r.range.stop);
+  if (r.points!=sweep_points) set_sweep_points(r.points);
+  if (r.bandwidth!=config._bandwidth) set_bandwidth(r.bandwidth);
+  band_last=r.range; band_last_mask=r.mask; band_last_expansion=r.expansion;
+  band_last_manual=r.manual; band_last_per_band=r.per_band; band_applied=true;
+  if (h4_mode_group_for(id)==H4_GROUP_CABLE) velocity_factor=r.vf;
+  *h4_mode_range_for(id)=r;
+  mode_restore_view(id); mode_active=id;
+  // A paused instrument gets one new native sweep, without resuming continuous sweep.
+  sweep_mode|=SWEEP_ONCE;
+  return true;
+}
+static void mode_open_actions(void) {
+  // Always keep mode actions one level below the launcher: original menu
+  // stack size remains unchanged, even for nested Display and Band menus.
+  menu_current_level=0;
+  menu_set_submenu(menu_top);
+  menu_push_submenu(mode_active==H4_MODE_CABLE?menu_mode_cable_actions:
+                    mode_active==H4_MODE_TDR?menu_mode_tdr_actions:menu_mode_actions);
+}
+static UI_FUNCTION_CALLBACK(menu_mode_open_cb) {
+  h4_mode_id id=(h4_mode_id)data;
+  if ((unsigned)id>=H4_MODE_COUNT) return;
+  if (mode_active==id) {mode_open_actions(); return;}
+  mode_save();
+  if (mode_cal_outside(mode_target_range(id))) {
+    mode_pending=id; menu_push_submenu(menu_mode_confirm); return;
+  }
+  if (mode_apply(id,false,false)) mode_open_actions();
+}
+static UI_FUNCTION_CALLBACK(menu_mode_confirm_cb) {
+  if (mode_apply(mode_pending,data==0,data==1)) mode_open_actions();
+}
+static UI_FUNCTION_CALLBACK(menu_advanced_open_cb) {
+  (void)data; menu_current_level=0; menu_set_submenu(menu_advanced);
+}
+static UI_FUNCTION_CALLBACK(menu_launcher_open_cb) {
+  (void)data; menu_current_level=0; menu_set_submenu(menu_top);
+}
+static const menuitem_t menu_mode_confirm[]={
+  {MT_CALLBACK,0,"Use range\nCal will turn off",menu_mode_confirm_cb},
+  {MT_CALLBACK,1,"Keep current range",menu_mode_confirm_cb},
+  {MT_NEXT,0,NULL,menu_back}
+};
+static const menuitem_t menu_mode_actions[]={
+  {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
+  {MT_SUBMENU,0,"Sweep",menu_grid_sweep},
+  {MT_SUBMENU,0,"Markers",menu_marker},
+  {MT_SUBMENU,0,"Display",menu_display},
+  {MT_SUBMENU,0,"Calibration",menu_cal},
+  {MT_CALLBACK,0,"Plot",menu_grid_exit_cb},
+  {MT_NEXT,0,NULL,menu_back}
+};
+static const menuitem_t menu_mode_cable_actions[]={
+  {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
+  {MT_ADV_CALLBACK,KM_VELOCITY_FACTOR,"Velocity factor\n%d%%%%",menu_keyboard_acb},
+  {MT_ADV_CALLBACK,KM_ACTUAL_CABLE_LEN,"Known cable length",menu_keyboard_acb},
+  {MT_SUBMENU,0,"Sweep",menu_grid_sweep},
+  {MT_SUBMENU,0,"Markers",menu_marker},
+  {MT_SUBMENU,0,"Calibration",menu_cal},
+  {MT_CALLBACK,0,"Plot",menu_grid_exit_cb},
+  {MT_NEXT,0,NULL,menu_back}
+};
+static const menuitem_t menu_mode_tdr_actions[]={
+  {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
+  {MT_ADV_CALLBACK,KM_VELOCITY_FACTOR,"Velocity factor\n%d%%%%",menu_keyboard_acb},
+  {MT_SUBMENU,0,"Transform",menu_transform},
+  {MT_SUBMENU,0,"Sweep",menu_grid_sweep},
+  {MT_SUBMENU,0,"Markers",menu_marker},
+  {MT_SUBMENU,0,"Calibration",menu_cal},
+  {MT_CALLBACK,0,"Plot",menu_grid_exit_cb},
+  {MT_NEXT,0,NULL,menu_back}
+};
+static const menuitem_t menu_mode_analysis[]={
+  {MT_CALLBACK,H4_MODE_BODE,"Bode\nS11 amplitude / phase",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_SMITH,"Smith chart",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_RX,"R / X\nResistance / reactance",menu_mode_open_cb},
+  {MT_NEXT,0,NULL,menu_back}
+};
+static const menuitem_t menu_mode_cable[]={
+  {MT_CALLBACK,H4_MODE_CABLE,"Cable length\nS11 native analysis",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_TDR,"TDR\nBandpass transform",menu_mode_open_cb},
+  {MT_NEXT,0,NULL,menu_back}
+};
+static const menuitem_t menu_advanced[]={
   { MT_SUBMENU,  0, "FREQUENCY",   menu_stimulus },
   { MT_SUBMENU,  0, "DISPLAY",     menu_display },
   { MT_SUBMENU,  0, "MARKERS",     menu_marker },
@@ -2902,7 +3225,22 @@ const menuitem_t menu_top[] = {
   { MT_SUBMENU,  0, "FILES",       menu_sdcard },
   { MT_SUBMENU,  0, "SWEEP",       menu_grid_sweep },
   { MT_SUBMENU,  0, "SETTINGS",    menu_config },
-  { MT_CALLBACK, 0, "BACK TO PLOT",menu_grid_exit_cb },
+  { MT_CALLBACK, 0, "BACK",        menu_launcher_open_cb },
+  { MT_NEXT,0,NULL,NULL }
+};
+#endif
+
+const menuitem_t menu_top[] = {
+#ifdef H4_GRID_MENU
+  {MT_CALLBACK,H4_MODE_RESPONSE,"Frequency response",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_SWR,"Antenna SWR",menu_mode_open_cb},
+  {MT_SUBMENU,0,"Antenna analysis",menu_mode_analysis},
+  {MT_CALLBACK,H4_MODE_MULTI,"Multi-band SWR",menu_mode_open_cb},
+  {MT_SUBMENU,0,"Cable tools",menu_mode_cable},
+  {MT_CALLBACK,H4_MODE_COMPONENTS,"Components",menu_mode_open_cb},
+  {MT_CALLBACK,0,"Advanced",menu_advanced_open_cb},
+  {MT_SUBMENU,0,"Calibration",menu_cal},
+  {MT_SUBMENU,0,"Settings",menu_config},
 #else
   { MT_SUBMENU, 0, "DISPLAY",   menu_display },
   { MT_SUBMENU, 0, "MARKER",    menu_marker },
@@ -2937,6 +3275,14 @@ static const menuitem_t *current_menu_item(int i) {
   while (i--) m = menu_next_item(m);
   return m;
 }
+
+#ifdef H4_GRID_MENU
+static bool band_back_apply(void) {
+  // Picker Back returns to the editor; editor Back applies to the parent menu.
+  return menu_stack[menu_current_level]!=menu_band_range || band_commit(false);
+}
+
+#endif
 
 static int current_menu_get_count(void) {
   int i = 0;
@@ -3182,8 +3528,12 @@ static const char * const grid_subtitle[GRID_COUNT] = {
   "Points / BW / Power", "System / Expert", "Return to graph"
 };
 
+static bool menu_is_launcher(void) {
+  return menu_current_level==0 && menu_stack[0]==menu_top;
+}
+
 static bool menu_is_grid(void) {
-  return menu_current_level == 0 && menu_stack[0] == menu_top;
+  return menu_current_level == 0 && (menu_stack[0] == menu_top || menu_stack[0] == menu_advanced);
 }
 
 static uint32_t menu_selection_mask(int index) {
@@ -3286,38 +3636,87 @@ static void grid_text(int center, int mid_y, const char *text,
   aa_line(font,p,end,center-w/2,mid_y-font->height/2,center-width/2+width,&fg,bg);
 }
 
-static void grid_draw(uint32_t mask) {
-  for (int i = 0; i < GRID_COUNT; ++i) {
-    if (!(mask & (1u << i))) continue;
-    int x = GRID_X + (i % 3) * GRID_DX;
-    int y = GRID_Y + (i / 3) * GRID_DY;
-    pixel_t bg = i == selection ? GRID_SELECTED : (i == 8 ? GRID_EXIT : GRID_TILE);
-    pixel_t edge = i == selection ? GRID_HIGHLIGHT : GRID_BORDER;
-    grid_fill(x, y, GRID_W, GRID_H, edge);
-    int border = i == selection ? 2 : 1;
-    grid_fill(x+border, y+border, GRID_W-2*border, GRID_H-2*border, bg);
-    foreground_color = i == 3 ? GRID_GREEN : GRID_HIGHLIGHT;
-    background_color = bg;
-    lcd_blitBitmap(x + (GRID_W-32)/2, y+8, 32, 24, grid_icons[i]);
-    static const char * const titles[GRID_COUNT] = {
-      "Frequency", "Display", "Markers", "Calibration", "Measurement",
-      "Files", "Sweep", "Settings", "Back to plot"
-    };
-    grid_text(x+GRID_W/2,y+50,titles[i],&aa_font_17,GRID_W-12,GRID_TEXT,bg);
-    const char *subtitle = grid_subtitle[i];
-    if (i == 6) subtitle = (sweep_mode & SWEEP_ENABLE) ? "Running / BW / Power" : "Paused / BW / Power";
-    grid_text(x+GRID_W/2,y+72,subtitle,&aa_font_13,GRID_W-12,GRID_SECONDARY,bg);
-  }
-  lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
+// 32x24 monochrome, generated from original schematic line icons.
+static const uint8_t mode_icons[6][96]={
+  {0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x1f,0xfc,0x00,0x80,0x1f,0xfc,0x00,0x80,0x18,0x0c,0x00,0x80,0x18,0x0c,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x60,0x03,0x00,0x80,0x60,0x03,0x00,0x80,0x60,0x03,0x00,0x80,0x60,0x03,0x00,0x80,0xe0,0x03,0x80,0x81,0xc0,0x01,0xc0,0xbf,0x80,0x00,0xfe,0xbf,0x00,0x00,0x7e,0x80,0x00,0x00,0x00,0xff,0xff,0xff,0xff},
+  {0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0xa0,0x00,0x00,0x02,0xbf,0x80,0x00,0xfe,0x81,0xc0,0x01,0xc0,0x80,0xc0,0x01,0x80,0x80,0x60,0x03,0x00,0x80,0x60,0x03,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x18,0x0c,0x00,0x80,0x18,0x0c,0x00,0x80,0x0c,0x18,0x00,0x80,0x0c,0x18,0x00,0x80,0x06,0x30,0x00,0x80,0x06,0x30,0x00,0x80,0x03,0x60,0x00,0x80,0x03,0x60,0x00,0x80,0x01,0xc0,0x00,0x80,0x01,0xc0,0x00,0x80,0x01,0xc0,0x00,0xff,0xff,0xff,0xff},
+  {0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x02,0x80,0x00,0x00,0x0e,0x80,0x00,0x00,0x38,0x80,0x00,0x01,0xe0,0x80,0x00,0x1f,0x00,0x80,0x00,0x18,0x00,0x80,0x00,0x30,0x00,0x80,0x0e,0x30,0x00,0x80,0x1e,0x30,0x00,0x80,0x3b,0x60,0x00,0x80,0x33,0x60,0x00,0x80,0x63,0x60,0x00,0x80,0xe1,0x60,0x00,0x81,0xc1,0xc0,0x00,0x83,0x81,0xc0,0x00,0x8e,0x01,0xc0,0x00,0x9c,0x01,0xc0,0x00,0xf0,0x01,0xc0,0x00,0xa0,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0xff,0xff,0xff,0xff},
+  {0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0xb0,0x70,0x70,0x70,0xb0,0x70,0x70,0x78,0xb0,0x70,0x70,0x78,0x98,0xd8,0xd8,0xdc,0x98,0xd8,0xd8,0xce,0x98,0xd8,0xd8,0xc6,0x98,0xd8,0xd8,0xc7,0x8d,0x8d,0x8d,0x82,0x8d,0x8d,0x8d,0x80,0x8d,0x8d,0x8d,0x80,0x8d,0x8d,0x8d,0x80,0x87,0x07,0x07,0x00,0x87,0x07,0x07,0x00,0x87,0x07,0x07,0x00,0x87,0x07,0x07,0x00,0x87,0x07,0x07,0x00,0x87,0x07,0x07,0x00,0x87,0x07,0x07,0x00,0x80,0x00,0x00,0x00,0xff,0xff,0xff,0xff},
+  {0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x03,0x80,0x00,0x80,0x03,0x80,0x00,0x80,0x03,0x80,0x00,0x80,0x07,0x80,0x00,0x80,0x06,0x80,0x00,0x80,0x06,0xc0,0x00,0x80,0x06,0xc0,0x00,0x80,0x06,0xc0,0x00,0x80,0x04,0xc0,0x00,0x80,0x0c,0xc0,0x00,0x80,0x0c,0xc0,0x00,0x80,0x0c,0xc0,0x00,0x80,0x0c,0x40,0x00,0x80,0x0c,0x60,0x00,0x80,0x18,0x60,0x00,0x80,0x18,0x60,0x00,0xbf,0xf8,0x7f,0xfe,0xbf,0xf8,0x7f,0xfe,0x80,0x00,0x00,0x00,0xff,0xff,0xff,0xff},
+  {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x03,0x8e,0x38,0xe0,0x03,0x8e,0x38,0xe0,0x02,0xdb,0x6d,0xb0,0x06,0xdb,0x6d,0xb0,0x06,0x51,0x45,0x10,0x06,0x71,0xc7,0x18,0x04,0x71,0xc7,0x18,0x0c,0x71,0xc7,0x0c,0x7c,0x71,0xc7,0x0f,0x7c,0x00,0x00,0x0f,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}
+};
+static const char * const launcher_titles[9]={
+  "Frequency response", "Antenna SWR", "Antenna analysis",
+  "Multi-band SWR", "Cable tools", "Components", "Advanced", "Calibration", "Settings"
+};
+static const char * const launcher_subtitles[6]={
+  "S21 / S11 / Filters", "SWR / Tuning", "Bode / Smith / R-X",
+  "Continuous overview", "Length / TDR / VF", "L / C / Q"
+};
+// One geometry routine for draw and hit testing.
+typedef struct {int x,y,w,h;} grid_rect_t;
+static grid_rect_t grid_rect(int i, bool launcher) {
+  if (!launcher) return (grid_rect_t){GRID_X+i%3*GRID_DX,GRID_Y+i/3*GRID_DY,GRID_W,GRID_H};
+  if (i<6) return (grid_rect_t){7+i%3*157,42+i/3*113,152,107};
+  return (grid_rect_t){7+i%3*157,271,152,44};
 }
-
+static bool launcher_active(int i) {
+  switch (i) {
+    case 0: return mode_active==H4_MODE_RESPONSE;
+    case 1: return mode_active==H4_MODE_SWR;
+    case 2: return mode_active==H4_MODE_BODE || mode_active==H4_MODE_SMITH || mode_active==H4_MODE_RX;
+    case 3: return mode_active==H4_MODE_MULTI;
+    case 4: return mode_active==H4_MODE_CABLE || mode_active==H4_MODE_TDR;
+    case 5: return mode_active==H4_MODE_COMPONENTS;
+    default: return false;
+  }
+}
+static void grid_draw(uint32_t mask) {
+  bool launcher=menu_is_launcher();
+  static const char * const advanced_titles[GRID_COUNT]={
+    "Frequency", "Display", "Markers", "Calibration", "Measurement",
+    "Files", "Sweep", "Settings", "Back"
+  };
+  for (int i=0;i<GRID_COUNT;++i) {
+    if (!(mask&(1u<<i))) continue;
+    const char *title=launcher?launcher_titles[i]:advanced_titles[i];
+    const char *subtitle=launcher?(i<6?launcher_subtitles[i]:""):grid_subtitle[i];
+    char range[40];
+    if (!launcher && i==0) {
+      plot_printf(range,sizeof(range),"%.3q-%.3q",get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP));
+      subtitle=range;
+    }
+    if (!launcher && i==6) subtitle=(sweep_mode&SWEEP_ENABLE)?"Running / BW / Power":"Paused / BW / Power";
+    if (!launcher && i==8) subtitle="Measurements";
+    bool active=launcher && launcher_active(i);
+    uint32_t state=(i==selection?1u:0u)|(active?2u:0u);
+    if (!menu_tile_changed(i,state,subtitle)) continue;
+    grid_rect_t r=grid_rect(i,launcher);
+    pixel_t bg=i==selection?GRID_SELECTED:((launcher?i>=6:i==8)?GRID_EXIT:GRID_TILE);
+    pixel_t edge=i==selection?GRID_HIGHLIGHT:active?GRID_GREEN:GRID_BORDER;
+    int border=(i==selection||active)?2:1;
+    grid_fill(r.x,r.y,r.w,r.h,edge);
+    grid_fill(r.x+border,r.y+border,r.w-2*border,r.h-2*border,bg);
+    if (launcher && i>=6) {
+      grid_text(r.x+r.w/2,r.y+r.h/2,title,&aa_font_17,r.w-12,GRID_TEXT,bg);
+      continue;
+    }
+    foreground_color=active||(!launcher&&i==3)?GRID_GREEN:GRID_HIGHLIGHT;
+    background_color=bg;
+    lcd_blitBitmap(r.x+(r.w-32)/2,r.y+(launcher?14:8),32,24,launcher?mode_icons[i]:grid_icons[i]);
+    grid_text(r.x+r.w/2,r.y+(launcher?70:50),title,&aa_font_17,r.w-12,GRID_TEXT,bg);
+    grid_text(r.x+r.w/2,r.y+(launcher?91:72),subtitle,&aa_font_13,r.w-12,GRID_SECONDARY,bg);
+  }
+  lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+}
 static int grid_hit_test(int x, int y) {
-  if (x < GRID_X || y < GRID_Y) return -1;
-  x -= GRID_X;
-  y -= GRID_Y;
-  if (x / GRID_DX >= 3 || y / GRID_DY >= 3 ||
-      x % GRID_DX >= GRID_W || y % GRID_DY >= GRID_H) return -1;
-  return (y / GRID_DY) * 3 + x / GRID_DX;
+  if (x>=378 && x<473 && y>=5 && y<33) return -2; // Plot header
+  bool launcher=menu_is_launcher();
+  for(int i=0;i<GRID_COUNT;++i) {
+    grid_rect_t r=grid_rect(i,launcher);
+    if(x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h) return i;
+  }
+  return -1;
 }
 
 // UI 0.2: adaptive full-screen submenus. Existing callback tables are reused.
@@ -3332,7 +3731,22 @@ static int grid_hit_test(int x, int y) {
 
 typedef struct { int x, y, w, h; } sub_rect_t;
 
+// Band range has its own layout even when another menu has eight tiles.
+#define SUB_BAND_LAYOUT 100
+static bool sub_is_band_range(void) {
+  return menu_stack[menu_current_level]==menu_band_range;
+}
+static bool sub_has_plot(void) {
+  const menuitem_t *m=menu_stack[menu_current_level];
+  return !sub_is_band_range() && m!=band_picker && m!=menu_mode_actions &&
+         m!=menu_mode_cable_actions && m!=menu_mode_tdr_actions && m!=menu_mode_confirm;
+}
 static sub_rect_t sub_rect(int index, int count) {
+  if (sub_is_band_range()) {
+    if (index==0) return (sub_rect_t){7,42,466,70};
+    if (index<=4) return (sub_rect_t){7+(index-1)%2*235,117+(index-1)/2*65,231,60};
+    return (sub_rect_t){7+(index-5)*157,247,152,68};
+  }
   int cols = count > 10 ? 3 : 2;
   int rows = (count + cols - 1) / cols;
   int dx = (LCD_WIDTH - 2*SUB_X + SUB_GAP) / cols;
@@ -3344,7 +3758,7 @@ static sub_rect_t sub_rect(int index, int count) {
 }
 
 static int sub_hit_test(int x, int y, int count) {
-  if (x >= SUB_PLOT_X && x < SUB_PLOT_X+SUB_PLOT_W &&
+  if (sub_has_plot() && x >= SUB_PLOT_X && x < SUB_PLOT_X+SUB_PLOT_W &&
       y >= SUB_PLOT_Y && y < SUB_PLOT_Y+SUB_PLOT_H) return -2;
   for (int i=0; i<count; ++i) {
     sub_rect_t r = sub_rect(i, count);
@@ -3355,7 +3769,11 @@ static int sub_hit_test(int x, int y, int count) {
 
 static const char *sub_title(void) {
   const menuitem_t *m = menu_stack[menu_current_level];
+  if (m==menu_mode_actions || m==menu_mode_cable_actions || m==menu_mode_tdr_actions)
+    return mode_active==H4_MODE_MULTI?"Multi-band SWR overview":mode_names[mode_active];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
+    {menu_mode_analysis,"Antenna analysis"}, {menu_mode_cable,"Cable tools"},
+    {menu_mode_confirm,"Calibration / range"},
     {menu_stimulus,"Frequency"}, {menu_display,"Display"},
     {menu_band_range,"Band range"}, {band_picker,"Select bands"},
     {menu_marker,"Markers"}, {menu_cal,"Calibration"},
@@ -3521,23 +3939,12 @@ static void sub_draw(uint32_t mask) {
     }
     bool back=m->reference==(const void *)menu_back_cb;
     bool custom=b.bg!=LCD_MENU_COLOR && b.bg!=LCD_MENU_ACTIVE_COLOR;
-    pixel_t bg=i==selection ? GRID_SELECTED : (back ? GRID_EXIT : GRID_TILE);
-    pixel_t edge=i==selection ? GRID_HIGHLIGHT : GRID_BORDER;
-    grid_fill(r.x,r.y,r.w,r.h,edge);
-    int border = i == selection ? 2 : 1;
-    grid_fill(r.x+border,r.y+border,r.w-2*border,r.h-2*border,bg);
-    int left=r.x+8, right=r.x+r.w-8;
-    // Preserve the original trace/calibration color as a separate stripe.
-    if (custom) {grid_fill(r.x+2,r.y+2,4,r.h-4,GET_PALTETTE_COLOR(b.bg)); left+=4;}
-    if (b.icon>=0) {
-      foreground_color=GRID_GREEN; background_color=bg;
-      lcd_blitBitmap(left,r.y+(r.h-ICON_HEIGHT)/2,ICON_WIDTH,ICON_HEIGHT,ICON_GET_DATA(b.icon));
-      left+=ICON_WIDTH+5;
-    } else if (m->type==MT_SUBMENU) {
-      foreground_color=GRID_HIGHLIGHT; background_color=bg;
-      lcd_drawchar(S_RARROW[0],right-FONT_WIDTH,r.y+(r.h-FONT_GET_HEIGHT)/2);
-      right-=FONT_WIDTH+4;
-    }
+    bool arrow=b.icon<0 && m->type==MT_SUBMENU;
+    pixel_t stripe=custom?GET_PALTETTE_COLOR(b.bg):0;
+    int left=r.x+8+(custom?4:0), right=r.x+r.w-8;
+    int icon_x=left;
+    if (b.icon>=0) left+=ICON_WIDTH+5;
+    else if (arrow) right-=FONT_WIDTH+4;
     char pretty[64];
     // Plain multiline button captions may fit comfortably on one line.
     // Keep dynamic value lines and all printf/control sequences intact.
@@ -3545,6 +3952,16 @@ static void sub_draw(uint32_t mask) {
     sub_pretty_label(pretty,sizeof(pretty),text,plain,plain);
     if (plain && aa_width(&aa_font_17,pretty)>right-left)
       sub_pretty_label(pretty,sizeof(pretty),text,plain,false);
+    if (m->reference==(const void *)menu_band_select_acb) {
+      // Full-width tile: use the larger display label; keep two lines and
+      // shorten long lists at whole-name boundaries with a remaining count.
+      unsigned cap=sizeof(pretty);
+      do {
+        band_selection_label(pretty,cap);
+        if (aa_width(&aa_font_13,strchr(pretty,'\n')+1)<=right-left || cap<=24) break;
+        cap-=4;
+      } while (true);
+    }
     // Calibration range is a three-line status tile. Format into the
     // larger display buffer, so the end frequency cannot be truncated by
     // the legacy 32-byte callback label. C0..C6 match the plot slot IDs;
@@ -3565,6 +3982,24 @@ static void sub_draw(uint32_t mask) {
         plot_printf(pretty,sizeof(pretty),"C%u\n%.6F" S_Hz "\n%.6F" S_Hz,
                     (unsigned)m->data,(float)prop->_frequency0,(float)prop->_frequency1);
     }
+    // Compare the final rendered label (including calibration overrides),
+    // focus, icon, arrow and actual palette color. No LCD writes on a match.
+    uint32_t state=(i==selection?1u:0u)|(back?2u:0u)|(custom?4u:0u)|(arrow?8u:0u)|
+                   ((uint32_t)(uint8_t)b.icon<<8)|((uint32_t)stripe<<16);
+    if (!menu_tile_changed(i,state,pretty)) continue;
+    pixel_t bg=i==selection ? GRID_SELECTED : (back ? GRID_EXIT : GRID_TILE);
+    pixel_t edge=i==selection ? GRID_HIGHLIGHT : GRID_BORDER;
+    int border=i==selection ? 2 : 1;
+    grid_fill(r.x,r.y,r.w,r.h,edge);
+    grid_fill(r.x+border,r.y+border,r.w-2*border,r.h-2*border,bg);
+    if (custom) grid_fill(r.x+2,r.y+2,4,r.h-4,stripe);
+    if (b.icon>=0) {
+      foreground_color=GRID_GREEN; background_color=bg;
+      lcd_blitBitmap(icon_x,r.y+(r.h-ICON_HEIGHT)/2,ICON_WIDTH,ICON_HEIGHT,ICON_GET_DATA(b.icon));
+    } else if (arrow) {
+      foreground_color=GRID_HIGHLIGHT; background_color=bg;
+      lcd_drawchar(S_RARROW[0],right+4,r.y+(r.h-FONT_GET_HEIGHT)/2);
+    }
     sub_label(r,pretty,left,right,bg);
   }
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
@@ -3573,27 +4008,46 @@ static void sub_draw(uint32_t mask) {
 
 static void menu_draw(uint32_t mask) {
 #ifdef H4_GRID_MENU
-  if (!grid_menu_visible || mask==(uint32_t)-1) {
+  bool grid=menu_is_grid();
+  int layout=grid?(menu_is_launcher()?101:0):sub_is_band_range()?SUB_BAND_LAYOUT:current_menu_get_count();
+  const char *title=grid?(menu_is_launcher()?"Measurements":"Advanced"):sub_title();
+  bool full=!grid_menu_visible || menu_drawn_layout<0;
+  bool geometry=full || layout!=menu_drawn_layout;
+  if (full) {
     grid_menu_visible=true;
     set_area_size(0,0);
     grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
+  } else if (geometry) {
+    // Old tiles have different positions/sizes: erase the content area only.
+    grid_fill(0,36,LCD_WIDTH,LCD_HEIGHT-36,GRID_BG);
+  }
+  if (geometry) {
+    menu_tile_valid=0;
+    mask=(uint32_t)-1;
+    menu_drawn_layout=layout;
+  }
+  if (full || !menu_drawn_title || strcmp(menu_drawn_title,title)!=0) {
     grid_fill(0,2,LCD_WIDTH,34,GRID_HEADER);
-    if (menu_is_grid()) {
-      grid_text(103,19,"Main menu",&aa_font_22,190,GRID_TEXT,GRID_HEADER);
-      grid_text(410,19,"H4-ZK UI 0.3.0",&aa_font_13,130,GRID_SECONDARY,GRID_HEADER);
+    if (grid) {
+      grid_text(103,19,title,&aa_font_22,190,GRID_TEXT,GRID_HEADER);
+      grid_text(320,19,"UI 0.4.0",&aa_font_13,100,GRID_SECONDARY,GRID_HEADER);
+      grid_fill(SUB_PLOT_X,SUB_PLOT_Y,SUB_PLOT_W,SUB_PLOT_H,GRID_EXIT);
+      grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+SUB_PLOT_H/2,"Plot",&aa_font_13,SUB_PLOT_W-8,GRID_TEXT,GRID_EXIT);
     } else {
-      const char *title=sub_title();
       const aa_font_t *font=&aa_font_22;
       int w=aa_width(font,title);
       if (w>SUB_PLOT_X-16) {font=&aa_font_17; w=aa_width(font,title);}
       if (w>SUB_PLOT_X-16) {font=&aa_font_13; w=aa_width(font,title);}
       if (w>SUB_PLOT_X-16) w=SUB_PLOT_X-16;
       grid_text(8+w/2,19,title,font,w,GRID_TEXT,GRID_HEADER);
-      grid_fill(SUB_PLOT_X,SUB_PLOT_Y,SUB_PLOT_W,SUB_PLOT_H,GRID_EXIT);
-      grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+SUB_PLOT_H/2,"Plot",&aa_font_13,SUB_PLOT_W-8,GRID_TEXT,GRID_EXIT);
+      if (sub_has_plot()) {
+        grid_fill(SUB_PLOT_X,SUB_PLOT_Y,SUB_PLOT_W,SUB_PLOT_H,GRID_EXIT);
+        grid_text(SUB_PLOT_X+SUB_PLOT_W/2,SUB_PLOT_Y+SUB_PLOT_H/2,"Plot",&aa_font_13,SUB_PLOT_W-8,GRID_TEXT,GRID_EXIT);
+      }
     }
-    mask=(uint32_t)-1;
+    menu_drawn_title=title;
   }
+  // -1 now means compare all tiles, not clear the LCD.
   if (menu_is_grid()) grid_draw(mask);
   else sub_draw(mask);
 #else
@@ -3714,10 +4168,23 @@ static void ui_menu_touch(int touch_x, int touch_y) {
 enum {NUM_KEYBOARD, TXT_KEYBOARD};
 
 // Keyboard size and position data
+#ifdef H4_GRID_MENU
+#define H4_KEY_Y 96
+#define H4_KEY_H 55
+#define H4_KEY_CLEAR_X 282
+#define H4_KEY_CANCEL_X 380
+#define H4_KEY_HEADER_Y 5
+#define H4_KEY_HEADER_H 26
+static const keypad_pos_t key_pos[] = {
+  [NUM_KEYBOARD] = {0, H4_KEY_Y, LCD_WIDTH/4, H4_KEY_H},
+  [TXT_KEYBOARD] = {0, H4_KEY_Y, LCD_WIDTH/10, H4_KEY_H}
+};
+#else
 static const keypad_pos_t key_pos[] = {
   [NUM_KEYBOARD] = {KP_X_OFFSET, KP_Y_OFFSET, KP_WIDTH, KP_HEIGHT},
   [TXT_KEYBOARD] = {KPF_X_OFFSET, KPF_Y_OFFSET, KPF_WIDTH, KPF_HEIGHT}
 };
+#endif
 
 static const keypads_t keypads_freq[] = {
   { 16, NUM_KEYBOARD },     // 16 buttons NUM keyboard (4x4 size)
@@ -4182,8 +4649,53 @@ void ui_keyboard_cb(uint16_t data, button_t *b) {
   if (cb) cb(keypads_mode_tbl[data].data, b);
 }
 
+#ifdef H4_GRID_MENU
+// Keep the existing key codes and input callbacks. Only their presentation changes.
+static const char *h4_key_label(unsigned ch, char text[2]) {
+  if (keypads->type == TXT_KEYBOARD) {
+    if (ch == (unsigned char)S_ENTER[0]) return "OK";
+    if (ch == (unsigned char)S_LARROW[0]) return S_LARROW;
+    text[0]=(char)ch; text[1]=0; return text;
+  }
+  if (ch <= KP_9) {text[0]='0'+ch; text[1]=0; return text;}
+  switch(ch) {
+  case KP_PERIOD: return ".";
+  case KP_MINUS: return "-";
+  case KP_BS: return S_LARROW;
+  case KP_k: return keypads == keypads_freq ? "kHz" : "k";
+  case KP_M: return "MHz";
+  case KP_G: return "GHz";
+  case KP_m: return "m";
+  case KP_u: return S_MICRO;
+  case KP_n: return "n";
+  case KP_p: return "p";
+  case KP_X1: return keypads == keypads_freq ? "Hz" : "OK";
+  case KP_ENTER: return "OK";
+  case KP_PERCENT: return "%";
+  default: return "";
+  }
+}
+#endif
+
 static void keypad_draw_button(int id) {
-  if (id < 0) return;
+  if (id < 0 || id >= keypads->size) return;
+#ifdef H4_GRID_MENU
+  const keypad_pos_t *p=&key_pos[keypads->type];
+  unsigned ch=keypads->buttons[id].c;
+  if (ch==KP_EMPTY) return;
+  int x=p->x_offs+(keypads->buttons[id].pos>>4)*p->width+3;
+  int y=p->y_offs+(keypads->buttons[id].pos&15)*p->height+2;
+  int w=p->width-6, h=p->height-4;
+  bool action=keypads->type==NUM_KEYBOARD ? (ch>=KP_k && ch<=KP_PERCENT) : ch==(unsigned char)S_ENTER[0];
+  pixel_t bg=id==selection?GRID_SELECTED:action?GRID_EXIT:GRID_TILE;
+  pixel_t edge=id==selection?GRID_HIGHLIGHT:GRID_BORDER;
+  int border=id==selection?2:1;
+  char text[2];
+  grid_fill(x,y,w,h,edge);
+  grid_fill(x+border,y+border,w-2*border,h-2*border,bg);
+  grid_text(x+w/2,y+h/2,h4_key_label(ch,text),&aa_font_22,w-8,GRID_TEXT,bg);
+  lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+#else
   button_t button;
   button.fg = LCD_MENU_TEXT_COLOR;
 
@@ -4216,6 +4728,7 @@ static void keypad_draw_button(int id) {
                      y + KPF_HEIGHT/2 - FONT_GET_HEIGHT, 2);
 #endif
   }
+#endif // H4_GRID_MENU
 }
 
 static void draw_keypad(void) {
@@ -4226,14 +4739,42 @@ static void draw_keypad(void) {
 static int period_pos(void) {int j; for (j = 0; kp_buf[j] && kp_buf[j] != '.'; j++); return j;}
 
 static void draw_numeric_area_frame(void) {
+#ifdef H4_GRID_MENU
+  char title[48];
+  sub_pretty_label(title,sizeof(title),keypads_mode_tbl[keypad_mode].name,true,true);
+  grid_fill(0,0,LCD_WIDTH,36,GRID_HEADER);
+  // Leave x=216..263 at top for the developer screenshot shortcut.
+  int w=aa_width(&aa_font_17,title);
+  if (w>202) w=202;
+  grid_text(8+w/2,18,title,&aa_font_17,w,GRID_TEXT,GRID_HEADER);
+  grid_fill(H4_KEY_CLEAR_X,H4_KEY_HEADER_Y,92,H4_KEY_HEADER_H,GRID_TILE);
+  grid_text(H4_KEY_CLEAR_X+46,18,"Clear",&aa_font_17,84,GRID_TEXT,GRID_TILE);
+  grid_fill(H4_KEY_CANCEL_X,H4_KEY_HEADER_Y,94,H4_KEY_HEADER_H,GRID_EXIT);
+  grid_text(H4_KEY_CANCEL_X+47,18,"Cancel",&aa_font_17,86,GRID_TEXT,GRID_EXIT);
+  grid_fill(6,42,LCD_WIDTH-12,48,GRID_BORDER);
+  grid_fill(7,43,LCD_WIDTH-14,46,GRID_TILE);
+  lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+#else
   lcd_set_colors(LCD_INPUT_TEXT_COLOR, LCD_INPUT_BG_COLOR);
   lcd_fill(0, LCD_HEIGHT-NUM_INPUT_HEIGHT, LCD_WIDTH, NUM_INPUT_HEIGHT);
   const char *label = keypads_mode_tbl[keypad_mode].name;
   int lines = get_lines_count(label);
   lcd_drawstring(10, LCD_HEIGHT-(FONT_STR_HEIGHT * lines + NUM_INPUT_HEIGHT)/2, label);
+#endif
 }
 
 static void draw_numeric_input(const char *buf) {
+#ifdef H4_GRID_MENU
+  // Redraw just the input field; a long filename shows its trailing characters.
+  const aa_font_t *font=&aa_font_22;
+  const char *p=buf;
+  int w=aa_width(font,p);
+  while (w>LCD_WIDTH-30 && *p) w-=aa_glyph(font,(unsigned char)*p++)->width;
+  grid_fill(8,44,LCD_WIDTH-16,44,GRID_TILE);
+  if (!*p) grid_text(LCD_WIDTH/2,66,keypads->type==TXT_KEYBOARD?"Enter filename":"Enter value",&aa_font_17,LCD_WIDTH-32,GRID_SECONDARY,GRID_TILE);
+  else grid_text(LCD_WIDTH-15-w/2,66,p,font,LCD_WIDTH-30,GRID_TEXT,GRID_TILE);
+  lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+#else
   uint16_t x = 14 + FONT_STR_WIDTH(12), space;
   uint16_t y = LCD_HEIGHT-(NUM_FONT_GET_HEIGHT+NUM_INPUT_HEIGHT)/2;
   uint32_t xsim;
@@ -4259,9 +4800,13 @@ static void draw_numeric_input(const char *buf) {
     x+=NUM_FONT_GET_WIDTH;
   }
   lcd_fill(x, y, NUM_FONT_GET_WIDTH+2+10, NUM_FONT_GET_HEIGHT);
+#endif
 }
 
 static void draw_text_input(const char *buf) {
+#ifdef H4_GRID_MENU
+  draw_numeric_input(buf);
+#else
   lcd_set_colors(LCD_INPUT_TEXT_COLOR, LCD_INPUT_BG_COLOR);
 #if 0
   uint16_t x = 14 + FONT_STR_WIDTH(5);
@@ -4274,6 +4819,7 @@ static void draw_text_input(const char *buf) {
   uint16_t y = LCD_HEIGHT-(FONT_GET_HEIGHT*n + NUM_INPUT_HEIGHT)/2;
   lcd_fill(x, y, FONT_STR_WIDTH(20) * n, FONT_GET_HEIGHT*n);
   lcd_drawstring_size(buf, x, y, n);
+#endif
 #endif
 }
 
@@ -4288,12 +4834,14 @@ static int num_keypad_click(int c, int kp_index) {
     if (c >= KP_k && c <= KP_G) {        // Apply k, M, G input (add zeroes and shift . right)
       uint16_t scale = c - KP_k + 1;
       scale+= (scale<<1);
-      int i = period_pos(); if (scale + i > NUMINPUT_LEN) scale = NUMINPUT_LEN - i;
-      do {
+      int i = period_pos();
+      // Do not silently drop multiplier digits or enter a zero-count do/while.
+      if (scale + i > NUMINPUT_LEN) return K_CONTINUE;
+      while (scale--) {
         char v = kp_buf[i+1]; if (v == 0 || kp_buf[i] == 0) {v = '0'; kp_buf[i+2] = 0;}
         kp_buf[i+1] = kp_buf[i];
         kp_buf[i++] = v;
-      } while (--scale);
+      }
     } else if (c >= KP_m && c <= KP_p) { // Apply m, u, n, p input (add format at end for atof function)
       const char prefix[] = {'m', 'u', 'n', 'p'};
       kp_buf[kp_index  ] = prefix[c - KP_m];
@@ -4343,13 +4891,15 @@ static int txt_keypad_click(int c, int kp_index) {
 static void ui_mode_keypad(int mode) {
   if (ui_mode == UI_KEYPAD)
     return;
+#ifdef H4_GRID_MENU
+  keypad_from_menu=ui_mode==UI_MENU;
+  keypad_menu_focus=selection;
+  menu_invalidate_display();
+#endif
   ui_mode = UI_KEYPAD;
   set_area_size(0, 0);
 #ifdef H4_GRID_MENU
-  if (grid_menu_visible) {
-    lcd_set_background(LCD_BG_COLOR);
-    lcd_clear_screen();
-  }
+  grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
 #endif
   // keypads array
   keypad_mode = mode;
@@ -4359,30 +4909,62 @@ static void ui_mode_keypad(int mode) {
 //menu_draw(-1);
   draw_keypad();
   draw_numeric_area_frame();
+#ifdef H4_GRID_MENU
+  draw_numeric_input(kp_buf);
+#endif
+}
+
+static void keypad_finish(int result) {
+#ifdef H4_GRID_MENU
+  // Filename entry pauses sweep before opening. Cancel must resume it, too.
+  if (result==K_CANCEL && keypads->type==TXT_KEYBOARD && keyboard_temp==1) {
+    if (!(sweep_mode & SWEEP_ENABLE)) toggle_sweep();
+    keyboard_temp=0;
+  }
+#endif
+  if (result==K_DONE) ui_keyboard_cb(keypad_mode,NULL);
+#ifdef H4_GRID_MENU
+  // File-save callbacks may intentionally leave for the plot. Respect that.
+  if (ui_mode!=UI_KEYPAD) return;
+  if (keypad_from_menu) {
+    ui_mode=UI_MENU;
+    selection=keypad_menu_focus;
+    ensure_selection();
+    menu_invalidate_display();
+    menu_draw(-1);
+    return;
+  }
+#endif
+  ui_mode_normal();
 }
 
 static void keypad_click(int key) {
   int c = keypads->buttons[key].c;  // !!! Use key + 1 (zero key index used or size define)
   int index = strlen(kp_buf);
   int result = keypads->type == NUM_KEYBOARD ? num_keypad_click(c, index) : txt_keypad_click(c, index);
-  if (result == K_DONE) ui_keyboard_cb(keypad_mode, NULL); // apply input done
-  // Exit loop on done or cancel
-  if (result != K_CONTINUE) {
-#ifdef H4_GRID_MENU
-    if (keypad_mode==KM_BAND_EXPANSION || keypad_mode==KM_BAND_START || keypad_mode==KM_BAND_STOP) {
-      ui_mode=UI_MENU;
-      selection=-1;
-      menu_draw(-1);
-      return;
-    }
-#endif
-    ui_mode_normal();
-  }
+  if (result != K_CONTINUE) keypad_finish(result);
 }
 
 static void ui_keypad_touch(int touch_x, int touch_y) {
+#ifdef H4_GRID_MENU
+  if (touch_y>=H4_KEY_HEADER_Y && touch_y<H4_KEY_HEADER_Y+H4_KEY_HEADER_H) {
+    if (touch_x>=H4_KEY_CANCEL_X && touch_x<H4_KEY_CANCEL_X+94) {
+      touch_wait_release(); keypad_finish(K_CANCEL); return;
+    }
+    if (touch_x>=H4_KEY_CLEAR_X && touch_x<H4_KEY_CLEAR_X+92) {
+      touch_wait_release(); kp_buf[0]=0; draw_numeric_input(kp_buf); return;
+    }
+  }
+#endif
   const keypad_pos_t *p = &key_pos[keypads->type];
-  if (touch_x < p->x_offs || touch_y < p->y_offs) return;
+  if (touch_x < p->x_offs || touch_y < p->y_offs ||
+      touch_x>=p->x_offs+p->width*(keypads->type==NUM_KEYBOARD?4:10) ||
+      touch_y>=p->y_offs+4*p->height) return;
+#ifdef H4_GRID_MENU
+  // Gaps between visible buttons are not active.
+  int dx=(touch_x-p->x_offs)%p->width, dy=(touch_y-p->y_offs)%p->height;
+  if (dx<3 || dx>=p->width-3 || dy<2 || dy>=p->height-2) return;
+#endif
   // Calculate key position from touch x and y
   touch_x-= p->x_offs; touch_x/= p->width;
   touch_y-= p->y_offs; touch_y/= p->height;
@@ -4434,6 +5016,7 @@ static void ui_mode_normal(void) {
 #ifdef H4_GRID_MENU
   if (grid_menu_visible) {
     grid_menu_visible = false;
+    menu_invalidate_display();
     request_to_redraw(REDRAW_ALL | REDRAW_PLOT);
   }
 #endif

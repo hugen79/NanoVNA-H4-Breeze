@@ -1,0 +1,42 @@
+#include "modes.h"
+/* Only new CPU-only state. Never passed to DMA; no changes to legacy RAM. */
+#if defined(__arm__) || defined(__thumb__)
+#define H4_MODE_CCM __attribute__((section(".ram4_clear.h4_ui"), aligned(4)))
+#else
+#define H4_MODE_CCM
+#endif
+static H4_MODE_CCM h4_mode_range ranges[H4_GROUP_COUNT];
+static H4_MODE_CCM h4_mode_view views[H4_MODE_COUNT];
+
+h4_mode_group h4_mode_group_for(h4_mode_id id) {
+  switch (id) {
+    case H4_MODE_RESPONSE: return H4_GROUP_RESPONSE;
+    case H4_MODE_SWR: case H4_MODE_BODE: case H4_MODE_SMITH: case H4_MODE_RX:
+      return H4_GROUP_ANTENNA;
+    case H4_MODE_MULTI: return H4_GROUP_MULTI;
+    case H4_MODE_CABLE: case H4_MODE_TDR: return H4_GROUP_CABLE;
+    default: return H4_GROUP_COMPONENTS;
+  }
+}
+unsigned h4_mode_default_expansion(h4_mode_id id) {
+  switch (h4_mode_group_for(id)) {
+    case H4_GROUP_RESPONSE: return 30;
+    case H4_GROUP_ANTENNA: return 10;
+    default: return 0;
+  }
+}
+h4_mode_range *h4_mode_range_for(h4_mode_id id) {
+  return (unsigned)id<H4_MODE_COUNT ? &ranges[h4_mode_group_for(id)] : 0;
+}
+h4_mode_view *h4_mode_view_for(h4_mode_id id) {
+  return (unsigned)id<H4_MODE_COUNT ? &views[id] : 0;
+}
+void h4_modes_forget_bands(void) {
+  for (unsigned i=0;i<H4_GROUP_COUNT;++i) {
+    ranges[i].mask=0;
+    ranges[i].manual=true;
+  }
+}
+bool h4_mode_cal_outside(h4_range_t r, bool apply, uint32_t start, uint32_t stop) {
+  return apply && (r.start<start || r.stop>stop);
+}
