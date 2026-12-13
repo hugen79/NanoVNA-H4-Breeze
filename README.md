@@ -9,6 +9,19 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 ![](doc/NanoVNA-H-2.jpg)
 
 
+## Breeze 0.4.2 (NanoVNA-H4)
+
+Breeze adds task-oriented measurement menus, band selection and profiles on
+microSD, four internal calibration slots, and USB CDC / Mass Storage switching.
+The H4 firmware partition is 190 KiB. USB Mass Storage supports read/write with
+exclusive SD ownership and automatic return to CDC after a confirmed eject or
+1000 ms of continuous USB Suspend, subject to successful SD synchronization.
+Always use safe removal in the host OS: Suspend alone cannot prove its filesystem
+cache is flushed. See [USB mode and limitations](doc/Breeze-usb-mode.md),
+[measurement modes](doc/H4-measurement-modes.md) and
+[Flash layout](doc/H4-flash-layout.md). The MSC VID/PID is for private testing;
+use an authorized identity before public distribution.
+
 ## 编译
 ## Build firmware
 NanoVNA-H   `TARGET = F072`

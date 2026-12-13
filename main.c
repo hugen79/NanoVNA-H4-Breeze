@@ -25,6 +25,7 @@
 #include "usbcfg.h"
 #include "si5351.h"
 #include "nanovna.h"
+#include "breeze_usb.h"
 
 #include <chprintf.h>
 #include <string.h>
@@ -35,6 +36,9 @@
 // If need run shell as thread (use more amount of memory fore stack), after
 // enable this need reduce spi_buffer size, by default shell run in main thread
 // #define VNA_SHELL_THREAD
+#if defined(BREEZE_USB) && defined(VNA_SHELL_THREAD)
+#error "Breeze MSC needs the original main-thread shell"
+#endif
 
 static BaseSequentialStream *shell_stream = 0;
 threads_queue_t shell_thread;
@@ -239,22 +243,44 @@ static THD_FUNCTION(Thread1, arg)
   while (1) {
     bool completed = false;
     uint16_t mask = get_sweep_mask();
-    if (sweep_mode&(SWEEP_ENABLE|SWEEP_ONCE)) {
+    if (
+#ifdef BREEZE_USB
+        !breeze_usb_storage_active() &&
+#endif
+        (sweep_mode&(SWEEP_ENABLE|SWEEP_ONCE))) {
       completed = sweep(true, mask);
       sweep_mode&=~SWEEP_ONCE;
     } else {
-      __WFI();
+#ifdef BREEZE_USB
+      if (!breeze_usb_dialog_active())
+#endif
+        __WFI();
     }
     // Run Shell command in sweep thread
     while (shell_function) {
-      shell_function(shell_nargs - 1, &shell_args[1]);
+#ifdef BREEZE_USB
+      if (breeze_usb_shell_allowed())
+#endif
+        shell_function(shell_nargs - 1, &shell_args[1]);
       shell_function = 0;
       osalThreadDequeueNextI(&shell_thread, MSG_OK);
     }
-    // Process UI inputs
-    sweep_mode|= SWEEP_UI_MODE;
-    ui_process();
-    sweep_mode&=~SWEEP_UI_MODE;
+    // Process UI inputs. USB overlay is owned by this same sweep thread.
+#ifdef BREEZE_USB
+    bool usb_was_visible=breeze_usb_dialog_active();
+    breeze_usb_poll();
+    if (usb_was_visible || breeze_usb_dialog_active()) {
+      if (breeze_usb_storage_active()) {
+        chThdSleepMilliseconds(1);
+        continue;
+      }
+    } else
+#endif
+    {
+      sweep_mode|= SWEEP_UI_MODE;
+      ui_process();
+      sweep_mode&=~SWEEP_UI_MODE;
+    }
     // Process collected data, calculate trace coordinates and plot only if scan completed
     if (completed) {
 #ifdef __USE_SMOOTH__
@@ -272,7 +298,14 @@ static THD_FUNCTION(Thread1, arg)
     request_to_redraw(REDRAW_BATTERY);
 #ifndef DEBUG_CONSOLE_SHOW
     // plot trace and other indications as raster
-    draw_all();
+#ifdef NANOVNA_F303
+    if (!ui_tune_frame(completed))
+#endif
+      draw_all();
+#endif
+#ifdef BREEZE_USB
+    if (breeze_usb_dialog_active() && !(sweep_mode&(SWEEP_ENABLE|SWEEP_ONCE)))
+      chThdSleepMilliseconds(1);
 #endif
   }
 }
@@ -1152,6 +1185,11 @@ static bool sweep(bool break_on_operation, uint16_t mask)
   // Wait some time for stable power
   int st_delay = DELAY_SWEEP_START;
   int bar_start = 0;
+#ifdef NANOVNA_F303
+  const bool show_bar = !ui_tune_active(); // Tune owns the entire LCD, including y=0.
+#else
+  const bool show_bar = true;
+#endif
   int interpolation_idx;
 
   for (; p_sweep < sweep_points; p_sweep++) {
@@ -1212,7 +1250,7 @@ static bool sweep(bool break_on_operation, uint16_t mask)
     if (operation_requested && break_on_operation) break;
     st_delay = 0;
     // Display SPI made noise on measurement (can see in CW mode), use reduced update
-    if (config._bandwidth >= BANDWIDTH_100){
+    if (show_bar && config._bandwidth >= BANDWIDTH_100){
       int current_bar =  (p_sweep * WIDTH)/(sweep_points-1);
       if (current_bar - bar_start > 0){
         lcd_fill(OFFSETX+CELLOFFSETX + bar_start, OFFSETY, current_bar - bar_start, 1);
@@ -3095,6 +3133,9 @@ void shell_reset_console(void){
 
 // Check active connection for Shell
 static bool shell_check_connect(void){
+#ifdef BREEZE_USB
+  if (!breeze_usb_shell_allowed()) return false;
+#endif
   // Serial connection always active
   if (VNA_MODE(VNA_MODE_CONNECTION))
     return true;
@@ -3135,6 +3176,9 @@ static void shell_init_connection(void){
 
 // Check connection as Active, if no suspend input
 static bool shell_check_connect(void){
+#ifdef BREEZE_USB
+  if (!breeze_usb_shell_allowed()) return false;
+#endif
   return SDU1.config->usbp->state == USB_ACTIVE;
 }
 
@@ -3214,10 +3258,26 @@ static int VNAShell_readLine(char *line, int max_size)
 //
 static void VNAShell_executeLine(char *line)
 {
+#ifdef BREEZE_USB
+  if (!breeze_usb_shell_allowed()) return;
+#endif
   DEBUG_LOG(0, line); // debug console log
   // Execute line
   const VNAShellCommand *scp = VNAShell_parceLine(line);
   if (scp) {
+#ifdef BREEZE_USB
+    if (breeze_usb_dialog_active()) {
+      // A PC can still scan, calibrate, save and enter DFU. Do not let
+      // remote touch, LCD messages or remote redraw operate the USB modal.
+      const char *name=shell_args[0];
+      if (!strcmp(name,"touch") || !strcmp(name,"release") ||
+          !strcmp(name,"touchcal") || !strcmp(name,"touchtest") ||
+          !strcmp(name,"refresh") || !strcmp(name,"msg") || !strcmp(name,"lcd")) {
+        shell_printf("USB dialog active" VNA_SHELL_NEWLINE_STR);
+        return;
+      }
+    }
+#endif
     uint16_t cmd_flag = scp->flags;
     // Skip wait mutex if process UI
     if ((cmd_flag & CMD_RUN_IN_UI) && (sweep_mode&SWEEP_UI_MODE)) cmd_flag&=~CMD_WAIT_MUTEX;
@@ -3421,7 +3481,13 @@ int main(void)
   chThdCreateStatic(waThread1, sizeof(waThread1), NORMALPRIO-1, Thread1, NULL);
 
   while (1) {
+#ifdef BREEZE_USB
+    breeze_usb_shell_idle(true);
+#endif
     if (shell_check_connect()) {
+#ifdef BREEZE_USB
+      breeze_usb_shell_idle(false);
+#endif
       shell_printf(VNA_SHELL_NEWLINE_STR "NanoVNA Shell" VNA_SHELL_NEWLINE_STR);
 #ifdef VNA_SHELL_THREAD
 #if CH_CFG_USE_WAITEXIT == FALSE
@@ -3441,7 +3507,12 @@ int main(void)
       } while (shell_check_connect());
 #endif
     }
+#ifdef BREEZE_USB
+    breeze_usb_shell_idle(true);
+    chThdSleepMilliseconds(50);
+#else
     chThdSleepMilliseconds(1000);
+#endif
   }
 }
 

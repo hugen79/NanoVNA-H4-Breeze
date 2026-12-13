@@ -1418,6 +1418,10 @@ void clear_all_config_prop_data(void);
 
 void ui_init(void);
 void ui_process(void);
+#ifdef NANOVNA_F303
+bool ui_tune_active(void);
+bool ui_tune_frame(bool completed);
+#endif
 
 void handle_touch_interrupt(void);
 

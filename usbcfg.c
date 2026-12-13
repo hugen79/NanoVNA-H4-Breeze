@@ -16,6 +16,7 @@
 
 #include "hal.h"
 #include "nanovna.h"
+#include "breeze_usb.h"
 
 /* Virtual serial port over USB.*/
 SerialUSBDriver SDU1;
@@ -202,10 +203,19 @@ static const USBDescriptor vcom_strings[] = {
 // Use unique serial string generated from MCU id
 #define UID_RADIX                5                 // Radix conversion constant (5 bit, use 0..9 and A..V)
 #define USB_SERIAL_STRING_SIZE  (64 / UID_RADIX)   // Result string size
+#ifdef BREEZE_USB
+static __attribute__((section(".ram4_clear.h4_ui"), aligned(4))) uint16_t breeze_uid_buf[USB_SERIAL_STRING_SIZE+1];
+static __attribute__((section(".ram4_clear.h4_ui"), aligned(4))) USBDescriptor breeze_uid_desc;
+#endif
 USBDescriptor *getSerialStringDescriptor(void) {
   uint16_t i;
+#ifdef BREEZE_USB
+  uint16_t *buf=breeze_uid_buf;
+  USBDescriptor *d=&breeze_uid_desc;
+#else
   uint16_t *buf    = ((uint16_t *)&spi_buffer[ARRAY_COUNT(spi_buffer)]) - USB_SERIAL_STRING_SIZE - 4; // 16 byte align
   USBDescriptor *d = ((USBDescriptor *)buf) - 1;
+#endif
   uint32_t id0 = *(uint32_t *)0x1FFFF7AC; // MCU id0 address
   uint32_t id1 = *(uint32_t *)0x1FFFF7B0; // MCU id1 address
   uint32_t id2 = *(uint32_t *)0x1FFFF7B4; // MCU id2 address
@@ -303,6 +313,9 @@ static const USBEndpointConfig ep2config = {
 static void usb_event(USBDriver *usbp, usbevent_t event) {
   extern SerialUSBDriver SDU1;
   chSysLockFromISR();
+#ifdef BREEZE_USB
+  breeze_usb_cdc_event_i(event);
+#endif
   switch (event) {
   case USB_EVENT_RESET:
     break;
@@ -315,7 +328,10 @@ static void usb_event(USBDriver *usbp, usbevent_t event) {
     usbInitEndpointI(usbp, USBD1_DATA_REQUEST_EP, &ep1config);
     usbInitEndpointI(usbp, USBD1_INTERRUPT_REQUEST_EP, &ep2config);
     /* Resetting the state of the CDC subsystem.*/
-    sduConfigureHookI(&SDU1);
+#ifdef BREEZE_USB
+    if (breeze_usb_cdc_hooks_allowed_i())
+#endif
+      sduConfigureHookI(&SDU1);
     break;
   case USB_EVENT_SUSPEND:
     /* Disconnection event on suspend.*/
@@ -336,7 +352,10 @@ static void usb_event(USBDriver *usbp, usbevent_t event) {
 static void sof_handler(USBDriver *usbp) {
   (void)usbp;
   osalSysLockFromISR();
-  sduSOFHookI(&SDU1);
+#ifdef BREEZE_USB
+  if (breeze_usb_cdc_hooks_allowed_i())
+#endif
+    sduSOFHookI(&SDU1);
   osalSysUnlockFromISR();
 }
 

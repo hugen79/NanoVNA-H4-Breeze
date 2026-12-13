@@ -20,6 +20,7 @@
 #include "ch.h"
 #include "hal.h"
 #include "nanovna.h"
+#include "breeze_usb.h"
 #include "chprintf.h"
 #include "spi.h"
 
@@ -1424,6 +1425,30 @@ static uint8_t SD_SendCmdData(uint8_t cmd, uint32_t arg, void *buff, int size) {
   uint8_t sts = SD_SendCmd(cmd, arg);
   if (sts) return sts;
   return SD_RxDataBlock((uint8_t*)buff, size, SD_TOKEN_START_BLOCK) ? 0 : 1;
+}
+#endif
+
+#ifdef BREEZE_USB
+// Read CSD in the existing DMA-safe SPI buffer, only in the sweep thread.
+// Supports SD CSD v1 and v2; reject capacities outside READ CAPACITY(10).
+uint32_t breeze_sd_sector_count(void) {
+  if (!(CardStatus & CT_POWER_ON)) return 0;
+  uint8_t *csd=(uint8_t *)spi_buffer;
+  SD_Select_SPI(SD_SPI_RX_SPEED);
+  bool ok=SD_SendCmd(CMD9,0)==0 && SD_RxDataBlock(csd,16,SD_TOKEN_START_BLOCK);
+  SD_Unselect_SPI();
+  if (!ok) return 0;
+  uint64_t count=0;
+  if ((csd[0]>>6)==1) {
+    uint32_t size=((uint32_t)(csd[7]&0x3f)<<16)|((uint32_t)csd[8]<<8)|csd[9];
+    count=((uint64_t)size+1)*1024;
+  } else if ((csd[0]>>6)==0) {
+    unsigned read_bl_len=csd[5]&15, mult=((csd[9]&3)<<1)|(csd[10]>>7);
+    uint32_t size=((uint32_t)(csd[6]&3)<<10)|((uint32_t)csd[7]<<2)|(csd[8]>>6);
+    if (read_bl_len<9 || read_bl_len>11) return 0;
+    count=((uint64_t)size+1)<<(read_bl_len+mult+2-9);
+  }
+  return count && count<=UINT32_MAX ? (uint32_t)count : 0;
 }
 #endif
 

@@ -23,6 +23,7 @@
 #include "hal.h"
 #include "chprintf.h"
 #include "nanovna.h"
+#include "breeze_usb.h"
 
 static uint16_t redraw_request = 0; // contains REDRAW_XXX flags
 
@@ -1725,6 +1726,9 @@ void draw_all(void) {
 #ifdef __USE_BACKUP__
   if (redraw_request & REDRAW_BACKUP)
     update_backup_data();
+#endif
+#ifdef BREEZE_USB
+  if (breeze_usb_dialog_active()) return;
 #endif
   if (redraw_request & REDRAW_PLOT) plot_into_index();
   if (area_width == 0) {redraw_request = 0; return;}

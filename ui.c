@@ -21,6 +21,7 @@
 
 #include "nanovna.h"
 #include "hal.h"
+#include "breeze_usb.h"
 #include "chprintf.h"
 #include <string.h>
 #include "si5351.h"
@@ -76,6 +77,7 @@ enum {
 #ifdef __SD_FILE_BROWSER__
   UI_BROWSER,
 #endif
+  UI_TUNE,
 };
 
 typedef struct {
@@ -290,6 +292,9 @@ static void menu_push_submenu(const menuitem_t *submenu);
 static void menu_set_submenu(const menuitem_t *submenu);
 #ifdef H4_GRID_MENU
 static bool band_back_apply(void);
+static bool tune_band_return(void);
+static void tune_open(uint16_t data);
+static void tune_restore_range(void);
 #endif
 
 // Icons for UI
@@ -2644,7 +2649,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_apply_acb) {
     plot_printf(b->label,sizeof(b->label),"Apply\n%s",status);
     return;
   }
-  if (band_commit(true)) ui_mode_normal();
+  if (band_commit(true) && !tune_band_return()) ui_mode_normal();
 }
 static UI_FUNCTION_ADV_CALLBACK(menu_band_reload_acb) {
   (void)data;
@@ -2997,7 +3002,7 @@ static const menuitem_t menu_grid_sweep[] = {
 // transform and trace APIs are the only paths into the acquisition engine.
 static H4_UI_CCM_INIT h4_mode_id mode_active=H4_MODE_NONE;
 static H4_UI_CCM_ZERO h4_mode_id mode_pending;
-static const menuitem_t menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_mode_confirm[], menu_advanced[];
+static const menuitem_t menu_swr[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_mode_confirm[], menu_advanced[];
 extern const menuitem_t menu_top[];
 static const char * const mode_names[H4_MODE_COUNT]={
   "Frequency response", "Antenna SWR", "Antenna Bode", "Antenna Smith", "Antenna R/X",
@@ -3156,6 +3161,7 @@ static bool mode_apply(h4_mode_id id, bool allow_cal_off, bool keep_range) {
   if (h4_mode_group_for(id)==H4_GROUP_CABLE) velocity_factor=r.vf;
   *h4_mode_range_for(id)=r;
   mode_restore_view(id); mode_active=id;
+  if (id==H4_MODE_SWR) props_mode&=~(TD_MARKER_TRACK|DOMAIN_MODE);
   // A paused instrument gets one new native sweep, without resuming continuous sweep.
   sweep_mode|=SWEEP_ONCE;
   return true;
@@ -3165,13 +3171,17 @@ static void mode_open_actions(void) {
   // stack size remains unchanged, even for nested Display and Band menus.
   menu_current_level=0;
   menu_set_submenu(menu_top);
-  menu_push_submenu(mode_active==H4_MODE_CABLE?menu_mode_cable_actions:
+  menu_push_submenu(mode_active==H4_MODE_SWR?menu_swr:
+                    mode_active==H4_MODE_CABLE?menu_mode_cable_actions:
                     mode_active==H4_MODE_TDR?menu_mode_tdr_actions:menu_mode_actions);
 }
 static UI_FUNCTION_CALLBACK(menu_mode_open_cb) {
   h4_mode_id id=(h4_mode_id)data;
   if ((unsigned)id>=H4_MODE_COUNT) return;
-  if (mode_active==id) {mode_open_actions(); return;}
+  if (mode_active==id) {
+    if (id==H4_MODE_SWR) props_mode&=~TD_MARKER_TRACK;
+    mode_open_actions(); return;
+  }
   mode_save();
   if (mode_cal_outside(mode_target_range(id))) {
     mode_pending=id; menu_push_submenu(menu_mode_confirm); return;
@@ -3191,6 +3201,29 @@ static const menuitem_t menu_mode_confirm[]={
   {MT_CALLBACK,0,"Use range\nCal will turn off",menu_mode_confirm_cb},
   {MT_CALLBACK,1,"Keep current range",menu_mode_confirm_cb},
   {MT_NEXT,0,NULL,menu_back}
+};
+// UI-only limits in tenths. A zero ceiling selects automatic scaling.
+static const uint8_t tune_scales[]={0,20,30,50,100};
+static const uint8_t tune_limits[]={20,25,30,15};
+static H4_UI_CCM_ZERO uint8_t tune_scale, tune_limit;
+static UI_FUNCTION_ADV_CALLBACK(tune_setting) {
+  uint8_t *idx=data?&tune_limit:&tune_scale;
+  if (!b) {
+    *idx=(*idx+1)%(data?sizeof(tune_limits):sizeof(tune_scales));
+    return;
+  }
+  unsigned v=data?tune_limits[*idx]:tune_scales[*idx];
+  if (!v) strcpy(b->label,"SWR scale\nAuto");
+  else plot_printf(b->label,sizeof(b->label),data?"SWR limit\n%u.%u":"SWR scale\n1.0 - %u.%u",v/10,v%10);
+}
+static const menuitem_t menu_swr[]={
+  {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
+  {MT_ADV_CALLBACK,0,"SWR scale",tune_setting},
+  {MT_ADV_CALLBACK,1,"SWR limit",tune_setting},
+  {MT_CALLBACK,0,"Plot",tune_open},
+  {MT_CALLBACK,0,"Back",menu_back_cb},
+  {MT_SUBMENU,0,"Calibration",menu_cal},
+  {MT_NEXT,0,NULL,NULL}
 };
 static const menuitem_t menu_mode_actions[]={
   {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
@@ -3873,6 +3906,10 @@ static bool sub_is_band_range(void) {
   return menu_stack[menu_current_level]==menu_band_range;
 }
 static sub_rect_t sub_rect(int index, int count) {
+  if (menu_stack[menu_current_level]==menu_swr) {
+    if (index==0 || index==3) return (sub_rect_t){6,index?177:37,468,64};
+    return (sub_rect_t){6+235*(index==2 || index==5),index<3?106:247,233,67};
+  }
   if (sub_is_band_range()) {
     if (index==0) return (sub_rect_t){7,42,466,82};
     if (index==1) return (sub_rect_t){7,129,466,55};
@@ -3899,7 +3936,7 @@ static int sub_hit_test(int x, int y, int count) {
 
 static const char *sub_title(void) {
   const menuitem_t *m = menu_stack[menu_current_level];
-  if (m==menu_mode_actions || m==menu_mode_cable_actions || m==menu_mode_tdr_actions)
+  if (m==menu_swr || m==menu_mode_actions || m==menu_mode_cable_actions || m==menu_mode_tdr_actions)
     return mode_active==H4_MODE_MULTI?"Multi-band SWR overview":mode_names[mode_active];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
     {menu_mode_analysis,"Antenna analysis"}, {menu_mode_cable,"Cable tools"},
@@ -4097,7 +4134,7 @@ static void sub_draw(uint32_t mask) {
     bool back=m->reference==(const void *)menu_back_cb ||
               (m->reference==(const void *)menu_band_page_cb && m->data==0);
     bool custom=b.bg!=LCD_MENU_COLOR && b.bg!=LCD_MENU_ACTIVE_COLOR;
-    bool arrow=b.icon<0 && m->type==MT_SUBMENU;
+    bool arrow=b.icon<0 && m->type==MT_SUBMENU && m!=&menu_swr[5];
     pixel_t stripe=custom?GET_PALTETTE_COLOR(b.bg):0;
     int left=r.x+8+(custom?4:0), right=r.x+r.w-8;
     int icon_x=left;
@@ -4112,7 +4149,11 @@ static void sub_draw(uint32_t mask) {
       sub_pretty_label(pretty,sizeof(pretty),text,plain,false);
     // Frequency response: show the applied sweep, not the selected band names.
     // Use the full display/cache label buffer to fit two exact Hz values.
-    if (mode_active==H4_MODE_RESPONSE && m==&menu_mode_actions[0]) {
+    if (m==&menu_swr[5]) {
+      if (lastsaveid<SAVEAREA_MAX) plot_printf(pretty,sizeof(pretty),"Calibration\nC%u",(unsigned)lastsaveid);
+      else strcpy(pretty,"Calibration\nC*");
+    }
+    if (m==&menu_swr[0] || (mode_active==H4_MODE_RESPONSE && m==&menu_mode_actions[0])) {
       sub_sweep_label(pretty,sizeof(pretty),right-left);
     }
     if (m->reference==(const void *)menu_band_select_acb) {
@@ -4158,7 +4199,8 @@ static void sub_draw(uint32_t mask) {
       foreground_color=GRID_HIGHLIGHT; background_color=bg;
       lcd_drawchar(S_RARROW[0],right+4,r.y+(r.h-FONT_GET_HEIGHT)/2);
     }
-    sub_label(r,pretty,left,right,bg,GRID_TEXT);
+    if (m==&menu_swr[3]) grid_text(240,r.y+r.h/2,"Plot",&aa_font_22,440,GRID_TEXT,bg);
+    else sub_label(r,pretty,left,right,bg,GRID_TEXT);
   }
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
@@ -4167,7 +4209,8 @@ static void sub_draw(uint32_t mask) {
 static void menu_draw(uint32_t mask) {
 #ifdef H4_GRID_MENU
   bool grid=menu_is_grid();
-  int layout=grid?(menu_is_launcher()?101:0):sub_is_band_range()?SUB_BAND_LAYOUT:current_menu_get_count();
+  int layout=grid?(menu_is_launcher()?101:0):sub_is_band_range()?SUB_BAND_LAYOUT:
+             menu_stack[menu_current_level]==menu_swr?102:current_menu_get_count();
   const char *title=grid?(menu_is_launcher()?"Measurements":"Advanced"):sub_title();
   bool full=!grid_menu_visible || menu_drawn_layout<0;
   bool geometry=full || layout!=menu_drawn_layout;
@@ -4189,7 +4232,7 @@ static void menu_draw(uint32_t mask) {
     grid_fill(0,2,LCD_WIDTH,34,GRID_HEADER);
     if (grid) {
       grid_text(103,19,title,&aa_font_22,190,GRID_TEXT,GRID_HEADER);
-      grid_text(402,19,"Breeze 0.4.1.8",&aa_font_13,136,GRID_SECONDARY,GRID_HEADER);
+      grid_text(402,19,"Breeze 0.5.0 a1",&aa_font_13,136,GRID_SECONDARY,GRID_HEADER);
     } else {
       const aa_font_t *font=&aa_font_22;
       int w=aa_width(font,title);
@@ -5179,6 +5222,9 @@ static void ui_keypad_lever(uint16_t status) {
 static void ui_mode_normal(void) {
   if (ui_mode == UI_NORMAL)
     return;
+#ifdef H4_GRID_MENU
+  if (ui_mode==UI_TUNE) tune_restore_range();
+#endif
 
   set_area_size(AREA_WIDTH_NORMAL, AREA_HEIGHT_NORMAL);
 #ifdef H4_GRID_MENU
@@ -5410,10 +5456,22 @@ static void ui_normal_touch(int touch_x, int touch_y) {
 }
 //================================== end normal plot input ============================================
 
+#ifdef NANOVNA_F303
+bool ui_tune_active(void) {return ui_mode==UI_TUNE;}
+#endif
+#ifdef H4_GRID_MENU
+#include "antenna_tune.inc"
+#elif defined(NANOVNA_F303)
+bool ui_tune_frame(bool completed) {(void)completed;return false;}
+#endif
+
 static const struct {
   void (*button)(uint16_t status);
   void (*touch)(int touch_x, int touch_y);
 } ui_handler[] = {
+#ifdef H4_GRID_MENU
+  [UI_TUNE] = {tune_lever,tune_touch},
+#endif
   [UI_NORMAL ] = {ui_normal_lever , ui_normal_touch},
   [UI_MENU   ] = {ui_menu_lever   , ui_menu_touch},
   [UI_KEYPAD ] = {ui_keypad_lever , ui_keypad_touch},
@@ -5436,6 +5494,91 @@ static void ui_process_touch(void) {
     ui_handler[ui_mode].touch(touch_x, touch_y);
   }
 }
+
+#ifdef BREEZE_USB
+static H4_UI_CCM_ZERO bool usb_touch_held;
+void breeze_ui_usb_show(bool storage, bool card, const char *status) {
+  // Leave the previous menu/keyboard cleanly before drawing the USB modal.
+  ui_mode_normal();
+  sweep_mode&=~SWEEP_REMOTE;
+#ifdef __REMOTE_DESKTOP__
+  touch_remote=REMOTE_NONE;
+#endif
+  grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
+  grid_fill(0,0,LCD_WIDTH,38,GRID_HEADER);
+  grid_text(240,19,"USB connected",&aa_font_22,460,GRID_TEXT,GRID_HEADER);
+  pixel_t cdc_bg=storage?GRID_TILE:GRID_EXIT;
+  pixel_t msc_bg=storage?GRID_EXIT:GRID_TILE;
+  grid_fill(8,46,464,80,cdc_bg);
+  grid_text(240,72,"Serial / CDC",&aa_font_22,448,GRID_TEXT,cdc_bg);
+  grid_text(240,105,storage?"Inactive":"Active - PC control",&aa_font_17,448,GRID_SECONDARY,cdc_bg);
+  grid_fill(8,134,464,80,msc_bg);
+  grid_text(240,160,"Mass Storage",&aa_font_22,448,card||storage?GRID_TEXT:GRID_SECONDARY,msc_bg);
+  grid_text(240,193,storage?status:card?"Access to microSD":"microSD unavailable",&aa_font_17,448,GRID_SECONDARY,msc_bg);
+  if (storage) {
+    grid_fill(8,222,464,80,GRID_TILE);
+    grid_text(240,248,"Cancel",&aa_font_22,448,GRID_TEXT,GRID_TILE);
+    grid_text(240,282,"Eject in Windows first",&aa_font_13,448,GRID_SECONDARY,GRID_TILE);
+  } else {
+    grid_text(240,248,"Unplug USB to return",&aa_font_17,448,GRID_SECONDARY,GRID_BG);
+    grid_text(240,282,status,&aa_font_13,448,GRID_SECONDARY,GRID_BG);
+  }
+  lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+  lcd_bulk_finish();
+  operation_requested=OP_NONE;
+  touch_start_watchdog();
+}
+void breeze_ui_usb_hide(void) {
+  // Consume the tap that closed the dialog before resuming the graph.
+  if (usb_touch_held) {
+    int st;
+    while ((st=touch_check_raw())==EVT_TOUCH_PRESSED || st==EVT_TOUCH_DOWN)
+      chThdSleepMilliseconds(10);
+    usb_touch_held=false;
+  }
+  touch_start_watchdog();
+  // All USB exits return to autonomous graph mode, not a stale menu cache.
+  if (ui_mode==UI_TUNE) tune_restore_range();
+  set_area_size(AREA_WIDTH_NORMAL,AREA_HEIGHT_NORMAL);
+  ui_mode=UI_NORMAL;
+  grid_menu_visible=false;
+  menu_invalidate_display();
+  operation_requested=OP_NONE;
+  request_to_redraw(REDRAW_ALL|REDRAW_PLOT);
+}
+void breeze_ui_usb_prepare_sd(void) {
+  if (ui_mode==UI_TUNE) tune_restore_range();
+  mode_disk_save(false);
+  lcd_bulk_finish();
+  f_mount(NULL,"",0);
+}
+void breeze_ui_usb_release_sd(void) {
+  // Avoid overwriting modes.ini that the PC may have edited. The user can
+  // explicitly reload profiles or reboot. No live FatFs object survives MSC.
+  mode_disk_known=false;
+  mode_disk_auto=false;
+  mode_disk_status="Reload after USB";
+  f_mount(NULL,"",0);
+}
+void breeze_ui_usb_input(bool storage) {
+  if ((operation_requested&OP_TOUCH) || usb_touch_held) {
+    int st=touch_check_raw(); // never the screenshot hot zone while MSC owns SD
+    if (st==EVT_TOUCH_RELEASED || st==EVT_TOUCH_NONE) usb_touch_held=false;
+    else if (!usb_touch_held && (st==EVT_TOUCH_PRESSED || st==EVT_TOUCH_DOWN)) {
+      usb_touch_held=true;
+      int x,y; touch_position(&x,&y);
+      if (x>=8 && x<472) {
+        if (storage && y>=222 && y<302) {
+          breeze_usb_request_return();
+        } else if (!storage && y>=134 && y<214) breeze_usb_request_storage();
+      }
+    }
+  }
+  if (operation_requested&OP_LEVER) (void)btn_check();
+  touch_start_watchdog();
+  operation_requested=OP_NONE;
+}
+#endif
 
 void ui_process(void) {
 //if (ui_mode >= UI_END) return; // for safe
