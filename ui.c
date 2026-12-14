@@ -287,6 +287,11 @@ static void ui_mode_menu(void);
 static void ui_mode_keypad(int _keypad_mode);
 
 static void menu_draw(uint32_t mask);
+#ifdef H4_GRID_MENU
+static void breeze_header_status(bool force);
+static void breeze_header_begin(const char *title, int height);
+static bool breeze_cal_complete(void);
+#endif
 static void menu_move_back(bool leave_ui);
 static void menu_push_submenu(const menuitem_t *submenu);
 static void menu_set_submenu(const menuitem_t *submenu);
@@ -638,6 +643,10 @@ static void getTouchPoint(uint16_t x, uint16_t y, const char *name, int16_t *dat
   // Clear screen and ask for press
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
   lcd_clear_screen();
+#ifdef H4_GRID_MENU
+  breeze_header_begin("",30);
+  lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+#endif
   lcd_blitBitmap(x, y, TOUCH_MARK_W, TOUCH_MARK_H, (const uint8_t*)touch_bitmap);
   lcd_printf((LCD_WIDTH-FONT_STR_WIDTH(18))/2, (LCD_HEIGHT-FONT_GET_HEIGHT)/2, "TOUCH %s *", name);
   // Wait release, and fill data
@@ -687,6 +696,10 @@ void ui_touch_draw_test(void) {
   int x1, y1;
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
   lcd_clear_screen();
+#ifdef H4_GRID_MENU
+  breeze_header_begin("Touch test",30);
+  lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+#endif
   lcd_drawstring(OFFSETX, LCD_HEIGHT - FONT_GET_HEIGHT, "TOUCH TEST: DRAG PANEL, PRESS BUTTON TO FINISH");
 
   while (1) {
@@ -701,6 +714,10 @@ void ui_touch_draw_test(void) {
         x0 = x1;
         y0 = y1;
       } while (touch_check_raw() != EVT_TOUCH_RELEASED);
+#ifdef H4_GRID_MENU
+      breeze_header_begin("Touch test",30);
+      lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+#endif
     }
   }
 }
@@ -749,6 +766,10 @@ static void ui_show_version(void) {
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
 
   lcd_clear_screen();
+#ifdef H4_GRID_MENU
+  breeze_header_begin("About",36);
+  y=40;
+#endif
   uint16_t shift = 0b00010010000;
   lcd_set_colors(LCD_TRACE_2_COLOR, LCD_BG_COLOR);
   lcd_drawstring_size(BOARD_NAME, x , y, 3);
@@ -770,6 +791,9 @@ static void ui_show_version(void) {
       break;
     chThdSleepMilliseconds(40);
     if ((cnt++)&0x07) continue; // Not update time so fast
+#ifdef H4_GRID_MENU
+    breeze_header_status(false);
+#endif
 
 #ifdef __USE_RTC__
     uint32_t tr = rtc_get_tr_bin(); // TR read first
@@ -797,6 +821,10 @@ void ui_enter_dfu(void) {
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
   // leave a last message 
   lcd_clear_screen();
+#ifdef H4_GRID_MENU
+  breeze_header_begin("Firmware update",36);
+  y=45;
+#endif
   lcd_drawstring(x, y, "DFU: Device Firmware Update Mode\n"
                        "To exit DFU mode, please reset device yourself.");
   boardDFUEnter();
@@ -2644,7 +2672,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_apply_acb) {
   (void)data;
   if (b) {
     const char *status=band_input_error?"Invalid input":!band_valid_range()?"Invalid range":band_outside_cal()?"Cal will turn off":
-         !(cal_status&CALSTAT_APPLY)?"Uncalibrated":cal_power!=current_props._power?"Cal power differs":
+         !breeze_cal_complete()?"Uncalibrated":cal_power!=current_props._power?"Cal power differs":
          band_draft.start==cal_frequency0 && band_draft.stop==cal_frequency1 && sweep_points==cal_sweep_points?"Cal exact":"Cal interpolated";
     plot_printf(b->label,sizeof(b->label),"Apply\n%s",status);
     return;
@@ -3205,7 +3233,9 @@ static const menuitem_t menu_mode_confirm[]={
 // UI-only limits in tenths. A zero ceiling selects automatic scaling.
 static const uint8_t tune_scales[]={0,20,30,50,100};
 static const uint8_t tune_limits[]={20,25,30,15};
-static H4_UI_CCM_ZERO uint8_t tune_scale, tune_limit;
+_Static_assert(sizeof(tune_scales)==H4_SWR_SCALE_COUNT && sizeof(tune_limits)==H4_SWR_LIMIT_COUNT, "SWR profile indices");
+#define tune_scale h4_swr_settings[0]
+#define tune_limit h4_swr_settings[1]
 static UI_FUNCTION_ADV_CALLBACK(tune_setting) {
   uint8_t *idx=data?&tune_limit:&tune_scale;
   if (!b) {
@@ -3810,7 +3840,87 @@ static void grid_text(int center, int mid_y, const char *text,
   aa_line(font,p,end,center-w/2,mid_y-font->height/2,center-width/2+width,&fg,bg);
 }
 
+// Shared H4 status header: same layout and battery mapping as Antenna Tune.
+#define BREEZE_HEADER_BG RGB565(12,19,29)
+#define BREEZE_HEADER_RULE RGB565(67,87,105)
+#define BREEZE_BAT_GREEN RGB565(124,228,166)
+#define BREEZE_STATUS_GREEN RGB565(0,255,0)
+#define BREEZE_STATUS_YELLOW RGB565(255,255,0)
+#define BREEZE_STATUS_ORANGE RGB565(255,165,0)
+#define BREEZE_STATUS_RED RGB565(255,0,0)
+#define BREEZE_BAT_RED RGB565(255,60,55)
+enum { BREEZE_CAL_OFF, BREEZE_CAL_OK, BREEZE_CAL_INT, BREEZE_CAL_PWR };
+// Full SOLT includes measured isolation under this UI policy. Existing flags
+// retain the computed O/S/T terms after Done; default coefficients set by
+// cal_done() do not set these flags. Do not change calibration or saved data.
+static bool breeze_cal_complete(void) {
+  const unsigned required=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_EX;
+  return (cal_status&required)==required && cal_sweep_points>=2 && cal_sweep_points<=SWEEP_POINTS_MAX &&
+         cal_frequency0>=FREQUENCY_MIN && cal_frequency0<=cal_frequency1;
+}
+static unsigned breeze_cal_state(void) {
+  if (!breeze_cal_complete() || get_sweep_frequency(ST_START)<cal_frequency0 ||
+      get_sweep_frequency(ST_STOP)>cal_frequency1) return BREEZE_CAL_OFF;
+  if (cal_power!=current_props._power) return BREEZE_CAL_PWR;
+  if (get_sweep_frequency(ST_START)!=cal_frequency0 || get_sweep_frequency(ST_STOP)!=cal_frequency1 ||
+      sweep_points!=cal_sweep_points || (cal_status&CALSTAT_INTERPOLATED)) return BREEZE_CAL_INT;
+  return BREEZE_CAL_OK;
+}
+// Independent of the tile cache (all menu tile slots remain available).
+static H4_UI_CCM_ZERO uint8_t breeze_header_cal;
+static H4_UI_CCM_ZERO int16_t breeze_header_battery;
+static void breeze_header_status(bool force) {
+  unsigned state=breeze_cal_state();
+  pixel_t saved_bg=background_color;
+  bool changed=force || breeze_header_cal!=state;
+  if (changed) {
+    static const char *const labels[]={"CAL OFF","CAL OK","CAL INT","CAL PWR"};
+    static const pixel_t colors[]={BREEZE_STATUS_RED,BREEZE_STATUS_GREEN,BREEZE_STATUS_YELLOW,BREEZE_STATUS_ORANGE};
+    bool inverted=state==BREEZE_CAL_OFF || state==BREEZE_CAL_PWR;
+    pixel_t bg=inverted?colors[state]:BREEZE_HEADER_BG;
+    pixel_t fg=inverted?BREEZE_HEADER_BG:colors[state];
+    grid_fill(337,4,70,23,bg);
+    grid_text(372,15,labels[state],&aa_font_13,68,fg,bg);
+    breeze_header_cal=state;
+  }
+  int mv=adc_vbat_read();
+  int pct=mv<=0?-1:mv<=3300?0:mv>=4100?100:(mv-3300+4)/8;
+  int low=mv>0 && mv<3400;
+  int key=(pct+1)*2+low;
+  if (force || breeze_header_battery!=key) {
+    changed=true;
+    char buf[10];
+    if (pct<0) strcpy(buf,"--"); else plot_printf(buf,sizeof(buf),"%d%%",pct);
+    grid_fill(408,4,65,23,BREEZE_HEADER_BG);
+    int w=aa_width(&aa_font_13,buf);
+    grid_text(442-w+w/2,15,buf,&aa_font_13,w,GRID_TEXT,BREEZE_HEADER_BG);
+    grid_fill(447,9,22,13,GRID_TEXT);
+    grid_fill(448,10,20,11,BREEZE_HEADER_BG);
+    grid_fill(469,13,2,5,GRID_TEXT);
+    w=(18*pct+50)/100;
+    if (w>0) grid_fill(449,11,w,9,low?BREEZE_BAT_RED:BREEZE_BAT_GREEN);
+    breeze_header_battery=key;
+  }
+  if (changed) lcd_bulk_finish();
+  background_color=saved_bg;
+}
+static void breeze_header_title(const char *title,int cy,int max_width) {
+  const aa_font_t *font=&aa_font_17;
+  int w=aa_width(font,title);
+  if (w>max_width) {font=&aa_font_13;w=aa_width(font,title);}
+  if (w>max_width) w=max_width;
+  if (w>0) grid_text(10+w/2,cy,title,font,w,GRID_TEXT,BREEZE_HEADER_BG);
+}
+static void breeze_header_begin(const char *title,int height) {
+  grid_fill(0,0,LCD_WIDTH,height,BREEZE_HEADER_BG);
+  grid_fill(0,height-1,LCD_WIDTH,1,BREEZE_HEADER_RULE);
+  breeze_header_title(title,15,320);
+  breeze_header_status(true);
+}
+// End shared H4 status header.
+
 // 32x24 monochrome, generated from original schematic line icons.
+
 static const uint8_t mode_icons[6][96]={
   {0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x1f,0xfc,0x00,0x80,0x1f,0xfc,0x00,0x80,0x18,0x0c,0x00,0x80,0x18,0x0c,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x60,0x03,0x00,0x80,0x60,0x03,0x00,0x80,0x60,0x03,0x00,0x80,0x60,0x03,0x00,0x80,0xe0,0x03,0x80,0x81,0xc0,0x01,0xc0,0xbf,0x80,0x00,0xfe,0xbf,0x00,0x00,0x7e,0x80,0x00,0x00,0x00,0xff,0xff,0xff,0xff},
   {0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0xa0,0x00,0x00,0x02,0xbf,0x80,0x00,0xfe,0x81,0xc0,0x01,0xc0,0x80,0xc0,0x01,0x80,0x80,0x60,0x03,0x00,0x80,0x60,0x03,0x00,0x80,0x30,0x06,0x00,0x80,0x30,0x06,0x00,0x80,0x18,0x0c,0x00,0x80,0x18,0x0c,0x00,0x80,0x0c,0x18,0x00,0x80,0x0c,0x18,0x00,0x80,0x06,0x30,0x00,0x80,0x06,0x30,0x00,0x80,0x03,0x60,0x00,0x80,0x03,0x60,0x00,0x80,0x01,0xc0,0x00,0x80,0x01,0xc0,0x00,0x80,0x01,0xc0,0x00,0xff,0xff,0xff,0xff},
@@ -4228,33 +4338,29 @@ static void menu_draw(uint32_t mask) {
     menu_drawn_layout=layout;
   }
   bool header_changed=full || !menu_drawn_title || strcmp(menu_drawn_title,title)!=0;
+  bool picker=menu_stack[menu_current_level]==band_picker;
   if (header_changed) {
-    grid_fill(0,2,LCD_WIDTH,34,GRID_HEADER);
-    if (grid) {
-      grid_text(103,19,title,&aa_font_22,190,GRID_TEXT,GRID_HEADER);
-      grid_text(402,19,"Breeze 0.5.0 a1",&aa_font_13,136,GRID_SECONDARY,GRID_HEADER);
-    } else {
-      const aa_font_t *font=&aa_font_22;
-      int w=aa_width(font,title);
-      if (w>LCD_WIDTH-16) {font=&aa_font_17; w=aa_width(font,title);}
-      if (w>LCD_WIDTH-16) {font=&aa_font_13; w=aa_width(font,title);}
-      if (w>LCD_WIDTH-16) w=LCD_WIDTH-16;
-      grid_text(8+w/2,19,title,font,w,GRID_TEXT,GRID_HEADER);
-    }
+    if (picker) {
+      grid_fill(0,0,LCD_WIDTH,36,BREEZE_HEADER_BG);
+      grid_fill(0,35,LCD_WIDTH,1,BREEZE_HEADER_RULE);
+      breeze_header_title(title,10,320);
+      breeze_header_status(true);
+    } else breeze_header_begin(title,36);
     menu_drawn_title=title;
   }
-  if (menu_stack[menu_current_level]==band_picker) {
-    // Picker has at most 12 tiles. Reuse its unused cache slot 15 for the
-    // exact draft range; only redraw the right side of the header on change.
+  if (picker) {
     char range_label[40];
     plot_printf(range_label,sizeof(range_label),"%q" S_Hz " - %q" S_Hz,
                 band_draft.start,band_draft.stop);
     bool changed=menu_tile_changed(15,0x80000000u,range_label);
     if (header_changed || changed) {
-      if (!header_changed) grid_fill(216,2,LCD_WIDTH-216,34,GRID_HEADER);
-      grid_text(344,19,range_label,&aa_font_13,256,GRID_SECONDARY,GRID_HEADER);
+      if (!header_changed) grid_fill(0,19,330,16,BREEZE_HEADER_BG);
+      int w=aa_width(&aa_font_13,range_label);
+      if (w>320) w=320;
+      grid_text(10+w/2,27,range_label,&aa_font_13,w,GRID_SECONDARY,BREEZE_HEADER_BG);
     }
   }
+  breeze_header_status(false);
   // -1 now means compare all tiles, not clear the LCD.
   if (menu_is_grid()) grid_draw(mask);
   else sub_draw(mask);
@@ -4380,8 +4486,8 @@ enum {NUM_KEYBOARD, TXT_KEYBOARD};
 #define H4_KEY_H 55
 #define H4_KEY_CLEAR_X 282
 #define H4_KEY_CANCEL_X 380
-#define H4_KEY_HEADER_Y 5
-#define H4_KEY_HEADER_H 26
+#define H4_KEY_HEADER_Y 48
+#define H4_KEY_HEADER_H 36
 static const keypad_pos_t key_pos[] = {
   [NUM_KEYBOARD] = {0, H4_KEY_Y, LCD_WIDTH/4, H4_KEY_H},
   [TXT_KEYBOARD] = {0, H4_KEY_Y, LCD_WIDTH/10, H4_KEY_H}
@@ -4953,17 +5059,13 @@ static void draw_numeric_area_frame(void) {
 #ifdef H4_GRID_MENU
   char title[48];
   sub_pretty_label(title,sizeof(title),keypads_mode_tbl[keypad_mode].name,true,true);
-  grid_fill(0,0,LCD_WIDTH,36,GRID_HEADER);
-  // Leave x=216..263 at top for the developer screenshot shortcut.
-  int w=aa_width(&aa_font_17,title);
-  if (w>202) w=202;
-  grid_text(8+w/2,18,title,&aa_font_17,w,GRID_TEXT,GRID_HEADER);
+  breeze_header_begin(title,36);
   grid_fill(H4_KEY_CLEAR_X,H4_KEY_HEADER_Y,92,H4_KEY_HEADER_H,GRID_TILE);
-  grid_text(H4_KEY_CLEAR_X+46,18,"Clear",&aa_font_17,84,GRID_TEXT,GRID_TILE);
+  grid_text(H4_KEY_CLEAR_X+46,66,"Clear",&aa_font_17,84,GRID_TEXT,GRID_TILE);
   grid_fill(H4_KEY_CANCEL_X,H4_KEY_HEADER_Y,94,H4_KEY_HEADER_H,GRID_EXIT);
-  grid_text(H4_KEY_CANCEL_X+47,18,"Cancel",&aa_font_17,86,GRID_TEXT,GRID_EXIT);
-  grid_fill(6,42,LCD_WIDTH-12,48,GRID_BORDER);
-  grid_fill(7,43,LCD_WIDTH-14,46,GRID_TILE);
+  grid_text(H4_KEY_CANCEL_X+47,66,"Cancel",&aa_font_17,86,GRID_TEXT,GRID_EXIT);
+  grid_fill(6,42,270,48,GRID_BORDER);
+  grid_fill(7,43,268,46,GRID_TILE);
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 #else
   lcd_set_colors(LCD_INPUT_TEXT_COLOR, LCD_INPUT_BG_COLOR);
@@ -4980,10 +5082,10 @@ static void draw_numeric_input(const char *buf) {
   const aa_font_t *font=&aa_font_22;
   const char *p=buf;
   int w=aa_width(font,p);
-  while (w>LCD_WIDTH-30 && *p) w-=aa_glyph(font,(unsigned char)*p++)->width;
-  grid_fill(8,44,LCD_WIDTH-16,44,GRID_TILE);
-  if (!*p) grid_text(LCD_WIDTH/2,66,keypads->type==TXT_KEYBOARD?"Enter filename":"Enter value",&aa_font_17,LCD_WIDTH-32,GRID_SECONDARY,GRID_TILE);
-  else grid_text(LCD_WIDTH-15-w/2,66,p,font,LCD_WIDTH-30,GRID_TEXT,GRID_TILE);
+  while (w>254 && *p) w-=aa_glyph(font,(unsigned char)*p++)->width;
+  grid_fill(8,44,266,44,GRID_TILE);
+  if (!*p) grid_text(141,66,keypads->type==TXT_KEYBOARD?"Enter filename":"Enter value",&aa_font_17,254,GRID_SECONDARY,GRID_TILE);
+  else grid_text(267-w+w/2,66,p,font,w,GRID_TEXT,GRID_TILE);
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 #else
   uint16_t x = 14 + FONT_STR_WIDTH(12), space;
@@ -5505,8 +5607,9 @@ void breeze_ui_usb_show(bool storage, bool card, const char *status) {
   touch_remote=REMOTE_NONE;
 #endif
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
-  grid_fill(0,0,LCD_WIDTH,38,GRID_HEADER);
-  grid_text(240,19,"USB connected",&aa_font_22,460,GRID_TEXT,GRID_HEADER);
+  grid_fill(0,0,LCD_WIDTH,38,BREEZE_HEADER_BG);
+  grid_fill(0,37,LCD_WIDTH,1,BREEZE_HEADER_RULE);
+  breeze_header_title("USB connected",15,320);
   pixel_t cdc_bg=storage?GRID_TILE:GRID_EXIT;
   pixel_t msc_bg=storage?GRID_EXIT:GRID_TILE;
   grid_fill(8,46,464,80,cdc_bg);
@@ -5575,6 +5678,7 @@ void breeze_ui_usb_input(bool storage) {
     }
   }
   if (operation_requested&OP_LEVER) (void)btn_check();
+  // USB dialog has no calibration or battery indicators.
   touch_start_watchdog();
   operation_requested=OP_NONE;
 }
@@ -5586,7 +5690,13 @@ void ui_process(void) {
     ui_process_lever();
   if (operation_requested&OP_TOUCH)
     ui_process_touch();
-
+#ifdef H4_GRID_MENU
+  if (ui_mode==UI_MENU || ui_mode==UI_KEYPAD
+#ifdef __SD_FILE_BROWSER__
+      || ui_mode==UI_BROWSER
+#endif
+     ) breeze_header_status(false);
+#endif
   touch_start_watchdog();
   operation_requested = OP_NONE;
 }

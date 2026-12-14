@@ -1,6 +1,7 @@
 #include "mode_store.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 static char file[16384];
 static unsigned used,pos, writes, fail_at;
@@ -29,6 +30,27 @@ static void write_file(h4_mode_id id, uint32_t hash, uint32_t *sum) {
 static bool read_file(uint32_t hash,bool install,h4_mode_id *id,uint32_t *sum) {
   pos=0; return h4_store_read(&limits,hash,io,0,install,id,sum);
 }
+// Construct a version-1 fixture using the original ordered record format
+// and checksum (the legacy format has no SWR0 record).
+static void make_legacy(void) {
+  file[used]=0;
+  char *swr=strstr(file,"SWR0="); assert(swr);
+  char *next=strchr(swr,'\n')+1;
+  memmove(swr,next,strlen(next)+1);
+  file[strlen("Breeze0=")]='1';
+  uint32_t h=2166136261u;
+  char *p=file;
+  while (strncmp(p,"Checksum0=",10)) {
+    p=strchr(p,'=')+1;
+    for (;;) {
+      char *end; uint32_t v=(uint32_t)strtoul(p,&end,10); assert(end!=p);
+      for (unsigned i=0;i<4;i++,v>>=8) h=(h^(v&255u))*16777619u;
+      if (*end=='\n') {p=end+1;break;}
+      assert(*end==','); p=end+1;
+    }
+  }
+  used=(unsigned)(p-file)+(unsigned)sprintf(p,"Checksum0=%u\n",(unsigned)h);
+}
 int main(void) {
   uint32_t bands=h4_store_band_hash(h4_default_bands,h4_default_band_count), sum, sum2;
   h4_mode_id id=H4_MODE_NONE;
@@ -38,13 +60,16 @@ int main(void) {
   *v=(h4_mode_view){.valid=true,.marker_previous_idx=-1};
   v->tr[0]=(h4_mode_trace){1,6,0,3,0.25f,1.0f};
   v->mk[0]=(h4_mode_marker){7100000,200,1};
+  h4_swr_settings[0]=4; h4_swr_settings[1]=3;
   write_file(H4_MODE_SWR,bands,&sum);
   assert(h4_store_write(H4_MODE_SWR,bands,NULL,NULL,&sum2)&&sum2==sum);
   assert(used<sizeof(file));
   unsigned good_size=used;
   memset(r,0,sizeof(*r));memset(v,0,sizeof(*v));
+  h4_swr_settings[0]=h4_swr_settings[1]=0;
   assert(read_file(bands,true,&id,&sum2)&&id==H4_MODE_SWR&&sum==sum2);
   assert(r->mask==64&&r->range.start==7000000&&v->tr[0].scale==0.25f&&v->mk[0].index==200&&v->marker_previous_idx==-1);
+  assert(h4_swr_settings[0]==4 && h4_swr_settings[1]==3);
   assert(h4_mode_range_for(H4_MODE_BODE)==r);
   assert(read_file(bands^1,true,&id,&sum2)&&r->mask==0&&r->manual&&r->range.stop==7200000);
   // An incomplete, corrupt or incompatible file must leave the live state unchanged.
@@ -59,6 +84,11 @@ int main(void) {
   v->tr[0].scale=0;write_file(H4_MODE_SWR,bands,&sum);v->tr[0].scale=0.25f;assert(!read_file(bands,true,&id,&sum2));
   used=pos=writes=0;fail_at=3;assert(!h4_store_write(H4_MODE_SWR,bands,io,0,&sum));
   write_file(H4_MODE_SWR,bands,&sum);assert(read_file(bands,true,&id,&sum2));
+  make_legacy();
+  assert(read_file(bands,false,&id,&sum2));
+  assert(h4_swr_settings[0]==4 && h4_swr_settings[1]==3);
+  h4_store_install();
+  assert(h4_swr_settings[0]==0 && h4_swr_settings[1]==0);
   printf("Profile round trip, checksum, truncation, changed bands, invalid fields, I/O errors: OK (%u bytes).\n",used);
   return 0;
 }

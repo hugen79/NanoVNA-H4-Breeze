@@ -11,6 +11,7 @@ _Static_assert(sizeof(float)==4, "Profile floats require 32-bit representation")
 static STORE_CCM h4_mode_range staged_ranges[H4_GROUP_COUNT];
 static STORE_CCM h4_mode_view staged_views[H4_MODE_COUNT];
 static STORE_CCM char line[H4_STORE_LINE];
+static STORE_CCM uint8_t staged_swr[2];
 static const h4_mode_id group_ids[]={H4_MODE_RESPONSE,H4_MODE_SWR,H4_MODE_MULTI,H4_MODE_CABLE,H4_MODE_COMPONENTS};
 static uint32_t hash_word(uint32_t h, uint32_t v) {
   for (unsigned i=0;i<4;i++,v>>=8) h=(h^(v&255u))*16777619u;
@@ -74,10 +75,19 @@ static bool record(h4_store_io io, void *ctx, bool write, const char *key, unsig
 }
 static bool transfer(bool write, const h4_store_limits *lim, uint32_t bands,
                      h4_store_io io, void *ctx, bool install, h4_mode_id *active, uint32_t *checksum) {
-  uint32_t h=2166136261u, v[10]={1,(uint32_t)*active,bands};
+  uint32_t h=2166136261u, v[10]={2,(uint32_t)*active,bands};
   if (!record(io,ctx,write,"Breeze",0,v,3,&h)) return false;
-  if (v[0]!=1 || (v[1]>=H4_MODE_COUNT && v[1]!=H4_MODE_NONE)) return false;
+  if ((v[0]!=1 && v[0]!=2) || (v[1]>=H4_MODE_COUNT && v[1]!=H4_MODE_NONE)) return false;
   h4_mode_id last=(h4_mode_id)v[1]; bool same_bands=v[2]==bands;
+  if (v[0]==2) {
+    if (write) {v[0]=h4_swr_settings[0]; v[1]=h4_swr_settings[1];}
+    if (!record(io,ctx,write,"SWR",0,v,2,&h)) return false;
+    if (v[0]>=H4_SWR_SCALE_COUNT || v[1]>=H4_SWR_LIMIT_COUNT) return false;
+    if (!write) {staged_swr[0]=v[0]; staged_swr[1]=v[1];}
+  } else {
+    // Legacy profiles did not persist these settings.
+    staged_swr[0]=staged_swr[1]=0;
+  }
   for (unsigned i=0;i<H4_GROUP_COUNT;++i) {
     h4_mode_range *r=write?h4_mode_range_for(group_ids[i]):&staged_ranges[i];
     if (write) {
@@ -139,6 +149,7 @@ static bool transfer(bool write, const h4_store_limits *lim, uint32_t bands,
   return true;
 }
 void h4_store_install(void) {
+  memcpy(h4_swr_settings,staged_swr,sizeof(staged_swr));
   for (unsigned i=0;i<H4_GROUP_COUNT;++i) *h4_mode_range_for(group_ids[i])=staged_ranges[i];
   for (unsigned i=0;i<H4_MODE_COUNT;++i) *h4_mode_view_for((h4_mode_id)i)=staged_views[i];
 }

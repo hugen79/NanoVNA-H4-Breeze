@@ -44,6 +44,7 @@ static void lcd_set_colors(int f,int b){(void)f;(void)b;}
 static void set_area_size(int w,int h){assert(w==0&&h==0);}
 static void touch_wait_release(void){touch_releases++;}
 static void menu_invalidate_display(void){invalidations++;}
+static void breeze_header_begin(const char *title,int h){assert(title&&h==36);}
 static void menu_draw(uint32_t mask){assert(mask==UINT32_MAX);menu_redraws++;}
 static void ensure_selection(void){}
 enum{UI_NORMAL,UI_MENU,UI_KEYPAD};
@@ -59,7 +60,7 @@ typedef struct{uint16_t x_offs,y_offs,width,height;} keypad_pos_t;
 typedef struct{uint8_t size,type;struct{uint8_t pos,c;}buttons[];}keypads_t;
 static const keypads_t *keypads;
 '''
-font=part('#define GRID_BG','#define GRID_GREEN')+part('static void grid_fill(', '// 32x24 monochrome, generated')
+font=part('#define GRID_BG','#define GRID_GREEN')+part('static void grid_fill(', '// Shared H4 status header:')
 pretty=part('static bool sub_keep_word(', '// Choose a font for each line independently.')
 keydata=part('enum {NUM_KEYBOARD, TXT_KEYBOARD};','// Get value from keyboard functions')
 table=r'''
@@ -82,10 +83,10 @@ int main(void){
  open(UI_NORMAL,KM_STOP);click_code(KP_7);click_code(KP_M);assert(ui_mode==UI_NORMAL);
  open(UI_MENU,KM_BAND_START);click_code(KP_7);click_code(KP_M);assert(ui_mode==UI_MENU);
  open(UI_MENU,KM_BAND_EXPANSION);click_code(KP_3);click_code(KP_0);click_code(KP_PERCENT);assert(ui_mode==UI_MENU&&!strcmp(kp_buf,"30"));
- open(UI_MENU,KM_START);n=callbacks;ui_keypad_touch(60,125);assert(!strcmp(kp_buf,"7"));ui_keypad_touch(1,125);assert(!strcmp(kp_buf,"7"));ui_keypad_touch(60,319);assert(!strcmp(kp_buf,"7"));ui_keypad_touch(330,18);assert(!*kp_buf&&ui_mode==UI_KEYPAD);ui_keypad_touch(420,18);assert(ui_mode==UI_MENU&&n==callbacks);
+ open(UI_MENU,KM_START);n=callbacks;ui_keypad_touch(60,125);assert(!strcmp(kp_buf,"7"));ui_keypad_touch(1,125);assert(!strcmp(kp_buf,"7"));ui_keypad_touch(60,319);assert(!strcmp(kp_buf,"7"));ui_keypad_touch(330,66);assert(!*kp_buf&&ui_mode==UI_KEYPAD);ui_keypad_touch(420,66);assert(ui_mode==UI_MENU&&n==callbacks);
  open(UI_MENU,KM_START);restrict_field=true;draw_numeric_input("123456789012");restrict_field=false;assert(!outside_field);
  open(UI_MENU,KM_START);strcpy(kp_buf,"123456789012");click_code(KP_M);assert(ui_mode==UI_KEYPAD&&!strcmp(kp_buf,"123456789012"));keypad_finish(K_CANCEL); // no truncation or endless loop
- open(UI_MENU,KM_S1P_NAME);keyboard_temp=1;sweep_mode=0;ui_keypad_touch(420,18);assert(ui_mode==UI_MENU&&sweep_mode==SWEEP_ENABLE&&keyboard_temp==0);
+ open(UI_MENU,KM_S1P_NAME);keyboard_temp=1;sweep_mode=0;ui_keypad_touch(420,66);assert(ui_mode==UI_MENU&&sweep_mode==SWEEP_ENABLE&&keyboard_temp==0);
  open(UI_MENU,KM_S1P_NAME);callback_closes=true;click_code('A');click_code(S_ENTER[0]);assert(ui_mode==UI_NORMAL);callback_closes=false;
  open(UI_MENU,KM_S1P_NAME);memset(kp_buf,'W',255);kp_buf[255]=0;draw_text_input(kp_buf);keypad_finish(K_CANCEL);
  printf("Keyboard navigation, geometry, clear/cancel, frequency units and filename tests passed; %d LCD transfers.\n",transfers);

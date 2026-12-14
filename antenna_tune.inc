@@ -137,56 +137,110 @@ static void at_right(int right,int cy,int width,const char *s,pixel_t fg,pixel_t
 
 #include "fonts/swr_bold.h"
 
-// Decode native-size coverage into the existing LCD buffer in short strips.
+// Keep the existing SWR formatting. Use a single native 100px raster,
+// reducing only strings that cannot fit. No new persistent RAM or framebuffer.
+#define AT_DIGIT_X 7
+#define AT_DIGIT_Y 31
+#define AT_DIGIT_W 181
+#define AT_DIGIT_H 110
+
+static inline unsigned at_digit_ink(const uint8_t **p,unsigned *left,unsigned *ink) {
+  if (!*left) {
+    unsigned code=*(*p)++;
+    *left=(code>>4)+1;
+    *ink=code&15;
+  }
+  --*left;
+  return *ink;
+}
+
+static void at_digit_draw(const aa_glyph_t *glyph,int x,int y,int w,int h,
+                          const pixel_t *palette) {
+  const uint8_t *p=swr_runs+glyph->offset;
+  unsigned left=0,ink=0;
+  int sw=glyph->width;
+  if (w==sw && h==SWR_GLYPH_HEIGHT) {
+    int rows=SPI_BUFFER_SIZE/w;
+    for (int row=0;row<h;row+=rows) {
+      int n=rows<h-row?rows:h-row;
+      for (int j=0;j<w*n;++j) spi_buffer[j]=palette[at_digit_ink(&p,&left,&ink)];
+      lcd_bulk(x,y+row,w,n);
+    }
+    return;
+  }
+  // Box-filter only reductions. Use two rows at the end of the existing
+  // SPI buffer as scratch, outside every DMA transfer. No extra stack array.
+  pixel_t *ends=spi_buffer+SPI_BUFFER_SIZE-2*w;
+  pixel_t *sum=ends+w;
+  int rows=SPI_BUFFER_SIZE/w-2;
+  for (int c=0;c<w;++c) ends[c]=((c+1)*sw+w/2)/w;
+  int sy=0;
+  for (int row=0;row<h;row+=rows) {
+    int n=rows<h-row?rows:h-row;
+    for (int r=0;r<n;++r) {
+      int sy_end=((row+r+1)*SWR_GLYPH_HEIGHT+h/2)/h;
+      int count_y=sy_end-sy;
+      memset(sum,0,w*sizeof(*sum));
+      for (;sy<sy_end;++sy) {
+        int sx=0;
+        for (int c=0;c<w;++c) {
+          unsigned acc=sum[c];
+          for (;sx<ends[c];++sx) acc+=at_digit_ink(&p,&left,&ink);
+          sum[c]=acc;
+        }
+      }
+      for (int c=0;c<w;++c) {
+        unsigned count=count_y*(ends[c]-(c?ends[c-1]:0));
+        spi_buffer[r*w+c]=palette[(sum[c]+count/2)/count];
+      }
+    }
+    lcd_bulk(x,y+row,w,n);
+  }
+}
+
 static void at_digits(const char *s,pixel_t color) {
   if (!menu_tile_changed(0,color,s)) return;
   int n=strlen(s);
   if (!n || n>5) return;
-  int height=n>4?60:80;
   const aa_glyph_t *glyph[5];
-  int width=(n-1)*3;
+  int natural=(n-1)*3;
   for (int i=0;i<n;++i) {
     unsigned id=s[i]=='.'?10:s[i]=='-'?11:(unsigned)(s[i]-'0');
     if (id>=12) return;
-    glyph[i]=&swr_glyphs[(n>4?12:0)+id];
-    width+=glyph[i]->width;
+    glyph[i]=&swr_glyphs[id];
+    natural+=glyph[i]->width;
   }
-  if (width>171) return;
+  int width=natural>AT_DIGIT_W?AT_DIGIT_W:natural;
+  int height=(SWR_GLYPH_HEIGHT*width+natural/2)/natural;
+  int x=AT_DIGIT_X+(AT_DIGIT_W-width)/2,y=AT_DIGIT_Y+(AT_DIGIT_H-height)/2;
   pixel_t palette[16];
   aa_palette(palette,color,AT_BG);
-  int x=7+(171-width)/2,y=37+(99-height)/2;
   lcd_bulk_finish();
-  if (x>7) grid_fill(7,37,x-7,99,AT_BG);
-  if (x+width<178) grid_fill(x+width,37,178-x-width,99,AT_BG);
-  grid_fill(x,37,width,y-37,AT_BG);
-  grid_fill(x,y+height,width,136-y-height,AT_BG);
+  if (x>AT_DIGIT_X) grid_fill(AT_DIGIT_X,AT_DIGIT_Y,x-AT_DIGIT_X,AT_DIGIT_H,AT_BG);
+  if (x+width<AT_DIGIT_X+AT_DIGIT_W)
+    grid_fill(x+width,AT_DIGIT_Y,AT_DIGIT_X+AT_DIGIT_W-x-width,AT_DIGIT_H,AT_BG);
+  if (y>AT_DIGIT_Y) grid_fill(x,AT_DIGIT_Y,width,y-AT_DIGIT_Y,AT_BG);
+  if (y+height<AT_DIGIT_Y+AT_DIGIT_H)
+    grid_fill(x,y+height,width,AT_DIGIT_Y+AT_DIGIT_H-y-height,AT_BG);
+  int start=x,source=0;
   for (int i=0;i<n;++i) {
-    if (i) {grid_fill(x,y,3,height,AT_BG);x+=3;}
-    int w=glyph[i]->width,rows=SPI_BUFFER_SIZE/w;
-    const uint8_t *p=swr_runs+glyph[i]->offset;
-    unsigned left=0,ink=0;
-    for (int row=0;row<height;row+=rows) {
-      int h=rows<height-row?rows:height-row;
-      for (int j=0;j<w*h;++j) {
-        if (!left) {
-          unsigned code=*p++;
-          left=(code>>4)+1;
-          ink=code&15;
-        }
-        spi_buffer[j]=palette[ink];
-        --left;
-      }
-      lcd_bulk(x,y+row,w,h);
+    if (i) {
+      source+=3;
+      int next=start+(source*width+natural/2)/natural;
+      if (next>x) grid_fill(x,y,next-x,height,AT_BG);
+      x=next;
     }
-    x+=w;
+    source+=glyph[i]->width;
+    int next=start+(source*width+natural/2)/natural;
+    at_digit_draw(glyph[i],x,y,next-x,height,palette);
+    x=next;
   }
 }
 
 static void tune_background(void) {
   static const char *const keys[]={"Back","Bands","Zoom","Save"};
   grid_fill(0,0,480,320,AT_BG);
-  at_text(10,15,"Antenna Tune",&aa_font_17,GRID_TEXT,AT_BG);
-  grid_fill(0,30,480,1,AT_RULE);
+  breeze_header_begin("Antenna Tune",31);
   for (int i=0;i<4;i++) {
     grid_fill(188,59+25*i,285,1,GRID_BORDER);
     int x=7+117*i;
@@ -202,25 +256,7 @@ static void tune_background(void) {
   grid_fill(8,178,464,92,AT_GRAPH);
 }
 static void tune_status(void) {
-  const char *cal=!(cal_status&CALSTAT_APPLY)?"CAL OFF":
-      cal_power!=current_props._power?"CAL PWR":"CAL OK";
-  if (menu_tile_changed(1,0,cal)) {
-    grid_fill(337,4,70,23,AT_BG);
-    grid_text(372,15,cal,&aa_font_13,70,!strcmp(cal,"CAL OK")?AT_GREEN:AT_YELLOW,AT_BG);
-  }
-  int mv=adc_vbat_read();
-  int pct=mv<=0?-1:mv<=3300?0:mv>=4100?100:(mv-3300+4)/8;
-  if (menu_tile_changed(2,pct,"")) {
-    char buf[10];
-    if (pct<0) strcpy(buf,"--"); else plot_printf(buf,sizeof(buf),"%d%%",pct);
-    grid_fill(408,4,65,23,AT_BG);
-    at_text(442-aa_width(&aa_font_13,buf),15,buf,&aa_font_13,GRID_TEXT,AT_BG);
-    grid_fill(447,9,22,13,GRID_TEXT);
-    grid_fill(448,10,20,11,AT_BG);
-    grid_fill(469,13,2,5,GRID_TEXT);
-    int w=(18*pct+50)/100;
-    if (w>0) grid_fill(449,11,w,9,mv<3400?RGB565(255,60,55):AT_GREEN);
-  }
+  breeze_header_status(false);
 }
 static void tune_row_marker(int x,int cy,int number,pixel_t color) {
   const uint8_t *plate=MARKER_BITMAP(0),*symbol=MARKER_BITMAP(number);
@@ -409,6 +445,27 @@ static void tune_graph_marker(int left,int w,int i,int number,pixel_t color,bool
     if (symbol[k]&mask) tune_pixel(x+c,y+r,left,w,GET_PALTETTE_COLOR(LCD_TXT_SHADOW_COLOR));
   }
 }
+// Band Manager also contains broadcast bands and broad sweep presets.
+// Only wavelength-labelled amateur bands are automatic graph overlays.
+// Optional text after the wavelength (e.g. "20m EU") is allowed.
+static bool tune_amateur_band(const char *s) {
+  if (*s<'0' || *s>'9') return false;
+  do {++s;} while (*s>='0' && *s<='9');
+  if (*s=='.') {
+    ++s;
+    if (*s<'0' || *s>'9') return false;
+    do {++s;} while (*s>='0' && *s<='9');
+  }
+  if ((*s|32)=='c') ++s;
+  if ((*s|32)!='m') return false;
+  ++s;
+  if ((*s|32)=='m') ++s;
+  return !*s || *s==' ';
+}
+static bool tune_visible_band(unsigned i) {
+  const h4_band_t *b=&band_table[i];
+  return b->start<=at.stop && b->stop>=at.start && tune_amateur_band(b->name);
+}
 static void tune_graph(int target,float limit) {
   float top=tune_scales[tune_scale]*0.1f;
   if (!top) {
@@ -437,20 +494,18 @@ static void tune_graph(int target,float limit) {
   at.graph_best=at.best;
   if (!dirty) return;
 
-  int band_left=0,band_right=0;
-  const char *band_name=NULL;
-  const aa_font_t *band_font=&aa_font_13;
-  if (at.band>=0 && band_table[at.band].stop>=at.start && band_table[at.band].start<=at.stop) {
-    const h4_band_t *b=&band_table[at.band];
-    band_left=tune_x(b->start);band_right=tune_x(b->stop);
-    if (band_right-band_left-8>=aa_width(&aa_font_17,b->name)) band_font=&aa_font_17;
-    if (band_left+5+aa_width(band_font,b->name)<=band_right) band_name=b->name;
-  }
+  // No extra persistent buffer: a mask identifies bands in the current view.
+  uint32_t visible=0;
+  for (unsigned i=0;i<band_count;++i)
+    if (tune_visible_band(i)) visible|=UINT32_C(1)<<i;
   char label[12]="";
   if (threshold>=0) {
     if (tune_limits[tune_limit]%10) plot_printf(label,sizeof(label),"%.1f:1",limit);
     else plot_printf(label,sizeof(label),"%u:1",tune_limits[tune_limit]/10u);
-    if (band_left && band_left<=12+aa_width(&aa_font_13,label)) label[0]=0;
+    int label_end=12+aa_width(&aa_font_13,label);
+    for (unsigned i=0;i<band_count;++i)
+      if ((visible&(UINT32_C(1)<<i)) && tune_x(band_table[i].start)<label_end &&
+          tune_x(band_table[i].stop)>=12) {label[0]=0;break;}
   }
   bool target_reverse=at.y[target]<MARKER_HEIGHT*2;
   bool best_reverse=at.best>=0 && at.y[at.best]<MARKER_HEIGHT*2;
@@ -473,12 +528,26 @@ static void tune_graph(int target,float limit) {
     if (!(dirty&(UINT32_C(1)<<tile))) continue;
     int left=AT_GX+tile*AT_TILE_W,w=AT_GX+AT_GW-left;
     if (w>AT_TILE_W) w=AT_TILE_W;
-    for (int x=0;x<w;++x)
-      spi_buffer[x]=left+x>=band_left && left+x<=band_right?AT_BAND:AT_GRAPH;
+    for (int x=0;x<w;++x) spi_buffer[x]=AT_GRAPH;
+    for (unsigned i=0;i<band_count;++i) {
+      if (!(visible&(UINT32_C(1)<<i))) continue;
+      int lo=tune_x(band_table[i].start)-left,hi=tune_x(band_table[i].stop)-left;
+      if (lo<0) lo=0;
+      if (hi>=w) hi=w-1;
+      for (int x=lo;x<=hi;++x) spi_buffer[x]=AT_BAND;
+    }
     for (int y=1;y<AT_GH;++y)
       memcpy(spi_buffer+y*w,spi_buffer,w*sizeof(pixel_t));
-    if (band_name)
-      tune_graph_text(left,w,band_left+5,11,band_name,band_font,AT_GREEN,AT_BAND);
+    for (unsigned i=0;i<band_count;++i) {
+      if (!(visible&(UINT32_C(1)<<i))) continue;
+      const h4_band_t *b=&band_table[i];
+      int lo=tune_x(b->start),hi=tune_x(b->stop);
+      if (lo>=left+w || hi<left) continue;
+      const aa_font_t *font=&aa_font_13;
+      if (hi-lo-8>=aa_width(&aa_font_17,b->name)) font=&aa_font_17;
+      if (lo+5+aa_width(font,b->name)<=hi)
+        tune_graph_text(left,w,lo+5,11,b->name,font,AT_GREEN,AT_BAND);
+    }
     if (threshold>=0) {
       for (int x=left;x<left+w;++x)
         if ((x-AT_GX)%7<4 && x-(x-AT_GX)%7<470)
@@ -513,8 +582,8 @@ static void tune_update(void) {
   char buf[52],label[24];
   float limit=tune_limits[tune_limit]*0.1f;
   float v=at.value[m];
-  if (!v) strcpy(buf,"--");
-  else plot_printf(buf,sizeof(buf),v<9.995f?"%.2f":"%.1f",v);
+  if (!v) strcpy(buf,"---");
+  else      plot_printf(buf,sizeof(buf),v<9.995f?"%.2f":"%.1f",v);
   // Match the displayed hundredths at color boundaries.
   unsigned hundredths=(unsigned)(v*100.0f+0.5f);
   unsigned threshold=10u*tune_limits[tune_limit];
@@ -577,6 +646,7 @@ bool ui_tune_frame(bool completed) {
     sweep_mode|=SWEEP_ONCE;
     return true;
   }
+  tune_status();
   if (completed) {
     at.best=-1;
     for (int i=0;i<at.n;++i) {
@@ -590,7 +660,6 @@ bool ui_tune_frame(bool completed) {
     if (at.best<=0 || at.best>=at.n-1 || !at.value[at.best-1] || !at.value[at.best+1])
       at.best=-1;
     at.ready=at.dirty=true;
-    tune_status();
   }
   if (at.ready && at.dirty) tune_update();
   if (!at.ready && !(sweep_mode&SWEEP_ENABLE)) sweep_mode|=SWEEP_ONCE;

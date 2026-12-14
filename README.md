@@ -9,6 +9,19 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 ![](doc/NanoVNA-H-2.jpg)
 
 
+## Breeze 0.5.0 (NanoVNA-H4)
+
+- Antenna Tune: large Atkinson SWR readout, manual M1 and automatic minimum M2,
+  automatic amateur-band overlays, bandwidth and antenna-length guidance.
+- Temporary Zoom (1x/2x/4x/8x), incremental graph updates and SWR scale/limit
+  saved with measurement profiles on microSD.
+- Shared calibration and battery header; the standard NanoVNA graph is unchanged.
+- USB Mass Storage dialog omits calibration and battery indicators.
+- Independent [host simulator](tools/sim/README.md) for UI and Touchstone testing.
+
+See [CHANGELOG](CHANGELOG.md), [profile storage](doc/Breeze-mode-storage.md)
+and [UI style](doc/Breeze-ui-style.md).
+
 ## Breeze 0.4.2 (NanoVNA-H4)
 
 Breeze adds task-oriented measurement menus, band selection and profiles on

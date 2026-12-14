@@ -27,6 +27,8 @@ head = r'''
 #define FREQUENCY_MAX 2000000000u
 #define GRID_BG 1
 #define GRID_HEADER 2
+#define BREEZE_HEADER_BG GRID_HEADER
+#define BREEZE_HEADER_RULE GRID_HEADER
 #define GRID_TEXT 3
 #define GRID_SECONDARY 4
 #define GRID_EXIT 5
@@ -42,7 +44,7 @@ struct mock_vmt { _base_sequential_stream_methods };
 typedef struct { const struct mock_vmt *vmt; } BaseSequentialStream;
 #define streamPut(s,c) ((s)->vmt->put((s),(c)))
 typedef int menuitem_t;
-static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, advanced[]={5};
+static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, advanced[]={5}, menu_swr[]={6};
 static menuitem_t band_picker[]={4};
 static const menuitem_t *menu_stack[1]={menu_band_range};
 static int menu_current_level;
@@ -63,16 +65,19 @@ typedef int aa_font_t;
 static const aa_font_t aa_font_22=22,aa_font_17=17,aa_font_13=13;
 static void grid_fill(int x,int y,int w,int h,int color) {
  assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=480&&y+h<=320); ++fills;
- if(x==216&&y==2&&w==264&&h==34&&color==GRID_HEADER) ++range_clears;
+ if(x==0&&y==19&&w==330&&h==16&&color==BREEZE_HEADER_BG) ++range_clears;
  if(x==0&&y==36&&w==480&&h==284&&color==GRID_BG) ++body_clears;
  if(x==0&&y==0&&w==480&&h==320&&color==GRID_BG) ++full_clears;
 }
 static void grid_text(int x,int y,const char *t,const int *font,int width,int fg,int bg){
  (void)x;(void)y;(void)font;(void)width;(void)fg;(void)bg;
  if(!strcmp(t,"Plot")) ++plot_labels;
- if(strstr(t,"Hz")) {assert(x==344&&width==256&&*font==13);++range_labels;snprintf(last_range,sizeof(last_range),"%s",t);}
+ if(strstr(t,"Hz")) {assert(x==10+width/2&&y==27&&width<=320&&*font==13);++range_labels;snprintf(last_range,sizeof(last_range),"%s",t);}
 }
 static int aa_width(const int *font,const char *t){(void)font;return (int)strlen(t)*8;}
+static void breeze_header_status(bool force){(void)force;}
+static void breeze_header_begin(const char *title,int h){assert(title&&h==36);}
+static void breeze_header_title(const char *title,int y,int w){assert(title&&y==10&&w==320);}
 static void set_area_size(int w,int h){assert(!w&&!h);}
 static bool menu_is_launcher(void){return menu_stack[0]==launcher;}
 static bool menu_is_grid(void){return menu_is_launcher()||menu_stack[0]==advanced;}

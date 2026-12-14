@@ -33,12 +33,16 @@ file, not a manually editable settings interface. Edit values on the instrument;
 `bands.ini` remains independently editable by the user. For example:
 
 ```
-Breeze0=1,1,123456789
+Breeze0=2,1,123456789
+SWR0=0,0
 Range1=1,7000000,7200000,64,401,79,10,66,0,1
 View1=1,0,1,1,0,0
 ```
 
 The first record is format version, last mode index, band-table fingerprint.
+Version 2 adds `SWR0` (scale and limit cycle indices: scale Auto/2/3/5/10;
+limit 2.0/2.5/3.0/1.5). Version 1 remains readable with Auto and 2.0
+defaults. New saves use version 2; older firmware cannot read those files.
 Range records are indexed by group: response, antenna, multi, cable, components.
 Fields are valid, start, stop, selected-band mask, points, native bandwidth
 counter (not Hz), expansion percent, velocity factor percent, manual,

@@ -45,7 +45,7 @@ head=r'''
 #define UI_FUNCTION_CALLBACK(n) void n(uint16_t data)
 typedef uint32_t freq_t;
 typedef int menuitem_t;
-static const menuitem_t menu_mode_actions[]={1},menu_mode_cable_actions[]={2},menu_mode_tdr_actions[]={3},menu_mode_confirm[]={4},menu_advanced[]={5};
+static const menuitem_t menu_swr[]={7},menu_mode_actions[]={1},menu_mode_cable_actions[]={2},menu_mode_tdr_actions[]={3},menu_mode_confirm[]={4},menu_advanced[]={5};
 const menuitem_t menu_top[]={6};
 static int menu_current_level;
 static const menuitem_t *menu_now=menu_top;
@@ -83,7 +83,7 @@ enums=part(h,'enum trace_type {','// Mask for define rectangular plot')
 head+=enums+'\nstatic const struct {float scale_unit,refpos;} trace_info_list[30]={[TRC_LOGMAG]={10,7},[TRC_SWR]={0.25,0},[TRC_PHASE]={90,4},[TRC_LINEAR]={0.125,0},[TRC_SMITH]={1,0},[TRC_R]={100,0},[TRC_X]={100,4},[TRC_Ls]={1e-8,4},[TRC_Cs]={1e-8,4},[TRC_Q]={10,0}};\n'
 # Exclude menu definitions (the test provides stand-ins), but compile the actual callbacks.
 adapter=part(s,'static H4_UI_CCM_INIT h4_mode_id mode_active','static const menuitem_t menu_mode_confirm[]={')
-adapter=adapter.replace('static const menuitem_t menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_mode_confirm[], menu_advanced[];','')
+adapter=adapter.replace('static const menuitem_t menu_swr[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_mode_confirm[], menu_advanced[];','')
 # Fake a small FAT volume, while running the production SD adapter and codec.
 head+=r'''
 #include "mode_store.h"
@@ -129,6 +129,7 @@ static void storage_check(void){
  mode_active=H4_MODE_NONE;cal_status=0;band_applied=false;
  menu_mode_open_cb(H4_MODE_SWR);assert(mode_active==H4_MODE_SWR);
  set_sweep_range(7000000,7200000);band_applied=false;
+ h4_swr_settings[0]=3; h4_swr_settings[1]=2;
  mode_disk_save(true);assert(files[0].present&&!files[1].present&&!files[2].present&&mode_disk_known);
  unsigned w=write_count;mode_disk_save(false);assert(write_count==w);
  set_sweep_range(14000000,14350000);mode_disk_save(false);
@@ -137,7 +138,9 @@ static void storage_check(void){
  set_sweep_range(3500000,3800000);cal_frequency0=start;cal_frequency1=stop;cal_status=CALSTAT_APPLY;
  mode_disk_load();assert(mode_active==H4_MODE_NONE&&start==3500000&&(cal_status&CALSTAT_APPLY));
  assert(!strcmp(mode_disk_status,"Cal range differs"));
- cal_status=0;mode_disk_load();assert(mode_active==H4_MODE_SWR&&start==14000000);
+ cal_status=0;h4_swr_settings[0]=h4_swr_settings[1]=0;
+ mode_disk_load();assert(mode_active==H4_MODE_SWR&&start==14000000);
+ assert(h4_swr_settings[0]==3&&h4_swr_settings[1]==2);
  // Failed write must leave the previous primary untouched.
  fail_write=true;set_sweep_range(1800000,2000000);mode_disk_save(false);fail_write=false;
  assert(files[0].present&&files[1].present);mode_disk_load();assert(start==14000000);

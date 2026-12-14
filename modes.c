@@ -5,6 +5,7 @@
 #else
 #define H4_MODE_CCM
 #endif
+H4_MODE_CCM uint8_t h4_swr_settings[2];
 static H4_MODE_CCM h4_mode_range ranges[H4_GROUP_COUNT];
 static H4_MODE_CCM h4_mode_view views[H4_MODE_COUNT];
 

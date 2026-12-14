@@ -40,6 +40,10 @@ h4_mode_group h4_mode_group_for(h4_mode_id id);
 unsigned h4_mode_default_expansion(h4_mode_id id);
 h4_mode_range *h4_mode_range_for(h4_mode_id id);
 h4_mode_view *h4_mode_view_for(h4_mode_id id);
+// Antenna SWR profile: indices into the existing scale/limit cycles.
+#define H4_SWR_SCALE_COUNT 5u
+#define H4_SWR_LIMIT_COUNT 4u
+extern uint8_t h4_swr_settings[2]; // scale, limit; zero = Auto / 2.0
 void h4_modes_forget_bands(void);
 bool h4_mode_cal_outside(h4_range_t r, bool apply, uint32_t start, uint32_t stop);
 #endif
