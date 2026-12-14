@@ -22,6 +22,24 @@ static H4_UI_CCM_ZERO struct {
   bool fresh,ready,dirty;
 } at;
 
+// Only compact per-band results; the native measured[] buffer is reused.
+// A zero frequency is never valid, 0 SWR means no valid sample, 500 = HIGH.
+#define MB_HIGH 500u
+#define MB_ROWS 6
+#define MB_SCAN_BG RGB565(32,75,112)
+#define MB_SELECT RGB565(255,255,0)
+static H4_UI_CCM_ZERO struct {
+  struct { uint32_t frequency; uint16_t swr; } result[H4_BAND_MAX];
+  h4_range_t original;
+  uint32_t mask,dirty;
+  uint8_t list[H4_BAND_MAX], count, scan, selected, top;
+  bool active,detail,manual,full,discard;
+} mb;
+static void multi_start(uint32_t mask);
+static void multi_resume(void);
+static void multi_leave(void);
+static bool multi_frame(bool completed);
+
 static int tune_nearest(uint32_t f) {
   int a=0,b=sweep_points-1;
   while (a<b) {
@@ -63,8 +81,7 @@ static void tune_zoom(void) {
   at.ready=false;
   sweep_mode|=SWEEP_ONCE;
 }
-static void tune_open(uint16_t data) {
-  (void)data;
+static void tune_open_single(void) {
   at.zoom=1;
   at.zoom_change=false;
   at.base_start=getFrequency(0);
@@ -78,10 +95,18 @@ static void tune_open(uint16_t data) {
   markers[0].enabled=true;
   active_marker=0;
   tune_move(tune_nearest(at.base_start+(at.base_stop-at.base_start)/2));
-  mode_disk_save(false);
+  if (!mb.detail) mode_disk_save(false);
   at.fresh=true;
   at.ready=false;
   sweep_mode|=SWEEP_ONCE; // preserve pause after the requested refresh
+}
+static void tune_open(uint16_t data) {
+  (void)data;
+  if (mode_active==H4_MODE_MULTI) {
+    uint32_t mask=band_matches_plot() && !band_last_manual?band_last_mask:0;
+    mode_disk_save(false); // save the aggregate range before temporary sweeps
+    multi_start(mask);
+  } else tune_open_single();
 }
 static bool tune_band_return(void) {
   if (!menu_current_level || menu_stack[menu_current_level-1]!=menu_swr) return false;
@@ -91,6 +116,11 @@ static bool tune_band_return(void) {
 }
 static void tune_menu(bool bands) {
   tune_restore_range();
+  if (mb.detail) {
+    if (!bands) {multi_resume();return;}
+    // Bands edits the original multi-band selection, not the temporary range.
+    multi_leave();
+  }
   ui_mode=UI_MENU;
   menu_invalidate_display();
   selection=-1;
@@ -287,6 +317,7 @@ static bool tune_band_matches(void) {
   return band_applied && band_last.start==at.base_start && band_last.stop==at.base_stop;
 }
 static int tune_band(void) {
+  if (mb.detail) return mb.list[mb.selected];
   if (!tune_band_matches() || !band_last_mask || (band_last_mask&(band_last_mask-1))) return -1;
   for (unsigned i=0;i<band_count;++i)
     if (band_last_mask&(UINT32_C(1)<<i)) return (int)i;
@@ -615,13 +646,243 @@ static void tune_update(void) {
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
 
+// Multi Band SWR: one independent native sweep per selected band.
+// Nominal band boundaries (not Expansion) define the minimum and HIGH.
+static unsigned multi_segments(unsigned swr) {
+  if (!swr || swr>300) return 0;
+  if (swr<=120) return 5;
+  if (swr<=150) return 4;
+  if (swr<=200) return 3;
+  if (swr<=250) return 2;
+  return 1;
+}
+static void multi_mark(unsigned index) {mb.dirty|=UINT32_C(1)<<index;}
+static void multi_reveal(unsigned index) {
+  unsigned top=mb.top;
+  if (index<top) top=index;
+  if (index>=top+MB_ROWS) top=index-MB_ROWS+1;
+  if (top!=mb.top) {mb.top=top;mb.full=true;}
+}
+static void multi_row(unsigned row) {
+  unsigned i=mb.top+row;
+  int y=32+40*row,cy=y+19;
+  pixel_t bg=i==mb.scan?MB_SCAN_BG:AT_BG;
+  grid_fill(3,y,464,39,i<mb.count?bg:AT_BG);
+  grid_fill(3,y+39,464,1,AT_RULE);
+  if (i>=mb.count) return;
+  unsigned id=mb.list[i];
+  const char *name=band_table[id].name;
+  const aa_font_t *font=&aa_font_22;
+  if (aa_width(font,name)>175) font=&aa_font_13;
+  grid_text(12+aa_width(font,name)/2,cy,name,font,175,i==mb.selected?MB_SELECT:GRID_TEXT,bg);
+  unsigned swr=mb.result[id].swr;
+  if (swr>=MB_HIGH) {
+    at_right(452,cy,140,"HIGH",BREEZE_STATUS_ORANGE,bg);
+  } else if (swr) {
+    unsigned n=multi_segments(swr);
+    if (n) for (unsigned j=0;j<5;++j)
+      grid_fill(193+j*16,y+13,12,12,j<n?BREEZE_STATUS_GREEN:AT_RULE);
+    char buf[28];
+    plot_printf(buf,sizeof(buf),"%u.%02u",swr/100,swr%100);
+    unsigned threshold=10u*tune_limits[tune_limit];
+    pixel_t fg=swr>threshold?RGB565(255,32,32):swr>(100u+threshold)/2?MB_SELECT:BREEZE_STATUS_GREEN;
+    at_right(326,cy,52,buf,fg,bg);
+    unsigned khz=(mb.result[id].frequency+500u)/1000u;
+    plot_printf(buf,sizeof(buf),"%u.%03u MHz",khz/1000u,khz%1000u);
+    at_right(452,cy,121,buf,GRID_TEXT,bg);
+  } else at_right(452,cy,140,"---",GRID_SECONDARY,bg);
+  if (i==mb.selected) {
+    grid_fill(3,y,464,2,MB_SELECT);grid_fill(3,y+37,464,2,MB_SELECT);
+    grid_fill(3,y,2,39,MB_SELECT);grid_fill(465,y,2,39,MB_SELECT);
+  }
+}
+static void multi_draw(void) {
+  if (mb.full) {
+    // Only the list/scrollbar is repainted when scrolling, not the header/buttons.
+    for (unsigned row=0;row<MB_ROWS;++row) multi_row(row);
+    grid_fill(472,32,5,240,AT_BG);
+    if (mb.count>MB_ROWS) {
+      grid_fill(472,32,5,240,AT_RULE);
+      int h=240*MB_ROWS/mb.count;
+      int y=32+(240-h)*mb.top/(mb.count-MB_ROWS);
+      grid_fill(472,y,5,h,GRID_SECONDARY);
+    }
+    if (!mb.count)
+      grid_text(240,150,"Select bands in Bands / range",&aa_font_17,460,GRID_TEXT,AT_BG);
+    mb.full=false;
+  } else {
+    for (unsigned row=0;row<MB_ROWS && mb.top+row<mb.count;++row)
+      if (mb.dirty&(UINT32_C(1)<<(mb.top+row))) multi_row(row);
+  }
+  mb.dirty=0;
+  breeze_header_status(false);
+  lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+}
+static void multi_background(void) {
+  static const char *const keys[]={"Back","Up","Down","Open"};
+  menu_invalidate_display();
+  grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,AT_BG);
+  breeze_header_begin("Multi Band SWR",31);
+  for (int i=0;i<4;++i) {
+    int x=7+117*i;
+    pixel_t bg=i?GRID_TILE:GRID_EXIT;
+    grid_fill(x,289,114,26,AT_RULE);
+    grid_fill(x+1,290,112,24,bg);
+    grid_text(x+57,302,keys[i],&aa_font_17,110,GRID_TEXT,bg);
+  }
+  mb.full=true;
+  multi_draw();
+}
+static void multi_set_range(void) {
+  const h4_band_t *b=&band_table[mb.list[mb.scan]];
+  set_sweep_range(b->start,b->stop);
+  mb.discard=true; // UI can run after a completed sweep of the previous range
+  sweep_mode|=SWEEP_ONCE;
+}
+static void multi_start(uint32_t mask) {
+  memset(&mb,0,sizeof(mb));
+  mb.mask=mask;
+  mb.original=(h4_range_t){get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP)};
+  for (unsigned i=0;i<band_count;++i)
+    if (mask&(UINT32_C(1)<<i)) mb.list[mb.count++]=i;
+  mb.active=true;
+  ui_mode=UI_MULTI;
+  grid_menu_visible=false;
+  selection=-1;
+  set_area_size(0,0);
+  props_mode&=~(TD_MARKER_TRACK|DOMAIN_MODE);
+  if (mb.count) multi_set_range();
+  multi_background();
+}
+static void multi_leave(void) {
+  if (!mb.active) return;
+  if (mb.detail) tune_restore_range();
+  mb.active=mb.detail=false;
+  set_sweep_range(mb.original.start,mb.original.stop);
+  sweep_mode|=SWEEP_ONCE;
+}
+static void multi_back(void) {
+  multi_leave();
+  ui_mode=UI_MENU;
+  menu_invalidate_display();
+  selection=-1;
+  mode_open_actions();
+  menu_draw(-1);
+}
+static void multi_resume(void) {
+  mb.detail=false;
+  ui_mode=UI_MULTI;
+  multi_set_range();
+  multi_background();
+}
+static void multi_open(void) {
+  if (!mb.count) return;
+  // Use the existing Expansion setting for detailed analysis, but keep the
+  // aggregate profile untouched. Band edges remain the nominal limits.
+  unsigned id=mb.list[mb.selected];
+  h4_range_t r;
+  if (!h4_band_range(band_table,band_count,UINT32_C(1)<<id,band_last_expansion,
+                     FREQUENCY_MIN,FREQUENCY_MAX,&r)) return;
+  mb.detail=true;
+  set_sweep_range(r.start,r.stop);
+  tune_open_single();
+}
+static void multi_select(unsigned i) {
+  if (i>=mb.count) return;
+  multi_mark(mb.selected);
+  mb.selected=i;
+  multi_mark(i);
+  mb.manual=true; // do not move the list while a user navigates
+  multi_reveal(i);
+  multi_draw();
+}
+static void multi_step(int step) {
+  if (!mb.count) return;
+  int i=(int)mb.selected+step;
+  if (i<0) i=0;
+  if (i>=mb.count) i=mb.count-1;
+  multi_select((unsigned)i);
+}
+static void multi_touch(int x,int y) {
+  touch_wait_release();
+  if (y>=32 && y<272 && x>=3 && x<467) {
+    unsigned i=mb.top+(y-32)/40;
+    if (i<mb.count) {
+      // Tap a row to select; tap it again or Open to inspect it.
+      if (i==mb.selected && mb.manual) multi_open();
+      else multi_select(i);
+    }
+    return;
+  }
+  if (y<289 || y>=315 || x<7 || x>=473 || (x-7)%117>=114) return;
+  switch ((x-7)/117) {
+    case 0: multi_back();break;
+    case 1: multi_step(-1);break;
+    case 2: multi_step(1);break;
+    case 3: multi_open();break;
+  }
+}
+static void multi_lever(uint16_t status) {
+  if (status&EVT_BUTTON_SINGLE_CLICK) {multi_open();return;}
+  do {
+    if (!(status&(EVT_UP|EVT_DOWN))) break;
+    multi_step(status&EVT_UP?1:-1);
+  } while ((status=btn_wait_release())!=0);
+}
+static void multi_collect(void) {
+  unsigned id=mb.list[mb.scan];
+  uint32_t best_bits=UINT32_MAX,frequency=0;
+  for (int i=0;i<sweep_points;++i) {
+    union {float f;uint32_t u;} v;
+    v.f=trace_info_list[TRC_SWR].get_value_cb(i,measured[0][i]);
+    // Accept positive infinity (open/short = HIGH), reject NaN/invalid data.
+    // Bit tests are intentional in the -ffast-math firmware.
+    if (v.u>=0x3f800000u && v.u<=0x7f800000u && v.u<best_bits) {
+      best_bits=v.u;frequency=getFrequency(i);
+    }
+  }
+  union {float f;uint32_t u;} best={.u=best_bits};
+  unsigned swr=0;
+  if (frequency) {
+    if (best_bits>=0x40a00000u) swr=MB_HIGH;
+    else {
+      swr=(unsigned)(best.f*100.0f+0.5f);
+      if (swr>=MB_HIGH) swr=MB_HIGH-1; // HIGH only at actual SWR >= 5.0
+    }
+  }
+  mb.result[id].frequency=frequency;
+  mb.result[id].swr=swr;
+  multi_mark(mb.scan);
+}
+static bool multi_frame(bool completed) {
+  if (!mb.count) {multi_draw();return true;}
+  const h4_band_t *b=&band_table[mb.list[mb.scan]];
+  if (get_sweep_frequency(ST_START)!=b->start || get_sweep_frequency(ST_STOP)!=b->stop) {
+    multi_set_range();
+  } else if (mb.discard) mb.discard=false;
+  else if (completed) {
+    multi_collect();
+    mb.scan=(mb.scan+1)%mb.count;
+    multi_mark(mb.scan);
+    if (!mb.manual) multi_reveal(mb.scan);
+    multi_set_range();
+    // This range change happened after collecting the just-completed frame.
+    // The next completed sweep is already the new band.
+    mb.discard=false;
+  }
+  sweep_mode|=SWEEP_ONCE;
+  multi_draw();
+  return true;
+}
+
 // Run at the normal display dispatch point, after native sweep processing.
 // Never use a partial sweep or the last frame from before a range change.
 bool ui_tune_frame(bool completed) {
-  if (ui_mode!=UI_TUNE) return false;
 #ifdef BREEZE_USB
   if (breeze_usb_dialog_active()) return false;
 #endif
+  if (ui_mode==UI_MULTI) return multi_frame(completed);
+  if (ui_mode!=UI_TUNE) return false;
   bool range_changed=at.start!=getFrequency(0) || at.stop!=getFrequency(sweep_points-1) ||
                      at.n!=sweep_points;
   if (at.fresh || range_changed) {

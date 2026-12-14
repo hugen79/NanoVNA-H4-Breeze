@@ -1,5 +1,15 @@
 # Breeze changelog
 
+## 0.5.1 (development)
+
+- Multi Band SWR: independent cyclic sweeps of selected nominal bands,
+  compact minima, five fixed quality segments, HIGH at SWR >= 5.0.
+- Reuse the Antenna SWR setup, with detail view and return to the overview.
+- Plot follows the active measurement mode, not the number of selected bands:
+  Antenna SWR opens the aggregate graph; Multi Band SWR opens the overview.
+- Separate scan highlight and selection, automatic scrolling until manual
+  navigation, touch and lever controls, host simulation tests.
+
 ## 0.5.0
 
 - Added Antenna SWR / Antenna Tune with native Atkinson Bold SWR digits,

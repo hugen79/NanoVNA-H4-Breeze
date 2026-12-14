@@ -66,7 +66,7 @@ static bool grid_menu_visible;
 static int menu_drawn_layout;
 static const char *menu_drawn_title;
 #include "shared.inc"
-enum { UI_MENU, UI_TUNE };
+enum { UI_MENU, UI_TUNE, UI_MULTI };
 #define EVT_UP 1
 #define EVT_DOWN 2
 #define EVT_BUTTON_SINGLE_CLICK 4
@@ -123,7 +123,8 @@ static int cal_sweep_points=SWEEP_POINTS_MAX;
 static rf_model_t rf_model=RF_ANTENNA;
 static rf_file_t rf_file;
 static const char *bands_path;
-static bool host_cal=false, host_trace=false;
+static bool host_cal=false, host_trace=false, host_launcher=false;
+static h4_mode_id mode_active=H4_MODE_SWR;
 static void tune_open(uint16_t data);
 static bool tune_band_return(void);
 static void band_reload(void);
@@ -140,7 +141,7 @@ static void set_area_size(int w,int h){(void)w;(void)h;}
 static void mode_disk_save(bool force){(void)force;}
 static uint32_t get_sweep_frequency(int type){return type==ST_START?sweep_start:sweep_stop;}
 static void menu_move_back(bool draw){(void)draw;if(menu_current_level)--menu_current_level;menu_invalidate_display();}
-static void mode_open_actions(void){menu_current_level=0;menu_stack[0]=menu_swr;host_cal=false;editing=-1;}
+static void mode_open_actions(void){menu_current_level=0;menu_stack[0]=menu_swr;host_cal=false;host_launcher=false;editing=-1;}
 static void menu_draw(int mask);
 static void touch_wait_release(void){}
 static uint16_t btn_wait_release(void){return 0;}
@@ -182,15 +183,27 @@ static void menu_keyboard_acb(uint16_t data,button_t *b){
   editing=data;kp_buf[0]=0;menu_invalidate_display();
 }
 static void ui_mode_normal(void){mode_open_actions();tune_open(0);}
+static void host_show_launcher(void){
+  host_launcher=true;ui_mode=UI_MENU;menu_invalidate_display();
+}
+static void host_open_mode(h4_mode_id id){
+  mode_active=id;mode_open_actions();ui_mode=UI_MENU;
+}
 static void menu_back_cb(uint16_t data){(void)data;
   if(menu_stack[menu_current_level]==menu_band_range){if(!band_commit(false))return; if(tune_band_return())return;}
-  if(menu_current_level)menu_move_back(false);else tune_open(0);
+  if(menu_current_level)menu_move_back(false);else host_show_launcher();
 }
 static int menu_count(const menuitem_t *m){int n=0;while(m[n].type!=MT_NEXT)++n;return n+(m[n].reference!=NULL);}
 static void menu_draw(int mask){
   (void)mask;
   const menuitem_t *m=menu_stack[menu_current_level];
   grid_fill(0,0,480,320,GRID_BG);
+  if(host_launcher){
+    breeze_header_begin("Measurements",36);
+    const char *names[]={"Antenna SWR","Multi Band SWR"};
+    for(int i=0;i<2;++i){int y=42+i*86;grid_fill(7,y,466,80,GRID_BORDER);grid_fill(8,y+1,464,78,GRID_TILE);grid_text(240,y+40,names[i],&aa_font_22,450,GRID_TEXT,GRID_TILE);}
+    return;
+  }
   if(editing>=0){
     const char *label=editing==KM_BAND_EXPANSION?"Expansion (%)":editing==KM_BAND_START?"Start (Hz)":"Stop (Hz)";
     breeze_header_begin(label,36);
@@ -199,7 +212,7 @@ static void menu_draw(int mask){
     for(int i=0;i<12;++i){int x=7+(i%3)*157,y=83+(i/3)*58;grid_fill(x,y,152,53,GRID_TILE);grid_text(x+76,y+26,keys[i],&aa_font_22,148,GRID_TEXT,GRID_TILE);}return;
   }
   if(host_cal){breeze_header_begin("Calibration (simulated)",36);grid_text(240,95,(cal_status&CALSTAT_APPLY)?"Correction enabled":"Correction disabled",&aa_font_22,460,GRID_TEXT,GRID_BG);grid_text(240,145,"Click to toggle simulated CAL",&aa_font_17,460,GRID_TEXT,GRID_BG);grid_text(240,280,"Back",&aa_font_22,460,GRID_TEXT,GRID_BG);return;}
-  const char *title=m==menu_swr?"Antenna SWR":m==menu_band_range?"Band range":"Select bands";
+  const char *title=m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
   if(m==band_picker){
     breeze_header_begin("",36);breeze_header_title(title,10,320);
     char range[48];plot_printf(range,sizeof(range),"%qHz - %qHz",band_draft.start,band_draft.stop);
@@ -222,6 +235,7 @@ static void menu_draw(int mask){
   }
 }
 static void select_band(int i){
+  multi_leave();mode_active=H4_MODE_SWR;
   band_index=i;band_last_mask=UINT32_C(1)<<i;
   bool ok=h4_band_range(band_table,band_count,band_last_mask,band_last_expansion,FREQUENCY_MIN,FREQUENCY_MAX,&band_last);assert(ok);
   band_last_manual=false;band_applied=true;set_sweep_range(band_last.start,band_last.stop);mode_open_actions();tune_open(0);
@@ -234,16 +248,19 @@ static void simulate_measurements(void){
     memcpy(measured[0][i],out,2*sizeof(float));memcpy(measured[1][i],out+2,2*sizeof(float));
   }
 }
-static void tick(void){if(ui_mode==UI_TUNE){simulate_measurements();ui_tune_frame(true);if(!at.ready)ui_tune_frame(true);}}
+static void tick(void){
+  if(ui_mode==UI_MULTI){simulate_measurements();ui_tune_frame(true);}
+  else if(ui_mode==UI_TUNE){simulate_measurements();ui_tune_frame(true);if(!at.ready)ui_tune_frame(true);}
+}
 static bool file_range(void){
   double lo=fmax(FREQUENCY_MIN,ceil(rf_file.points[0].f)),hi=fmin(FREQUENCY_MAX,floor(rf_file.points[rf_file.count-1].f));
   if(lo>=hi){fprintf(stderr,"Touchstone has no usable range within instrument limits\n");return false;}
-  band_applied=false;band_last_mask=0;set_sweep_range((uint32_t)lo,(uint32_t)hi);mode_open_actions();tune_open(0);return true;
+  multi_leave();mode_active=H4_MODE_SWR;band_applied=false;band_last_mask=0;set_sweep_range((uint32_t)lo,(uint32_t)hi);mode_open_actions();tune_open(0);return true;
 }
 static bool init(void){band_reload();band_index=0;for(unsigned i=0;i<band_count;++i)if(!strcmp(band_table[i].name,"20m")){band_index=i;break;}
   select_band(band_index);if(rf_model==RF_FILE&&!file_range())return false;tick();return true;}
 static void change_setting(bool limit){
-  tune_setting(limit,NULL);menu_invalidate_display();if(ui_mode==UI_TUNE){at.fresh=true;tick();}else menu_draw(-1);
+  tune_setting(limit,NULL);menu_invalidate_display();if(ui_mode==UI_TUNE){at.fresh=true;tick();}else if(ui_mode==UI_MULTI){mb.full=true;multi_draw();}else menu_draw(-1);
 }
 static void edit_key(int k){
   if(k==10){editing=-1;}else if(k==11){input_band_range(editing,NULL);editing=-1;}
@@ -253,6 +270,11 @@ static void edit_key(int k){
 }
 static void click(int x,int y){
   if(ui_mode==UI_TUNE){tune_touch(x,y);tick();return;}
+  if(ui_mode==UI_MULTI){multi_touch(x,y);tick();return;}
+  if(host_launcher){
+    if(x>=7 && x<473){if(y>=42 && y<122)host_open_mode(H4_MODE_SWR);else if(y>=128 && y<208)host_open_mode(H4_MODE_MULTI);}
+    menu_draw(-1);return;
+  }
   if(editing>=0){if(x>=7 && x<478 && y>=83 && y<315){const int keys[]={7,8,9,4,5,6,1,2,3,10,0,11};edit_key(keys[(y-83)/58*3+(x-7)/157]);}return;}
   if(host_cal){if(y>240)host_cal=false;else cal_status^=CALSTAT_APPLY;menu_draw(-1);return;}
   const menuitem_t *m=menu_stack[menu_current_level];int i=sub_hit_test(x,y,menu_count(m));if(i<0)return;
@@ -376,6 +398,83 @@ static void test_swr_digits(void) {
   at.fresh=true;tick();tick();
   puts("SWR single raster / fit / redraw: PASS");
 }
+static bool compare_multi_full(void){
+  memcpy(reference,frame,sizeof(frame));mb.full=true;multi_draw();
+  return memcmp(reference,frame,sizeof(frame))==0;
+}
+static void test_multi(void){
+  assert(multi_segments(100)==5 && multi_segments(120)==5 && multi_segments(121)==4);
+  assert(multi_segments(150)==4 && multi_segments(151)==3 && multi_segments(200)==3);
+  assert(multi_segments(201)==2 && multi_segments(250)==2 && multi_segments(251)==1);
+  assert(multi_segments(300)==1 && multi_segments(301)==0 && multi_segments(499)==0 && multi_segments(500)==0);
+  if(band_count<2)return;
+  uint32_t mask=0;unsigned n=0;
+  for(unsigned i=0;i<band_count && n<10;++i)if(band_table[i].quick){mask|=UINT32_C(1)<<i;++n;}
+  if(n<2){mask=3;n=2;}
+  band_last_mask=mask;band_last_manual=false;band_applied=true;
+  assert(h4_band_range(band_table,band_count,mask,band_last_expansion,FREQUENCY_MIN,FREQUENCY_MAX,&band_last));
+  h4_range_t original=band_last;set_sweep_range(original.start,original.stop);
+  // The same band selection must not select the screen: the active mode does.
+  host_open_mode(H4_MODE_SWR);click(240,205);assert(ui_mode==UI_TUNE && !mb.active);
+  assert(sweep_start==original.start && sweep_stop==original.stop);
+  tune_menu(false);click(100,280);assert(host_launcher);
+  click(240,168);assert(mode_active==H4_MODE_MULTI && !host_launcher);
+  rf_model=RF_LOAD;
+  click(240,205);assert(ui_mode==UI_MULTI && mb.count==n);
+  unsigned first=mb.list[0];
+  // The host click consumes the first (discarded) frame after changing range.
+  assert(mb.scan==0 && !mb.result[first].swr);
+  tick();assert(mb.scan==1 && mb.result[first].swr==100);
+  assert(compare_multi_full());
+  rf_model=RF_OPEN;unsigned second=mb.list[1];tick();
+  assert(mb.result[second].swr==MB_HIGH && compare_multi_full());
+  // 4.99 is still numeric; 5.0 and above are HIGH. Missing samples are not HIGH.
+  for(int i=0;i<sweep_points;++i){measured[0][i][0]=0.666f;measured[0][i][1]=0;}
+  multi_collect();assert(mb.result[mb.list[mb.scan]].swr<MB_HIGH);
+  for(int i=0;i<sweep_points;++i){measured[0][i][0]=0.668f;measured[0][i][1]=0;}
+  multi_collect();assert(mb.result[mb.list[mb.scan]].swr==MB_HIGH);
+  for(int i=0;i<sweep_points;++i){measured[0][i][0]=NAN;measured[0][i][1]=NAN;}
+  multi_collect();assert(!mb.result[mb.list[mb.scan]].swr);
+  multi_draw();
+  // The scanning marker follows the selected range and wraps back to zero.
+  for(unsigned k=0;k<n*2;++k){tick();assert(compare_multi_full());}
+  if(n>MB_ROWS){while(mb.scan<MB_ROWS)tick();assert(mb.top>0);}
+  // H4 lever direction matches the other firmware menus.
+  multi_select(0);
+  multi_lever(EVT_UP);assert(mb.selected==1);
+  multi_lever(EVT_DOWN);assert(mb.selected==0);
+  // The touchscreen arrows still navigate in their labelled direction.
+  multi_touch(260,300);assert(mb.selected==1);
+  multi_touch(143,300);assert(mb.selected==0);
+  multi_select(n-1);unsigned top=mb.top,scan=mb.scan;
+  for(unsigned k=0;k<n;++k){tick();assert(mb.top==top && compare_multi_full());}
+  assert(mb.scan==scan && mb.selected==n-1);
+  unsigned id=mb.list[mb.selected];
+  multi_lever(EVT_BUTTON_SINGLE_CLICK);tick();
+  assert(ui_mode==UI_TUNE && mb.detail && at.band==(int)id && at.zoom==1);
+  assert(band_last_mask==mask && band_last.start==original.start && band_last.stop==original.stop);
+  tune_zoom();tick();tune_menu(false);tick();
+  assert(ui_mode==UI_MULTI && !mb.detail && mb.selected==n-1 && mb.scan==scan);
+  assert(compare_multi_full());
+  multi_back();assert(ui_mode==UI_MENU && !mb.active && sweep_start==original.start && sweep_stop==original.stop && band_last_mask==mask);
+  // One selected band stays in the overview and scans repeatedly.
+  band_last_mask=1;band_last_manual=false;band_applied=true;
+  assert(h4_band_range(band_table,band_count,1,band_last_expansion,FREQUENCY_MIN,FREQUENCY_MAX,&band_last));
+  set_sweep_range(band_last.start,band_last.stop);
+  tune_open(0);assert(ui_mode==UI_MULTI && mb.count==1);rf_model=RF_LOAD;
+  tick();tick();tick();assert(mb.scan==0 && mb.result[0].swr==100 && compare_multi_full());
+  multi_open();assert(ui_mode==UI_TUNE && mb.detail);tune_menu(false);assert(ui_mode==UI_MULTI && mb.count==1);
+  multi_back();assert(ui_mode==UI_MENU);
+  // No selected bands: show an empty overview, never index a nonexistent row.
+  band_last_mask=0;band_last_manual=true;
+  tune_open(0);assert(ui_mode==UI_MULTI && mb.count==0);
+  tick();multi_lever(EVT_UP);multi_lever(EVT_DOWN);multi_lever(EVT_BUTTON_SINGLE_CLICK);multi_touch(420,302);
+  assert(ui_mode==UI_MULTI && compare_multi_full());multi_back();assert(ui_mode==UI_MENU);
+  host_open_mode(H4_MODE_SWR);click(240,205);assert(ui_mode==UI_TUNE && !mb.active);
+  puts("Mode-specific Plot dispatch / single band / empty selection: PASS");
+  rf_model=RF_ANTENNA;select_band(band_count>8?8:0);tick();
+  printf("Multi Band SWR: thresholds / cyclic scan / selection / resume / redraw: PASS (state %zu B)\n",sizeof(mb));
+}
 static int selftest(void){
   test_header();
   test_swr_digits();
@@ -391,10 +490,14 @@ static int selftest(void){
   menu_band_page_cb(3);menu_band_item_acb(0,NULL);if(band_count>1)menu_band_item_acb(1,NULL);
   menu_move_back(false);assert(menu_stack[menu_current_level]==menu_band_range);
   menu_keyboard_acb(KM_BAND_EXPANSION,NULL);strcpy(kp_buf,"10");edit_key(11);assert(band_expansion==10);
-  h4_range_t expected=band_draft;click(400,280);assert(ui_mode==UI_TUNE&&at.zoom==1&&markers[0].index==200);
-  assert(sweep_start==expected.start&&sweep_stop==expected.stop);ok=compare_full()&&ok;
+  h4_range_t expected=band_draft;click(400,280);
+  assert(ui_mode==UI_TUNE && !mb.active);
+  assert(sweep_start==expected.start && sweep_stop==expected.stop);
+  tune_menu(false);assert(ui_mode==UI_MENU && sweep_start==expected.start && sweep_stop==expected.stop);
+  select_band(band_count>8?8:0);tick();ok=compare_full()&&ok;
   for(int m=RF_ANTENNA;m<RF_FILE;++m){rf_model=m;at.fresh=true;tick();ok=compare_full()&&ok;}
   ok=test_band_overlays()&&ok;
+  test_multi();
   printf("UI redraw / Band Manager / RF models: %s\n",ok?"PASS":"FAIL");return ok?0:1;
 }
 #ifndef HEADLESS
@@ -406,6 +509,7 @@ static int interactive(void){
   SDL_Texture *t=r?SDL_CreateTexture(r,SDL_PIXELFORMAT_RGB565,SDL_TEXTUREACCESS_STREAMING,LCD_WIDTH,LCD_HEIGHT):NULL;
   if(!t){fprintf(stderr,"SDL: %s\n",SDL_GetError());if(r)SDL_DestroyRenderer(r);if(w)SDL_DestroyWindow(w);SDL_Quit();return 1;}
   SDL_RenderSetLogicalSize(r,LCD_WIDTH,LCD_HEIGHT);title(w);bool run=true;static uint16_t native[LCD_HEIGHT][LCD_WIDTH];
+  uint32_t next_band_tick=0;
   while(run){SDL_Event e;while(SDL_PollEvent(&e)){
     if(e.type==SDL_QUIT)run=false;
     else if(e.type==SDL_MOUSEBUTTONDOWN&&e.button.button==SDL_BUTTON_LEFT&&!host_trace)click(e.button.x,e.button.y);
@@ -414,11 +518,12 @@ static int interactive(void){
       if(editing>=0){if(key>=SDLK_0 && key<=SDLK_9)edit_key(key-SDLK_0);else if(key==SDLK_RETURN)edit_key(11);else if(key==SDLK_ESCAPE)edit_key(10);else if(key==SDLK_BACKSPACE)edit_key(-1);continue;}
       if(host_trace && key!=SDLK_t && key!=SDLK_ESCAPE && key!=SDLK_F12)continue;
       switch(key){
-      case SDLK_LEFT:case SDLK_DOWN:if(ui_mode==UI_TUNE)tune_lever(EVT_DOWN);break;
-      case SDLK_RIGHT:case SDLK_UP:if(ui_mode==UI_TUNE)tune_lever(EVT_UP);break;
+      case SDLK_LEFT:case SDLK_DOWN:if(ui_mode==UI_TUNE)tune_lever(EVT_DOWN);else if(ui_mode==UI_MULTI)multi_lever(EVT_UP);break;
+      case SDLK_RIGHT:case SDLK_UP:if(ui_mode==UI_TUNE)tune_lever(EVT_UP);else if(ui_mode==UI_MULTI)multi_lever(EVT_DOWN);break;
+      case SDLK_RETURN:case SDLK_KP_ENTER:if(ui_mode==UI_MULTI)multi_lever(EVT_BUTTON_SINGLE_CLICK);break;
       case SDLK_z:if(ui_mode==UI_TUNE)tune_zoom();break;
       case SDLK_b:if(ui_mode==UI_TUNE)tune_menu(true);break;
-      case SDLK_ESCAPE:if(host_trace){host_trace=false;at.fresh=true;break;}if(ui_mode==UI_TUNE)tune_menu(false);else if(host_cal){host_cal=false;menu_draw(-1);}else if(menu_current_level){menu_move_back(false);menu_draw(-1);}else tune_open(0);break;
+      case SDLK_ESCAPE:if(host_trace){host_trace=false;at.fresh=true;break;}if(ui_mode==UI_TUNE)tune_menu(false);else if(ui_mode==UI_MULTI)multi_back();else if(host_cal){host_cal=false;menu_draw(-1);}else if(menu_current_level){menu_move_back(false);menu_draw(-1);}else if(host_launcher){host_open_mode(H4_MODE_SWR);menu_draw(-1);}else {host_show_launcher();menu_draw(-1);}break;
       case SDLK_t:if(ui_mode==UI_TUNE){host_trace=!host_trace;if(!host_trace)at.fresh=true;}break;
       case SDLK_f:if(rf_file.count){rf_model=RF_FILE;if(!file_range())rf_model=RF_ANTENNA;host_trace=false;}break;
       case SDLK_m:rf_model=(rf_model+1)%RF_FILE;if(ui_mode==UI_TUNE)at.fresh=true;break;
@@ -428,9 +533,9 @@ static int interactive(void){
       case SDLK_MINUS:resistance=fmax(10,resistance-5);break;
       case SDLK_EQUALS:resistance=fmin(200,resistance+5);break;
       case SDLK_F12:h4_capture_screen();break;
-      case SDLK_F5:if(ui_mode==UI_TUNE&&!host_trace)printf("Redraw: %s\n",compare_full()?"PASS":"FAIL");break;
+      case SDLK_F5:if(ui_mode==UI_TUNE&&!host_trace)printf("Redraw: %s\n",compare_full()?"PASS":"FAIL");else if(ui_mode==UI_MULTI)printf("Redraw: %s\n",compare_multi_full()?"PASS":"FAIL");break;
       default:break;}title(w);}
-  }if(host_trace)trace_preview();else tick();for(int y=0;y<LCD_HEIGHT;++y)for(int x=0;x<LCD_WIDTH;++x){unsigned v=frame[y][x];native[y][x]=(uint16_t)((v<<8)|(v>>8));}
+  }if(host_trace)trace_preview();else if(ui_mode!=UI_MULTI || (int32_t)(SDL_GetTicks()-next_band_tick)>=0){tick();next_band_tick=SDL_GetTicks()+400;}for(int y=0;y<LCD_HEIGHT;++y)for(int x=0;x<LCD_WIDTH;++x){unsigned v=frame[y][x];native[y][x]=(uint16_t)((v<<8)|(v>>8));}
   SDL_UpdateTexture(t,NULL,native,LCD_WIDTH*2);SDL_RenderClear(r);SDL_RenderCopy(r,t,NULL,NULL);SDL_RenderPresent(r);SDL_Delay(33);}
   SDL_DestroyTexture(t);SDL_DestroyRenderer(r);SDL_DestroyWindow(w);SDL_Quit();return 0;
 }

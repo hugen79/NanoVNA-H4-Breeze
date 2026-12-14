@@ -77,7 +77,7 @@ enum {
 #ifdef __SD_FILE_BROWSER__
   UI_BROWSER,
 #endif
-  UI_TUNE,
+  UI_TUNE, UI_MULTI,
 };
 
 typedef struct {
@@ -300,6 +300,7 @@ static bool band_back_apply(void);
 static bool tune_band_return(void);
 static void tune_open(uint16_t data);
 static void tune_restore_range(void);
+static void multi_leave(void);
 #endif
 
 // Icons for UI
@@ -3034,7 +3035,7 @@ static const menuitem_t menu_swr[], menu_mode_actions[], menu_mode_cable_actions
 extern const menuitem_t menu_top[];
 static const char * const mode_names[H4_MODE_COUNT]={
   "Frequency response", "Antenna SWR", "Antenna Bode", "Antenna Smith", "Antenna R/X",
-  "Multi-band SWR", "Cable length", "Cable TDR", "Components"
+  "Multi Band SWR", "Cable length", "Cable TDR", "Components"
 };
 #define H4_VIEW_FLAGS (DOMAIN_MODE|TD_FUNC|TD_WINDOW|TD_MARKER_TRACK|TD_MARKER_DELTA)
 _Static_assert(TRACES_MAX==4 && MARKERS_MAX==8, "H4 mode profile dimensions");
@@ -3086,8 +3087,7 @@ static h4_mode_range mode_target_range(h4_mode_id id) {
       r.mask=mask; r.manual=false;
     }
   } else if (g==H4_GROUP_MULTI) {
-    // Overview is a single sweep. Reuse an existing selection without
-    // expansion, so the subsequent band editor shows the selected bands.
+    // Reuse an existing selection without expansion on the first visit.
     uint32_t mask=band_matches_plot()?band_last_mask:0;
     if (mask && h4_band_range(band_table,band_count,mask,0,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
       r.mask=mask; r.manual=false;
@@ -3199,7 +3199,7 @@ static void mode_open_actions(void) {
   // stack size remains unchanged, even for nested Display and Band menus.
   menu_current_level=0;
   menu_set_submenu(menu_top);
-  menu_push_submenu(mode_active==H4_MODE_SWR?menu_swr:
+  menu_push_submenu((mode_active==H4_MODE_SWR || mode_active==H4_MODE_MULTI)?menu_swr:
                     mode_active==H4_MODE_CABLE?menu_mode_cable_actions:
                     mode_active==H4_MODE_TDR?menu_mode_tdr_actions:menu_mode_actions);
 }
@@ -3439,7 +3439,7 @@ const menuitem_t menu_top[] = {
   {MT_CALLBACK,H4_MODE_RESPONSE,"Frequency response",menu_mode_open_cb},
   {MT_CALLBACK,H4_MODE_SWR,"Antenna SWR",menu_mode_open_cb},
   {MT_SUBMENU,0,"Antenna analysis",menu_mode_analysis},
-  {MT_CALLBACK,H4_MODE_MULTI,"Multi-band SWR",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_MULTI,"Multi Band SWR",menu_mode_open_cb},
   {MT_SUBMENU,0,"Cable tools",menu_mode_cable},
   {MT_CALLBACK,H4_MODE_COMPONENTS,"Components",menu_mode_open_cb},
   {MT_CALLBACK,0,"Advanced",menu_advanced_open_cb},
@@ -3931,7 +3931,7 @@ static const uint8_t mode_icons[6][96]={
 };
 static const char * const launcher_titles[9]={
   "Frequency response", "Antenna SWR", "Antenna analysis",
-  "Multi-band SWR", "Cable tools", "Components", "Advanced", "Calibration", "Back"
+  "Multi Band SWR", "Cable tools", "Components", "Advanced", "Calibration", "Back"
 };
 static const char * const launcher_subtitles[6]={
   "S21 / S11 / Filters", "SWR / Tuning", "Bode / Smith / R-X",
@@ -4047,7 +4047,7 @@ static int sub_hit_test(int x, int y, int count) {
 static const char *sub_title(void) {
   const menuitem_t *m = menu_stack[menu_current_level];
   if (m==menu_swr || m==menu_mode_actions || m==menu_mode_cable_actions || m==menu_mode_tdr_actions)
-    return mode_active==H4_MODE_MULTI?"Multi-band SWR overview":mode_names[mode_active];
+    return mode_names[mode_active];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
     {menu_mode_analysis,"Antenna analysis"}, {menu_mode_cable,"Cable tools"},
     {menu_mode_confirm,"Calibration / range"}, {menu_mode_storage,"Mode profiles"},
@@ -5326,6 +5326,7 @@ static void ui_mode_normal(void) {
     return;
 #ifdef H4_GRID_MENU
   if (ui_mode==UI_TUNE) tune_restore_range();
+  multi_leave();
 #endif
 
   set_area_size(AREA_WIDTH_NORMAL, AREA_HEIGHT_NORMAL);
@@ -5559,7 +5560,7 @@ static void ui_normal_touch(int touch_x, int touch_y) {
 //================================== end normal plot input ============================================
 
 #ifdef NANOVNA_F303
-bool ui_tune_active(void) {return ui_mode==UI_TUNE;}
+bool ui_tune_active(void) {return ui_mode==UI_TUNE || ui_mode==UI_MULTI;}
 #endif
 #ifdef H4_GRID_MENU
 #include "antenna_tune.inc"
@@ -5573,6 +5574,7 @@ static const struct {
 } ui_handler[] = {
 #ifdef H4_GRID_MENU
   [UI_TUNE] = {tune_lever,tune_touch},
+  [UI_MULTI] = {multi_lever,multi_touch},
 #endif
   [UI_NORMAL ] = {ui_normal_lever , ui_normal_touch},
   [UI_MENU   ] = {ui_menu_lever   , ui_menu_touch},
@@ -5642,6 +5644,7 @@ void breeze_ui_usb_hide(void) {
   touch_start_watchdog();
   // All USB exits return to autonomous graph mode, not a stale menu cache.
   if (ui_mode==UI_TUNE) tune_restore_range();
+  multi_leave();
   set_area_size(AREA_WIDTH_NORMAL,AREA_HEIGHT_NORMAL);
   ui_mode=UI_NORMAL;
   grid_menu_visible=false;
@@ -5651,6 +5654,7 @@ void breeze_ui_usb_hide(void) {
 }
 void breeze_ui_usb_prepare_sd(void) {
   if (ui_mode==UI_TUNE) tune_restore_range();
+  multi_leave();
   mode_disk_save(false);
   lcd_bulk_finish();
   f_mount(NULL,"",0);

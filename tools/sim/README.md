@@ -1,4 +1,4 @@
-# Breeze host simulator (alpha 2)
+# Breeze host simulator (Multi Band SWR)
 
 Independent PC build. It uses the firmware's `antenna_tune.inc`, marker
 bitmaps, fonts and extracted UI/format/SWR functions from the working tree.
@@ -27,14 +27,20 @@ make -C tools/sim test
 
 The tests compare incremental and full Antenna Tune renders pixel by pixel,
 exercise marker moves, all zoom levels, Band Manager multi-selection and Apply,
-synthetic RF models, Touchstone parsing and interpolation, and the shared
+synthetic RF models, Touchstone parsing and interpolation, Multi Band SWR cyclic scanning and redraw, and the shared
 calibration/battery header (including status precedence and unchanged redraw).
 
 ## Controls
 
+- From Antenna Tune, Back opens its setup; Back again opens the host Measurements
+  launcher. Choose Antenna SWR or Multi Band SWR, then Plot. Antenna SWR always
+  opens the aggregate graph; Multi Band SWR always opens the overview (even
+  for one band). An empty selection shows a message instead of scanning.
+- In Multi Band SWR: Up/Down (keys or buttons) select and scroll, Enter/Open
+  opens detail; click a row to select, click again to open. Esc returns.
 - Mouse: firmware Antenna Tune buttons and host-rendered Antenna SWR / Band Manager menus.
 - Left/right or down/up: move M1 (keyboard repeat supported).
-- Z: zoom; B: bands; Esc: Back / reopen plot.
+- Z: zoom; B: bands; Esc: Back / Measurements.
 - S: cycle SWR scale; L: cycle SWR limit.
 - M: cycle antenna, band-pass filter, open cable, open, short and 50-ohm load.
 - [ / ]: shift model resonance; - / =: change antenna feed resistance.
@@ -69,7 +75,7 @@ built-in bands. The file is read at simulator startup, not from a real microSD.
 
 ## Scope and limits
 
-The complete Antenna Tune screen is firmware code. The Antenna SWR and Band
+The complete Antenna Tune and Multi Band SWR screens are firmware code. The Antenna SWR and Band
 Manager screens reuse real callbacks, tables and tile geometry; their host
 menu drawing, numeric keypad and calibration-status toggle are adapters.
 Other firmware menus and the original standard plot UI are not yet integrated.
