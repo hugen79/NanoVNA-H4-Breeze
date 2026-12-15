@@ -50,8 +50,8 @@ SD card; do not format it if Windows offers to do so.
    A successful SCSI eject also syncs before acknowledging the CSW. The driver
    latches completed successful eject CSWs in the endpoint callback so an
    immediate USB suspend/reset cannot erase that completion.
-7. On returning, reload bands/profiles manually or reboot; profile autosave is
-   inhibited to avoid overwriting PC-edited `modes.ini` before explicit reload.
+7. On returning, reload bands manually or reboot after editing `bands.ini`.
+   Breeze profiles are in internal Flash and independent of SD/MSC.
 
 A BOT reset or wake restarts MSC enumeration without returning SD ownership
 locally; a brief USB suspend below the timeout does not end MSC. Full USB MSC compliance, Windows safe-removal variants and physical

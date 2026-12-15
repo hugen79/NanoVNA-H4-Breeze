@@ -93,7 +93,7 @@ static float measured[2][SWEEP_POINTS_MAX][2];
 static const struct {float (*get_value_cb)(int,const float *);} trace_info_list[]={{swr}};
 #define TRC_SWR 0
 
-static int band_index=8;
+static int band_index=6;
 static double detune=0.035, resistance=55.0;
 typedef uint32_t freq_t;
 #define FREQUENCY_MIN 600u
@@ -113,6 +113,12 @@ typedef struct {int type;uint16_t data;const char *label;const void *reference;}
 enum { KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP };
 static unsigned menu_current_level;
 static const menuitem_t menu_swr[], menu_band_range[];
+// The host UI does not expose destructive resets; these identities let it
+// compile the shared geometry without any simulated Flash erase actions.
+static const menuitem_t menu_reset_settings[]={{MT_NEXT,0,"settings",NULL}},
+  menu_reset_cal[]={{MT_NEXT,0,"calibration",NULL}},
+  menu_reset_profiles[]={{MT_NEXT,0,"profiles",NULL}},
+  menu_reset_factory[]={{MT_NEXT,0,"factory",NULL}};
 static const menuitem_t *menu_stack[4];
 static const menuitem_t menu_cal[]={{MT_NEXT,0,NULL,NULL}};
 static void menu_back(void){}
@@ -138,7 +144,20 @@ static uint32_t getFrequency(int i){assert(i>=0 && i<sweep_points);return sweep_
 static void set_marker_index(int m,int i){assert(m==0 && i>=0 && i<sweep_points);markers[m].index=i;}
 static void set_sweep_range(uint32_t a,uint32_t b){assert(a<b);sweep_start=a;sweep_stop=b;}
 static void set_area_size(int w,int h){(void)w;(void)h;}
-static void mode_disk_save(bool force){(void)force;}
+#include "breeze_plot_memory.h"
+breeze_plot_memory_t breeze_plot_memory;
+static bool host_native_owned;
+static bool plot_cache_breeze_owned(void){return !host_native_owned;}
+static void plot_cache_set_native(bool native){
+  if(host_native_owned==native)return;
+  host_native_owned=native;
+  memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));
+}
+static unsigned host_flash_requests;
+static uint32_t host_flash_start,host_flash_stop;
+static void mode_disk_save(bool force){
+  if(force){++host_flash_requests;host_flash_start=sweep_start;host_flash_stop=sweep_stop;}
+}
 static uint32_t get_sweep_frequency(int type){return type==ST_START?sweep_start:sweep_stop;}
 static void menu_move_back(bool draw){(void)draw;if(menu_current_level)--menu_current_level;menu_invalidate_display();}
 static void mode_open_actions(void){menu_current_level=0;menu_stack[0]=menu_swr;host_cal=false;host_launcher=false;editing=-1;}
@@ -166,16 +185,17 @@ static void band_reload(void){
   band_table=h4_default_bands;band_count=h4_default_band_count;band_source=BAND_DEFAULT;
   if(!bands_path)return;
   FILE *fp=fopen(bands_path,"r");if(!fp){perror(bands_path);band_source=BAND_INVALID;return;}
-  char line[H4_BAND_LINE+2];unsigned count=0;bool ok=true;
+  char line[H4_BAND_LINE+2];unsigned count=0;bool ok=true,header=false;
   while(fgets(line,sizeof(line),fp)){
     size_t n=strlen(line);if(n && line[n-1]=='\n')line[--n]=0;
     if(n>=H4_BAND_LINE){ok=false;break;}
+    if(!header){header=h4_band_header(line);if(!header){ok=false;break;}continue;}
     h4_band_t row;int r=h4_band_parse(line,&row);
     if(r<0 || (r>0 && (row.start<FREQUENCY_MIN || row.stop>FREQUENCY_MAX || !h4_band_append(band_sd,&count,&row)))){ok=false;break;}
   }
   if(ferror(fp))ok=false;
   fclose(fp);
-  if(ok && count){band_table=band_sd;band_count=count;band_source=BAND_SD;}
+  if(ok && header && count){band_table=band_sd;band_count=count;band_source=BAND_SD;}
   else {band_source=BAND_INVALID;fprintf(stderr,"Invalid bands file; using defaults\n");}
 }
 static void menu_keyboard_acb(uint16_t data,button_t *b){
@@ -316,7 +336,7 @@ static bool test_band_overlays(void){
     {10100000u,10150000u,"30m",false},
     {14000000u,14350000u,"20m",true},
   };
-  band_table=h4_default_bands;band_count=h4_default_band_count;band_index=8;
+  band_table=h4_default_bands;band_count=h4_default_band_count;band_index=6;
   band_applied=false;band_last_mask=0;rf_model=RF_LOAD;
   set_sweep_range(6000000u,16000000u);tune_open(0);tick();
   assert(at.band<0);
@@ -415,12 +435,15 @@ static void test_multi(void){
   assert(h4_band_range(band_table,band_count,mask,band_last_expansion,FREQUENCY_MIN,FREQUENCY_MAX,&band_last));
   h4_range_t original=band_last;set_sweep_range(original.start,original.stop);
   // The same band selection must not select the screen: the active mode does.
+  unsigned writes=host_flash_requests;
   host_open_mode(H4_MODE_SWR);click(240,205);assert(ui_mode==UI_TUNE && !mb.active);
+  assert(host_flash_requests==writes+1&&host_flash_start==original.start&&host_flash_stop==original.stop);
   assert(sweep_start==original.start && sweep_stop==original.stop);
   tune_menu(false);click(100,280);assert(host_launcher);
   click(240,168);assert(mode_active==H4_MODE_MULTI && !host_launcher);
   rf_model=RF_LOAD;
   click(240,205);assert(ui_mode==UI_MULTI && mb.count==n);
+  assert(host_flash_requests==writes+2&&host_flash_start==original.start&&host_flash_stop==original.stop);
   unsigned first=mb.list[0];
   // The host click consumes the first (discarded) frame after changing range.
   assert(mb.scan==0 && !mb.result[first].swr);
@@ -450,12 +473,16 @@ static void test_multi(void){
   for(unsigned k=0;k<n;++k){tick();assert(mb.top==top && compare_multi_full());}
   assert(mb.scan==scan && mb.selected==n-1);
   unsigned id=mb.list[mb.selected];
+  breeze_multi_state_t saved_multi=mb;
   multi_lever(EVT_BUTTON_SINGLE_CLICK);tick();
+  assert(!memcmp(saved_multi.result,mb.result,sizeof(mb.result)));
   assert(ui_mode==UI_TUNE && mb.detail && at.band==(int)id && at.zoom==1);
   assert(band_last_mask==mask && band_last.start==original.start && band_last.stop==original.stop);
   tune_zoom();tick();tune_menu(false);tick();
   assert(ui_mode==UI_MULTI && !mb.detail && mb.selected==n-1 && mb.scan==scan);
+  assert(!memcmp(saved_multi.result,mb.result,sizeof(mb.result)));
   assert(compare_multi_full());
+  assert(host_flash_requests==writes+2); // scans, zoom, detail and Back never persist
   multi_back();assert(ui_mode==UI_MENU && !mb.active && sweep_start==original.start && sweep_stop==original.stop && band_last_mask==mask);
   // One selected band stays in the overview and scans repeatedly.
   band_last_mask=1;band_last_manual=false;band_applied=true;
@@ -472,10 +499,28 @@ static void test_multi(void){
   assert(ui_mode==UI_MULTI && compare_multi_full());multi_back();assert(ui_mode==UI_MENU);
   host_open_mode(H4_MODE_SWR);click(240,205);assert(ui_mode==UI_TUNE && !mb.active);
   puts("Mode-specific Plot dispatch / single band / empty selection: PASS");
-  rf_model=RF_ANTENNA;select_band(band_count>8?8:0);tick();
+  rf_model=RF_ANTENNA;select_band(band_count>6?6:0);tick();
   printf("Multi Band SWR: thresholds / cyclic scan / selection / resume / redraw: PASS (state %zu B)\n",sizeof(mb));
 }
+static void test_shared_workspace(void){
+  // Native bytes can look like active SWR state. Cleanup must not interpret them.
+  plot_cache_set_native(true);
+  memset(&breeze_plot_memory,0x01,sizeof(breeze_plot_memory));
+  uint32_t lo=sweep_start,hi=sweep_stop;
+  multi_leave();tune_restore_range();
+  assert(sweep_start==lo && sweep_stop==hi);
+  for(size_t i=0;i<sizeof(breeze_plot_memory);++i)
+    assert(((const unsigned char *)&breeze_plot_memory)[i]==1);
+  plot_cache_set_native(false);
+  assert(!mb.active && !mb.detail && !at.zoom && !at.ready);
+  // Restore the active host Tune screen after the synthetic owner round trip.
+  tune_open_single();tick();tick();
+  printf("Shared SWR workspace: %zu + %zu = %zu B, reserve %zu B: PASS\n",
+         sizeof(at),sizeof(mb),sizeof(breeze_plot_memory.swr),
+         sizeof(breeze_plot_memory)-sizeof(breeze_plot_memory.swr));
+}
 static int selftest(void){
+  test_shared_workspace();
   test_header();
   test_swr_digits();
   bool ok=true;assert(markers[0].index==200 && at.zoom==1);uint32_t base0=at.base_start,base1=at.base_stop;
@@ -490,11 +535,14 @@ static int selftest(void){
   menu_band_page_cb(3);menu_band_item_acb(0,NULL);if(band_count>1)menu_band_item_acb(1,NULL);
   menu_move_back(false);assert(menu_stack[menu_current_level]==menu_band_range);
   menu_keyboard_acb(KM_BAND_EXPANSION,NULL);strcpy(kp_buf,"10");edit_key(11);assert(band_expansion==10);
-  h4_range_t expected=band_draft;click(400,280);
+  h4_range_t expected=band_draft;unsigned saves_before=host_flash_requests;
+  band_input_error=true;click(400,280);assert(host_flash_requests==saves_before&&ui_mode==UI_MENU);
+  band_input_error=false;click(400,280);
+  assert(host_flash_requests==saves_before+1&&host_flash_start==expected.start&&host_flash_stop==expected.stop);
   assert(ui_mode==UI_TUNE && !mb.active);
   assert(sweep_start==expected.start && sweep_stop==expected.stop);
   tune_menu(false);assert(ui_mode==UI_MENU && sweep_start==expected.start && sweep_stop==expected.stop);
-  select_band(band_count>8?8:0);tick();ok=compare_full()&&ok;
+  select_band(band_count>6?6:0);tick();ok=compare_full()&&ok;
   for(int m=RF_ANTENNA;m<RF_FILE;++m){rf_model=m;at.fresh=true;tick();ok=compare_full()&&ok;}
   ok=test_band_overlays()&&ok;
   test_multi();

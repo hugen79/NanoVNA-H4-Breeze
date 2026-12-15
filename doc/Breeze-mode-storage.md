@@ -1,87 +1,108 @@
-# Breeze 0.4.1 — persistent measurement profiles
-
-Baseline: UI 0.4.0 with the active/previous marker macro fix applied.
+# Breeze 0.5.2 — independent measurement profiles (0028)
 
 ## Use
 
-- With a readable microSD present at startup, the last selected measurement mode
-  and all visited mode profiles are loaded from `/modes.ini` automatically.
-- When exiting a menu or direct-entry keypad to the plot, the active profile is
-  captured. The file is rewritten only if its canonical checksum has changed.
-  Moving markers on the plot does not trigger a write per movement; return from
-  a menu to the plot or use Save profiles to persist the new position.
-- `Settings > Expert settings > More > Mode profiles` provides Save profiles
-  and Load profiles. Select a measurement mode before saving. Save explicitly
-  before shutting down if you have changed a parameter and have not yet exited
-  to the plot. Loading replaces the in-memory profiles with the saved ones.
-- No card: existing RAM profiles and built-in band presets work as before. If
-  inserting a card after boot, use Save profiles or Load profiles once to enable
-  automatic persistence. Do not remove the card during a file operation.
-- Calibration coefficients, power, flash slots, hardware settings, native
-  config.ini, CDC, and legacy SRAM allocations are not changed by storage.
-  If the last profile is outside the currently active calibration's range, the
-  file loads but the profile is not automatically applied; the current plot and
-  correction remain active. Select the profile manually to use the established
-  calibration confirmation dialog. There is no auto calibration recall.
+- Measurements always opens on boot. A valid `profiles.bin` on microSD is
+  authoritative; otherwise use the newest valid internal Flash profile record. Profi still starts from the
+  original CONFIG, C0/Recall and RTC boot state, with a RAM snapshot when
+  switching interfaces. It is never stored in the Breeze profile record.
+- Antenna SWR and Multi Band SWR retain independent range, band mask, points,
+  IF bandwidth, output power, sweep pause, traces, markers, corrections,
+  smoothing, velocity factor, SWR scale/limit and calibration-slot references.
+  The unfinished modes retain their independent RAM profiles but are disabled.
+- Mode transitions, leaving setup/plot, and USB preparation capture the live
+  parameters in RAM only. Temporary zoom and multi-band sweeps keep the
+  existing base-range restore behavior. No periodic or per-sweep profile writes.
+- Explicit **Apply** in Bands / range and **Plot** in SWR setup save the
+  complete changed Breeze profile set automatically, before temporary sweeps.
+  Invalid Apply, Cancel, Back, mode transitions, Zoom, marker movement and
+  opening multi-band detail do not write profiles. Repeating Apply/Plot without
+  changed settings does not write the selected store, even when switching between already
+  saved modes or moving SWR markers. The last active mode is recorded when
+  settings actually change. The separate Mode profiles menu is removed.
+  A failed SD write falls back to Flash A/B; a failed Flash write reports an
+  error and leaves the previous valid page available. If neither source is
+  valid, startup uses defaults.
+- MicroSD is optional. Old modes.ini, modes.bak and modes.new are no longer
+  read or written, and are not migrated or deleted automatically. The band
+  table is still loaded independently from the versioned bands.ini; see
+  [Band Manager](H4-band-manager.md).
+- C0-C2 are shared. Breeze Save/Recall update only calibration data; native
+  Profi Save/Recall keep their original full-record behavior. Profiles refer
+  to a slot and correction options, never coefficients. Save a newly measured
+  calibration into C0-C2 before switching modes; unsaved coefficients cannot
+  be retained across modes. Incompatible or missing calibration is not applied.
+- Global Settings and the original CONFIG/RTC persistence remain unchanged.
+  `Settings > Expert settings > Reset` offers four confirmed operations:
+  Reset HW CONFIG (CONFIG only), Clear calibration (all C0-C2 records),
+  Reset profiles (both Breeze A/B pages and `profiles.bin` on the mounted SD),
+  Factory reset (all internal saved settings, five measurement backup registers
+  and `profiles.bin`). Each restarts the device. The clock/calendar, bands.ini
+  and all other SD files are untouched. A removed card cannot be reset; a card
+  that does not respond to initialization cannot be distinguished from absence.
+  Clearing C0-C2 also removes the native parameters saved in those records;
+  retained Breeze profiles referencing empty slots cannot apply calibration.
+  The original protected console `clearconfig 1234` retains its existing
+  CONFIG + calibration erase behavior and manual restart requirement.
 
-## File format
+## SD priority and fallback
 
-`modes.ini` is a compact, versioned ASCII key/value profile file generated by
-Breeze. All frequency fields are integer Hz. Record order is fixed; a checksum
-covers the numeric fields. This is intentionally a machine-maintained INI-like
-file, not a manually editable settings interface. Edit values on the instrument;
-`bands.ini` remains independently editable by the user. For example:
+The SD file `profiles.bin` is exactly one record, identical in format to the
+Flash record below. At startup, a valid SD record wins regardless of sequence.
+Missing, incompatible or CRC-invalid files are replaced from the latest valid
+Flash page, or a fresh default record if neither page is valid. An I/O error
+is not proof of an invalid format: do not delete an unreadable file. No legacy
+migration. Boot recovery may create a file even before Apply/Plot.
+
+Apply/Plot reads and compares the selected SD record, writes changed settings,
+closes it and verifies readback. A successful SD save does not touch Flash;
+when no usable SD exists, save changed settings to Flash A/B instead. An SD
+I/O error other than a nonresponding card is reported when falling back to
+Flash. The SD file is a single FAT file, not a power-fail-atomic A/B pair.
+An interrupted SD overwrite can invalidate it; the next boot falls back to
+Flash. If an SD write fails but its old valid file survives, that file still
+wins on the next boot with that card inserted. Flash is an independent
+fallback, not a synchronized mirror. Removing or swapping cards does not
+reload live profiles until reboot; an explicit Apply/Plot writes the current
+RAM profiles to the available destination. USB Mass Storage excludes profile
+access while the computer owns the card.
+
+## Flash format and recovery
+
+The two pages at 0x08032800 and 0x08033000 are 2048 bytes each. A record is
+1720 bytes: six 32-bit header words (magic, version, record size, sequence,
+band hash, last active mode), nine 188-byte Breeze profiles, and a final
+CRC-32/ISO-HDLC word. It contains no Profi record. Each profile is a 68-byte
+range and a 120-byte view. Future incompatible layouts must bump the version;
+there is no legacy decoding or migration. The reader validates version, size,
+CRC and field ranges before installing anything. Changed band tables clear
+stored selection masks while retaining the explicit sweep endpoints.
+
+When saving to Flash, the first changed Apply/Plot writes A; subsequent changed saves alternate A/B,
+choosing the page other than the latest valid record. Unchanged payloads need
+not be rewritten. A sequence counter (with wrap-around comparison) identifies
+the newest valid page. The existing Flash driver erases the destination page,
+programs its record, including the CRC last, and the UI checks the entire
+record on readback. The previous valid page is not erased by this operation.
+A torn record normally fails CRC and the earlier page is used. This is not a
+guarantee against arbitrary electrical faults or simultaneous damage to both
+pages. No calibration or CONFIG page is programmed by Apply/Plot.
+
+The existing CPU-only 1720-byte staging buffer in CCM remains unchanged.
+SD I/O uses the front of the existing SPI buffer (DMA-accessible SRAM),
+with a compile-time overlap check for FATFS/FIL at its end. No additional
+static RAM or DMA buffers. The STM32 build and hardware tests are required to confirm final
+memory use, programming reliability and power-failure behavior.
+
+## Host tests
 
 ```
-Breeze0=2,1,123456789
-SWR0=0,0
-Range1=1,7000000,7200000,64,401,79,10,66,0,1
-View1=1,0,1,1,0,0
+make -C tools/sim test
+python3 tests/test_cal_flash_host.py
 ```
 
-The first record is format version, last mode index, band-table fingerprint.
-Version 2 adds `SWR0` (scale and limit cycle indices: scale Auto/2/3/5/10;
-limit 2.0/2.5/3.0/1.5). Version 1 remains readable with Auto and 2.0
-defaults. New saves use version 2; older firmware cannot read those files.
-Range records are indexed by group: response, antenna, multi, cable, components.
-Fields are valid, start, stop, selected-band mask, points, native bandwidth
-counter (not Hz), expansion percent, velocity factor percent, manual,
-per-band expansion. View records are indexed by measurement mode (the enum
-in modes.h); fields are valid, transform flags, active trace + 1, active marker
-+ 1, previous marker + 1, native measurement selector. Trace records contain
-enabled/type/channel/Smith format/scale/refpos. Float values use their exact
-IEEE-754 bit patterns encoded as unsigned decimal integers, so saving does not
-introduce rounding errors. Marker records contain frequency/index/enabled.
-The last record is the checksum. These example lines alone are not a valid file.
-
-If the band list changes (including order, bounds, names, or quick flags),
-restore explicit frequencies but clear the stored band selection masks. This
-prevents a bit mask from referring to a different band.
-
-## Recovery and memory
-
-Save to `modes.new`, close, re-open and validate it, then rotate the previously
-validated `modes.ini` to `modes.bak` and rename the temporary file to `modes.ini`.
-If the primary is corrupt, keep an existing backup. Load order: primary, backup,
-then a complete valid temporary file. No partially parsed profile is installed.
-This improves recovery but FAT is not a journaled filesystem; no guarantee
-against arbitrary physical power loss or card failure is possible.
-
-The codec's staging arrays and line buffer are in CCM (.ram4_clear.h4_ui);
-new storage status variables use existing CCM sections. FatFs objects and all
-actual disk I/O use the legacy spi_buffer in normal SRAM, not CCM. Storage
-runs in the existing UI/sweep thread, between sweeps, not in DMA or ADC code.
-There can be a short pause while saving; no writes are made per sweep.
-
-Host tests:
-
-```
-cc -std=c11 -Wall -Wextra -Werror -I. tests/test_mode_store.c mode_store.c modes.c bands.c -o /tmp/breeze-mode-test
-/tmp/breeze-mode-test
-python3 tests/test_modes_host.py
-python3 tests/test_keypad_host.py
-python3 tests/test_band_layout_host.py
-```
-
-The host adapter test simulates FatFs, including failed writes and renames;
-it does not replace physical card testing or a full ARM build.
+The profile codec tests cover CRC, incompatible versions, field validation,
+sequence wrap, every truncated halfword write, changed band hashes and Profi
+isolation. The UI adapter uses emulated Flash pages and mocked FatFs calls, tests changed-only
+Apply/Plot saving, SD precedence, recovery, I/O fallback and MSC exclusion.
+Automatic mode changes do not write either store.

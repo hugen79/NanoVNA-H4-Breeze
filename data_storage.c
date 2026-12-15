@@ -22,6 +22,7 @@
 #include "hal.h"
 #include "nanovna.h"
 #include <string.h>
+#include <stddef.h>
 
 uint16_t lastsaveid = 0;
 #if SAVEAREA_MAX >= 8
@@ -29,10 +30,12 @@ uint16_t lastsaveid = 0;
 #endif
 
 #if defined(NANOVNA_F303)
-// New H4 flash layout: reject old slots 3..6 at the new slot 0..3 addresses.
+// New H4 flash layout: reject all old calibration layouts, without migration.
 // This tag affects only internal flash checksums, not the SD .cal format.
-#define CAL_FLASH_CHECKSUM_TAG 0x42344634u
-_Static_assert(SAVEAREA_MAX == 4 && SAVE_PROP_CONFIG_ADDR == 0x0802F800u,
+#define CAL_FLASH_CHECKSUM_TAG 0x42344633u
+_Static_assert(BREEZE_PROFILE_FLASH_ADDR == 0x08032800u && BREEZE_PROFILE_FLASH_SIZE == 0x1000u,
+               "H4 profile reservation must match linker");
+_Static_assert(SAVEAREA_MAX == 3 && SAVE_PROP_CONFIG_ADDR == 0x08033800u,
                "H4 calibration addresses must match STM32F303xC.ld");
 _Static_assert(SAVE_CONFIG_ADDR == 0x0803F800u && FLASH_TOTAL_SIZE == 256u*1024u,
                "H4 config/flash boundary mismatch");
@@ -69,7 +72,14 @@ int config_save(void) {
   config.checksum = checksum(&config, sizeof config - sizeof config.checksum);
 
   // write to flash
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+  config_t saved = config;
+  ui_native_config_for_save(&saved);
+  saved.checksum = checksum(&saved, sizeof saved - sizeof saved.checksum);
+  flash_program_half_word_buffer((uint16_t*)SAVE_CONFIG_ADDR, (uint16_t*)&saved, sizeof saved);
+#else
   flash_program_half_word_buffer((uint16_t*)SAVE_CONFIG_ADDR, (uint16_t*)&config, sizeof(config_t));
+#endif
   return 0;
 }
 
@@ -134,6 +144,103 @@ int caldata_recall(uint32_t id) {
   return 0;
 }
 
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+// Only the small header precedes the 16,040-byte coefficient array.
+// This scratch lives on the calling thread's stack, not in static SRAM/CCM.
+#define CAL_HEADER_BYTES offsetof(properties_t, _cal_data)
+_Static_assert(CAL_HEADER_BYTES <= 256, "Calibration header stack budget");
+
+static void copy_cal_header(const void *src) {
+  // src may be the header-only backup, so use byte offsets, not a fabricated
+  // pointer to a full properties_t object.
+#define COPY_CAL_FIELD(field) memcpy(&current_props.field, (const uint8_t *)src + offsetof(properties_t, field), sizeof(current_props.field))
+  COPY_CAL_FIELD(_cal_frequency0);
+  COPY_CAL_FIELD(_cal_frequency1);
+  COPY_CAL_FIELD(_cal_sweep_points);
+  COPY_CAL_FIELD(_cal_power);
+  COPY_CAL_FIELD(_cal_status);
+  COPY_CAL_FIELD(_cal_load_r);
+#undef COPY_CAL_FIELD
+}
+
+static bool cal_header_valid(const properties_t *p) {
+  return p->_cal_sweep_points >= 2 && p->_cal_sweep_points <= SWEEP_POINTS_MAX &&
+         p->_cal_frequency0 >= FREQUENCY_MIN && p->_cal_frequency0 <= p->_cal_frequency1 &&
+         p->_cal_frequency1 <= FREQUENCY_MAX;
+}
+
+static bool cal_matches_sweep(void) {
+  return current_props._power == current_props._cal_power &&
+         current_props._frequency0 >= current_props._cal_frequency0 &&
+         current_props._frequency1 <= current_props._cal_frequency1;
+}
+
+static bool cal_has_correction(uint16_t status) {
+  const uint16_t terms = CALSTAT_ES | CALSTAT_ER | CALSTAT_ET;
+  return (status & CALSTAT_APPLY) || (status & terms) == terms;
+}
+
+static void cal_update_interpolation(void) {
+  current_props._cal_status &= ~CALSTAT_INTERPOLATED;
+  if (current_props._frequency0 != current_props._cal_frequency0 ||
+      current_props._frequency1 != current_props._cal_frequency1 ||
+      current_props._sweep_points != current_props._cal_sweep_points)
+    current_props._cal_status |= CALSTAT_INTERPOLATED;
+}
+
+int caldata_save_only(uint32_t id) {
+  if (id >= SAVEAREA_MAX || !cal_header_valid(&current_props)) return -1;
+  const properties_t *old = get_properties(id);
+  uint8_t header[CAL_HEADER_BYTES];
+  memcpy(header, &current_props, sizeof header);
+  // Keep the entire native header (including reserved bytes), or use the
+  // actual firmware defaults for an empty slot. Coefficients stay in place.
+  uint16_t native_options = old ? old->_cal_status : 0;
+  if (old) memcpy(&current_props, old, sizeof header);
+  else {
+    memset(&current_props, 0, sizeof header);
+    load_default_properties(); // deliberately does not touch _cal_data
+  }
+  copy_cal_header(header);
+  // APPLY/ER are runtime preferences, not correction coefficients. Preserve
+  // the native ER option; never activate an incompatible replacement cal.
+  bool can_apply = cal_has_correction(current_props._cal_status);
+  current_props._cal_status &= ~(CALSTAT_APPLY | CALSTAT_ENHANCED_RESPONSE);
+  current_props._cal_status |= native_options & CALSTAT_ENHANCED_RESPONSE;
+  if (can_apply && cal_matches_sweep() && (native_options & CALSTAT_APPLY))
+    current_props._cal_status |= CALSTAT_APPLY;
+  cal_update_interpolation();
+  int result = caldata_save(id);
+  // The legacy driver has no error return; verify the new internal checksum
+  // before reporting a successful calibration save.
+  if (result == 0 && !get_properties(id)) {
+    lastsaveid = NO_SAVE_SLOT;
+    result = -1;
+  }
+  // Restore the active Breeze header, even though the saved slot differs.
+  // The slot checksum was computed by the original save routine.
+  memcpy(&current_props, header, sizeof header);
+  current_props.checksum = checksum(&current_props, sizeof current_props - sizeof current_props.checksum);
+  return result;
+}
+
+int caldata_recall_only(uint32_t id) {
+  const properties_t *src = get_properties(id);
+  if (!src || !cal_header_valid(src)) return 1;
+  uint16_t options = current_props._cal_status & CALSTAT_ENHANCED_RESPONSE;
+  copy_cal_header(src);
+  memcpy(current_props._cal_data, src->_cal_data, sizeof current_props._cal_data);
+  current_props._cal_status &= ~(CALSTAT_APPLY | CALSTAT_ENHANCED_RESPONSE);
+  current_props._cal_status |= options;
+  if (cal_has_correction(src->_cal_status) && cal_matches_sweep())
+    current_props._cal_status |= CALSTAT_APPLY;
+  cal_update_interpolation();
+  lastsaveid = id;
+  current_props.checksum = checksum(&current_props, sizeof current_props - sizeof current_props.checksum);
+  return 0;
+}
+#endif
+
 void clear_all_config_prop_data(void) {
   lastsaveid = NO_SAVE_SLOT;
   checksum_ok = 0;
@@ -141,3 +248,36 @@ void clear_all_config_prop_data(void) {
   flash_erase_pages(SAVE_PROP_CONFIG_ADDR, SAVE_FULL_AREA_SIZE);
 }
 
+
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+// Only erase the selected partition. Legacy clearconfig retains its meaning.
+// The caller reboots immediately so no stale RAM profile can be saved back.
+bool breeze_reset_storage(breeze_reset_scope_t scope) {
+  uint32_t addr, size;
+  switch (scope) {
+  case BREEZE_RESET_SETTINGS:
+    addr = SAVE_CONFIG_ADDR; size = SAVE_CONFIG_SIZE; break;
+  case BREEZE_RESET_CALIBRATION:
+    addr = SAVE_PROP_CONFIG_ADDR; size = SAVEAREA_MAX * SAVE_PROP_CONFIG_SIZE; break;
+  case BREEZE_RESET_PROFILES:
+    addr = BREEZE_PROFILE_FLASH_ADDR; size = BREEZE_PROFILE_FLASH_SIZE; break;
+  case BREEZE_RESET_FACTORY:
+    addr = BREEZE_PROFILE_FLASH_ADDR; size = BREEZE_PROFILE_FLASH_SIZE + SAVE_FULL_AREA_SIZE; break;
+  default: return false;
+  }
+  if (scope == BREEZE_RESET_CALIBRATION || scope == BREEZE_RESET_FACTORY) {
+    lastsaveid = NO_SAVE_SLOT;
+    checksum_ok = 0;
+  }
+  flash_erase_pages(addr, size);
+  // The legacy Flash driver has no status return. Verify the erased pages.
+  const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)addr;
+  for (uint32_t i = 0; i < size / sizeof(*p); ++i)
+    if (p[i] != UINT32_MAX) return false;
+#ifdef __USE_BACKUP__
+  if (scope == BREEZE_RESET_FACTORY)
+    for (unsigned i = 0; i < 5; ++i) set_backup_data32(i, 0);
+#endif
+  return true;
+}
+#endif

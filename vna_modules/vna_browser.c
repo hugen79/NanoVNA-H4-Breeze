@@ -28,12 +28,15 @@ static uint16_t browser_mode;
 enum {FILE_BUTTON_LEFT = 0, FILE_BUTTON_RIGHT, FILE_BUTTON_EXIT, FILE_BUTTON_DEL, FILE_BUTTON_FILE};
 
 #define SMALL_BUTTON_SIZE    FONT_STR_WIDTH(6)
+static unsigned browser_top(void) {
 #ifdef H4_GRID_MENU
-#define BROWSER_TOP 36
-#else
-#define BROWSER_TOP 0
+  if (!profi_active) return 36;
 #endif
-#define BROWSER_ROW_H ((LCD_HEIGHT-FILE_BOTTOM_HEIGHT-BROWSER_TOP)/FILES_ROWS)
+  return 0;
+}
+static unsigned browser_row_height(void) {
+  return (LCD_HEIGHT-FILE_BOTTOM_HEIGHT-browser_top())/FILES_ROWS;
+}
 // Button position on screen
 typedef struct  {
   uint16_t x;
@@ -48,7 +51,7 @@ static const browser_btn_t browser_btn[] = {
   [FILE_BUTTON_EXIT] = {LCD_WIDTH   - SMALL_BUTTON_SIZE, LCD_HEIGHT - FILE_BOTTOM_HEIGHT,                 SMALL_BUTTON_SIZE, FILE_BOTTOM_HEIGHT, (                SMALL_BUTTON_SIZE - FONT_WIDTH)/2}, // X exit
   [FILE_BUTTON_DEL]  = {         0  +                 0, LCD_HEIGHT - FILE_BOTTOM_HEIGHT,                 SMALL_BUTTON_SIZE, FILE_BOTTOM_HEIGHT, (              SMALL_BUTTON_SIZE - 3*FONT_WIDTH)/2}, // DEL
   // File button, only size and start position, must be idx = FILE_BUTTON_FILE
-  [FILE_BUTTON_FILE] = {                              0,                     BROWSER_TOP,           LCD_WIDTH/FILES_COLUMNS, BROWSER_ROW_H,                                   FONT_WIDTH/2 + 3},
+  [FILE_BUTTON_FILE] = {                              0,                     0,                     LCD_WIDTH/FILES_COLUMNS, 0,                                   FONT_WIDTH/2 + 3},
 };
 
 static void browser_get_button_pos(int idx, browser_btn_t *b) {
@@ -62,7 +65,9 @@ static void browser_get_button_pos(int idx, browser_btn_t *b) {
   b->h = browser_btn[n].h;
   b->ofs = browser_btn[n].ofs;
 #endif
-  if (idx > FILE_BUTTON_FILE) { // for file buttons use multiplier from start offset
+  if (idx >= FILE_BUTTON_FILE) { // for file buttons use active UI geometry
+    b->y=browser_top();
+    b->h=browser_row_height();
     idx-= FILE_BUTTON_FILE;
     b->x+= b->w * (idx / FILES_ROWS);
     b->y+= b->h * (idx % FILES_ROWS);
@@ -186,7 +191,7 @@ static void browser_draw_page(int page) {
   }
   // Draw Browser UI
 #ifdef H4_GRID_MENU
-  breeze_header_begin("Files / microSD",BROWSER_TOP);
+  if (!profi_active) breeze_header_begin("Files / microSD",browser_top());
 #endif
   int cnt = 0;
   uint16_t start_file = (page - 1) * FILES_PER_PAGE;
@@ -220,7 +225,8 @@ static void browser_draw_page(int page) {
     lcd_fill(btn.x, btn.y, btn.w, btn.h);
     cnt++;
   }
-  lcd_fill(0, BROWSER_TOP+BROWSER_ROW_H*FILES_ROWS, LCD_WIDTH, LCD_HEIGHT-BROWSER_TOP-BROWSER_ROW_H*FILES_ROWS);
+  unsigned end=browser_top()+browser_row_height()*FILES_ROWS;
+  lcd_fill(0,end,LCD_WIDTH,LCD_HEIGHT-end);
 
   browser_draw_buttons();
   lcd_printf((LCD_WIDTH - FONT_STR_WIDTH(6)) / 2, LCD_HEIGHT - (FILE_BOTTOM_HEIGHT + FONT_STR_HEIGHT) / 2, "- %u | %u -", page, page_count);

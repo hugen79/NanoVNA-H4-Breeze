@@ -3,32 +3,38 @@
 #include <string.h>
 #pragma GCC optimize ("Os")
 const h4_band_t h4_default_bands[] = {
-  {100000u, 900000000u, "100k to 900M", false},
-  {100000u, 1500000000u, "100k to 1.5G", false},
-  {520000u, 1605000u, "AM", true},
-  {1800000u, 2000000u, "160m", true},
+  {520000u, 1605000u, "AM", false},
+  {1810000u, 2000000u, "160m", true},
   {3500000u, 3800000u, "80m", true},
-  {5250000u, 5450000u, "60m", true},
+  {5351500u, 5356500u, "60m", true},
   {7000000u, 7200000u, "40m", true},
   {10100000u, 10150000u, "30m", true},
   {14000000u, 14350000u, "20m", true},
   {18068000u, 18168000u, "17m", true},
   {21000000u, 21450000u, "15m", true},
   {24890000u, 24990000u, "12m", true},
-  {26965000u, 27405000u, "CB CEPT", false},
+  {26965000u, 27405000u, "CB CEPT", true},
   {27601250u, 27991250u, "CB UK", false},
   {28000000u, 29700000u, "10m", true},
-  {50000000u, 52000000u, "6m", true},
-  {70000000u, 70500000u, "4m", true},
+  {50000000u, 54000000u, "6m", true},
+  {70000000u, 70500000u, "4m", false},
   {88000000u, 108000000u, "FM", false},
   {118000000u, 136000000u, "Air", false},
-  {144000000u, 146000000u, "2m", true},
+  {144000000u, 146000000u, "2m ITU-1", true},
+  {144000000u, 148000000u, "2m ITU-2", false},
   {430000000u, 440000000u, "70cm", true},
   {433075000u, 434775000u, "LPD 433", false},
-  {446006250u, 446193750u, "PMR 446", false},
-  {1240000000u, 1300000000u, "23cm", true},
+  {1240000000u, 1300000000u, "23cm", false},
 };
 const unsigned h4_default_band_count = sizeof(h4_default_bands)/sizeof(h4_default_bands[0]);
+bool h4_band_header(const char *line) {
+  // The version marker is mandatory. Accept CRLF and an optional UTF-8 BOM.
+  if ((unsigned char)line[0]==0xef && (unsigned char)line[1]==0xbb &&
+      (unsigned char)line[2]==0xbf) line+=3;
+  const unsigned n=sizeof(H4_BAND_HEADER)-1;
+  return !strncmp(line,H4_BAND_HEADER,n) &&
+         (!line[n] || (line[n]=='\r' && !line[n+1]));
+}
 static const char *spaces(const char *p) {
   while (*p==' ' || *p=='\t' || *p=='\r') ++p;
   return p;

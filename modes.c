@@ -6,9 +6,14 @@
 #define H4_MODE_CCM
 #endif
 H4_MODE_CCM uint8_t h4_swr_settings[2];
-static H4_MODE_CCM h4_mode_range ranges[H4_GROUP_COUNT];
+static H4_MODE_CCM h4_mode_range ranges[H4_MODE_COUNT];
 static H4_MODE_CCM h4_mode_view views[H4_MODE_COUNT];
 
+void h4_mode_defaults(h4_mode_range *r) {
+  *r=(h4_mode_range){.power=H4_PROFILE_POWER_AUTO,.cal_slot=H4_PROFILE_NO_CAL,
+    .vf=70,.manual=true,.per_band=true,.running=true,.portz=50.0f,
+    .load_r=50.0f,.measure_r=50.0f};
+}
 h4_mode_group h4_mode_group_for(h4_mode_id id) {
   switch (id) {
     case H4_MODE_RESPONSE: return H4_GROUP_RESPONSE;
@@ -27,13 +32,13 @@ unsigned h4_mode_default_expansion(h4_mode_id id) {
   }
 }
 h4_mode_range *h4_mode_range_for(h4_mode_id id) {
-  return (unsigned)id<H4_MODE_COUNT ? &ranges[h4_mode_group_for(id)] : 0;
+  return (unsigned)id<H4_MODE_COUNT ? &ranges[id] : 0;
 }
 h4_mode_view *h4_mode_view_for(h4_mode_id id) {
   return (unsigned)id<H4_MODE_COUNT ? &views[id] : 0;
 }
 void h4_modes_forget_bands(void) {
-  for (unsigned i=0;i<H4_GROUP_COUNT;++i) {
+  for (unsigned i=0;i<H4_MODE_COUNT;++i) {
     ranges[i].mask=0;
     ranges[i].manual=true;
   }

@@ -7,6 +7,8 @@
 #define H4_BAND_NAME 16u
 #define H4_BAND_EXP_MAX 1000u
 #define H4_BAND_LINE 80u
+#define H4_BAND_HEADER "# Breeze bands v1"
+bool h4_band_header(const char *line);
 
 typedef struct {
   uint32_t start, stop;

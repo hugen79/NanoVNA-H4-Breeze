@@ -11,7 +11,7 @@ def part(s, a, b):
     return s[start:s.index(b, start)]
 chunks = [part(ui, '#define H4_TILE_CACHE_MAX', '\n#endif\nstatic int8_t'),
           part(ui, 'static const uint8_t tune_scales[]', '\nstatic UI_FUNCTION'),
-          part(ui, '#define GRID_BG ', '\nstatic const uint8_t grid_icons'),
+          part(ui, '#define GRID_BG ', '\nstatic bool menu_is_grid'),
           part(ui, 'static void grid_fill(', '// Shared H4 status header:'),
           fmt[fmt.index('// Enable [flags]'):],
           part(plot, 'static float linear(', '\n//***'),
@@ -29,3 +29,26 @@ band = [part(ui, 'static H4_UI_CCM_ZERO h4_band_t band_sd', '// Use the original
 Path(sys.argv[1]).with_name('band_shared.inc').write_text('\n'.join(band))
 
 Path(sys.argv[1]).with_name('header_shared.inc').write_text(part(ui, '// Shared H4 status header:', '// End shared H4 status header.'))
+
+# Compile the actual launcher/native transitions with a small UI hardware stub.
+navigation = [part(ui, 'static UI_FUNCTION_CALLBACK(menu_settings_open_cb)', '// UI-only limits'),
+              part(ui, 'static const menuitem_t menu_profi_cal[]={', '\n#endif\n\nconst menuitem_t menu_top'),
+              part(ui, 'const menuitem_t menu_top[] = {', '\n#ifdef H4_GRID_MENU\nstatic bool band_back_apply'),
+              part(ui, 'static int current_menu_get_count(void) {', '\n/*\nstatic void\nmenu_move_top'),
+              part(ui, '#ifdef H4_GRID_MENU\nstatic bool launcher_available(int i) {', '\n//===='),
+              part(ui, 'typedef struct {int x,y,w,h;} grid_rect_t;', 'static bool launcher_active'),
+              part(ui, 'static int grid_hit_test(int x, int y) {', '\n// UI 0.2:'),
+              part(ui, 'static void breeze_show_launcher(void) {', '\n#endif'),
+              part(ui, 'static void ui_mode_menu(void) {', 'static void ui_menu_lever'),
+              part(ui, 'static void ui_mode_normal(void) {', '#define MARKER_SPEEDUP')]
+Path(sys.argv[1]).with_name('navigation_shared.inc').write_text('\n'.join(navigation))
+
+# Exercise actual plot-cache ownership, public access guards and redraw dispatch.
+cache = [part(plot, '// Trace data cache, for faster redraw cells', '\n#if 1'),
+         part(plot, '#if STORED_TRACES > 0\nstatic uint8_t enabled_store_trace', '\n//*******'),
+         part(plot, 'void request_to_draw_marker(uint16_t mk_idx)', '// Calculate marker area size'),
+         part(plot, 'static bool _greater(', '\n//*******'),
+         part(plot, 'static void plot_into_index(void) {', '\n//*******'),
+         part(plot, 'void redraw_marker(int8_t marker)', 'static void draw_frequencies(void)'),
+         part(plot, 'void draw_all(void) {', '\n//*******')]
+Path(sys.argv[1]).with_name('cache_shared.inc').write_text('\n'.join(cache))

@@ -45,6 +45,7 @@ typedef struct { const struct mock_vmt *vmt; } BaseSequentialStream;
 #define streamPut(s,c) ((s)->vmt->put((s),(c)))
 typedef int menuitem_t;
 static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, advanced[]={5}, menu_swr[]={6};
+static const menuitem_t menu_reset_settings[]={7},menu_reset_cal[]={8},menu_reset_profiles[]={9},menu_reset_factory[]={10};
 static menuitem_t band_picker[]={4};
 static const menuitem_t *menu_stack[1]={menu_band_range};
 static int menu_current_level;

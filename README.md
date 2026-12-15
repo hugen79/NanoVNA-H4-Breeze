@@ -9,6 +9,20 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 ![](doc/NanoVNA-H-2.jpg)
 
 
+## Breeze 0.5.2 (NanoVNA-H4, development)
+
+- Measurements launcher, global Settings and original NanoVNA Profi mode.
+- Independent Antenna SWR and Multi Band SWR profiles on microSD, with internal Flash A/B fallback; Profi
+  starts from native Flash/RTC state. Shared C0-C2 calibration slots and
+  401-point limit. Unfinished modes disabled.
+- 202 KiB firmware partition; 4 KiB for A/B Flash profile storage.
+  Recalibrate C0-C2; previous internal calibration layouts are not migrated.
+- Reuse the 8,020-byte native coordinate cache for specialized Breeze displays.
+- [Hybrid profile storage](doc/Breeze-mode-storage.md): automatic changed-only Apply/Plot saves;
+  save new calibrations to a slot before switching modes. No old profile migration.
+- [Versioned band table](doc/bands.ini): 22 defaults, 14 quick entries.
+  Missing or incompatible bands.ini is recreated; valid custom tables are retained.
+
 ## Breeze 0.5.0 (NanoVNA-H4)
 
 - Antenna Tune: large Atkinson SWR readout, manual M1 and automatic minimum M2,

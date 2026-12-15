@@ -175,7 +175,8 @@ void initI2S(void *buffer, uint16_t count);
 
 #define FLASH_PAGESIZE 0x800
 
-#define SAVEAREA_MAX 4 // H4: four 16 KiB slots; 190 KiB for firmware
+#define SAVEAREA_MAX 3 // H4: three 16 KiB slots; 202 KiB firmware
+#define BREEZE_PROFILE_FLASH_SIZE (2 * FLASH_PAGESIZE)
 
 // Depend from config_t size, should be aligned by FLASH_PAGESIZE
 #define SAVE_CONFIG_SIZE        0x00000800
@@ -203,6 +204,9 @@ void initI2S(void *buffer, uint16_t count);
 #define SAVE_CONFIG_ADDR        (FLASH_START_ADDRESS + FLASH_TOTAL_SIZE - SAVE_CONFIG_SIZE)
 // Properties save area before config
 #define SAVE_PROP_CONFIG_ADDR   (FLASH_START_ADDRESS + FLASH_TOTAL_SIZE - SAVE_FULL_AREA_SIZE)
+#if defined(NANOVNA_F303)
+#define BREEZE_PROFILE_FLASH_ADDR (SAVE_PROP_CONFIG_ADDR - BREEZE_PROFILE_FLASH_SIZE)
+#endif
 
 // Erase settings on page
 void flash_erase_pages(uint32_t page_address, uint32_t size);

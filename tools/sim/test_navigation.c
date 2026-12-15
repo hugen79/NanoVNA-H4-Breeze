@@ -1,0 +1,97 @@
+/* Host test of actual ui.c navigation logic; no emulated native renderer. */
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include "modes.h"
+#define H4_GRID_MENU 1
+#define __SD_FILE_BROWSER__ 1
+#define S_LARROW "<"
+#define SWEEP_ONCE 2
+#define AREA_WIDTH_NORMAL 480
+#define AREA_HEIGHT_NORMAL 320
+#define MENU_BUTTON_WIDTH 100
+#define MENU_BUTTON_MIN 8
+#define MENU_BUTTON_MAX 16
+#define MENU_BUTTON_HEIGHT(n) (320/(n))
+#define REDRAW_ALL 1
+#define REDRAW_PLOT 2
+#define UI_FUNCTION_CALLBACK(name) void name(uint16_t data)
+enum { UI_NORMAL, UI_MENU, UI_KEYPAD, UI_BROWSER, UI_TUNE, UI_MULTI };
+enum { MT_NEXT, MT_SUBMENU, MT_CALLBACK, MT_ADV_CALLBACK };
+typedef struct { uint8_t type, data; const char *label; const void *reference; } menuitem_t;
+typedef void (*menuaction_cb_t)(uint16_t);
+typedef void (*menuaction_acb_t)(uint16_t, void *);
+#define STUB_MENU(n) static const menuitem_t n[]={{MT_CALLBACK,0,"stub",NULL},{MT_NEXT,0,NULL,NULL}}
+STUB_MENU(menu_config); STUB_MENU(menu_calop); STUB_MENU(menu_save);
+STUB_MENU(menu_recall); STUB_MENU(menu_display); STUB_MENU(menu_marker);
+STUB_MENU(menu_stimulus); STUB_MENU(menu_sdcard); STUB_MENU(menu_back);
+STUB_MENU(menu_mode_analysis); STUB_MENU(menu_mode_cable);
+#define STUB_CB(n) static void n(uint16_t d){(void)d;}
+#define STUB_ACB(n) static void n(uint16_t d,void *b){(void)d;(void)b;}
+STUB_CB(menu_mode_open_cb) STUB_CB(menu_measure_cb) STUB_CB(menu_cal_reset_cb)
+STUB_ACB(menu_power_sel_acb) STUB_ACB(menu_cal_range_acb) STUB_ACB(menu_cal_apply_acb)
+STUB_ACB(menu_cal_enh_acb) STUB_ACB(menu_pause_acb)
+static bool profi_active,settings_session,band_applied,grid_menu_visible;
+static uint8_t ui_mode, menu_current_level, sweep_mode;
+static int8_t selection;
+static uint16_t menu_button_height;
+static h4_mode_id mode_active=H4_MODE_NONE,mode_last_breeze=H4_MODE_NONE;
+static int area_w,area_h,draws,saves,disk_saves;
+static unsigned redraw;
+static bool native_owned=true;
+static void plot_cache_set_native(bool native){native_owned=native;}
+static bool mode_available(h4_mode_id id){return id==H4_MODE_SWR||id==H4_MODE_MULTI;}
+static bool mode_apply(h4_mode_id id){mode_active=id;band_applied=id!=H4_MODE_PROFI;return true;}
+static void mode_save(void){++saves;}
+static void mode_disk_save(bool force){(void)force;++saves;++disk_saves;}
+static void menu_draw(uint32_t mask){(void)mask;++draws;if(!profi_active)grid_menu_visible=true;}
+static void menu_invalidate_display(void){}
+static void set_area_size(int w,int h){area_w=w;area_h=h;}
+static void tune_restore_range(void){}
+static void multi_leave(void){}
+static void request_to_redraw(unsigned mask){redraw|=mask;}
+static void request_to_draw_cells_behind_menu(void){}
+static void ui_mode_normal(void);
+static void breeze_show_launcher(void);
+static void menu_push_submenu(const menuitem_t *);
+static void menu_set_submenu(const menuitem_t *);
+static const menuitem_t menu_profi[];
+#include "navigation_shared.inc"
+int main(void){
+  breeze_show_launcher();
+  assert(ui_mode==UI_MENU && !profi_active && menu_stack[0]==menu_top && area_w==0);
+  assert(current_menu_get_count()==8 && !native_owned && selection==1);
+  for(int i=0;i<6;i++) if(i!=1 && i!=3) {
+    int old=draws;menu_invoke(i);
+    assert(!native_owned && menu_current_level==0 && draws==old);
+  }
+  assert(!strcmp(menu_top[6].label,"Settings") && !strcmp(menu_top[7].label,"Profi"));
+  for(int i=0;i<8;i++){
+    grid_rect_t r=grid_rect(i);
+    assert(r.x>=0 && r.y>=36 && r.x+r.w<=480 && r.y+r.h<=320);
+    assert(grid_hit_test(r.x,r.y)==i && grid_hit_test(r.x+r.w-1,r.y+r.h-1)==i);
+  }
+  assert(grid_hit_test(240,290)==-1 && grid_hit_test(20,290)==6 && grid_hit_test(450,290)==7);
+  menu_invoke(6);assert(settings_session && menu_current_level==1 && menu_stack[1]==menu_config);
+  menu_move_back(true);assert(ui_mode==UI_MENU && !settings_session && menu_current_level==0);
+  menu_invoke(6);ui_mode_normal();assert(ui_mode==UI_MENU && !settings_session && menu_current_level==0);
+  mode_active=H4_MODE_SWR;band_applied=true;int old=draws;
+  menu_invoke(7);assert(profi_active && ui_mode==UI_NORMAL && menu_stack[0]==menu_profi);
+  assert(native_owned);
+  assert(draws==old && area_w==AREA_WIDTH_NORMAL && mode_active==H4_MODE_PROFI && !band_applied);
+  assert(saves==1 && disk_saves==1 && (sweep_mode&SWEEP_ONCE) && (redraw&REDRAW_PLOT));
+  ui_mode_menu();assert(ui_mode==UI_MENU && area_w==AREA_WIDTH_NORMAL-MENU_BUTTON_WIDTH && current_menu_get_count()==9);
+  assert(menu_profi[3].reference==menu_profi_cal && menu_profi[4].reference==menu_recall);
+  for(int i=0;i<9;i++)assert(strcmp(menu_profi[i].label,"CONFIG"));
+  menu_invoke(0);assert(menu_current_level==1 && menu_stack[1]==menu_display);
+  ui_mode_normal();assert(profi_active && ui_mode==UI_NORMAL && disk_saves==1);
+  ui_mode_menu();assert(menu_current_level==1 && menu_stack[1]==menu_display);
+  menu_move_back(false);menu_invoke(7);assert(!profi_active && ui_mode==UI_MENU && menu_stack[0]==menu_top && area_w==0);
+  assert(menu_current_level==0 && !settings_session && disk_saves==1 && saves==2 && !native_owned && mode_active==H4_MODE_SWR);
+  menu_invoke(7);ui_mode_menu();menu_invoke(7);assert(!profi_active && ui_mode==UI_MENU && menu_stack[0]==menu_top);
+  puts("Measurements / Settings / Profi transitions, disabled modes and cache ownership: PASS");
+  return 0;
+}

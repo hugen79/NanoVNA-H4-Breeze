@@ -1,6 +1,75 @@
 # Breeze changelog
 
-## 0.5.1 (development)
+## 0.5.2 (development)
+
+- Boot directly to Measurements; retain the six existing measurement groups.
+- Settings opens the existing system settings; no global Calibration or Advanced tile.
+- Profi restores native graph, sidebar menus, keypad and SD browser; Back replaces CONFIG.
+- Save/Recall use three calibration slots C0-C2 and 401-point limit.
+- Save the active Breeze profile before entering Profi; native changes do not replace it.
+- USB disconnect returns to Measurements or the native graph according to the active UI.
+- Temporarily disable the four unfinished Breeze measurement groups; retain
+  their launcher tiles and profiles. Native functions remain available in Profi.
+- Guard the native coordinate cache: only Profi may read or rebuild it.
+  Leaving Profi invalidates Stored Trace; re-entry rebuilds the native cache.
+- Overlay Antenna Tune and Multi Band SWR state on the existing 8,020-byte
+  native cache in SRAM; both SWR states coexist during band detail. Clear the
+  shared workspace on owner changes, preserve it for same-owner calls, and
+  guard SWR cleanup in Profi. No separate SWR state allocation in CCM.
+- Independent profiles for Antenna SWR, Multi Band SWR and Profi: range,
+  points, bandwidth, power, correction options, smoothing, SWR scale/limit,
+  pause, traces and markers. Keep system settings and C0-C2 slots shared.
+- Profile format 3 with backward reading of versions 1/2, isolated per-mode
+  RAM state and transactional microSD persistence. Restore calibration from
+  the referenced saved slot only; unsaved coefficients are not carried
+  between modes. No change to acquisition code.
+- 0022: native boot state from original CONFIG/C0/RTC is authoritative for
+  Profi. SD records cannot replace it; Profi does not trigger SD writes,
+  and new v3 writes contain an empty reserved Profi record. RTC writes
+  of measurement data occur only in Profi, including explicit capture on leaving it. CONFIG
+  saves preserve native measurement options and sync only global RTC fields.
+- Three calibration slots (new checksum tag; no migration); reserve two
+  2 KiB profile pages and enforce a 202 KiB firmware partition. The pages
+  are not used until the Flash profile storage patch.
+
+- 0023: Breeze internal Save/Recall copy calibration only; preserve the
+  native slot's sweep, traces, markers and options. Empty slots get native
+  defaults. Native Save/Recall and the physical slot format are unchanged.
+  Console Save/Recall follow the active UI; Breeze labels show calibration
+  endpoints. No extra full properties buffer or static RAM allocation.
+
+- 0024: replace SD profile storage and all legacy text profile readers with
+  versioned internal Flash A/B records (1720 bytes per record). Explicit Save
+  profiles only; mode transitions capture RAM state without erasing Flash.
+  CRC-32, readback verification and previous-page fallback. No migration of
+  modes.ini or native Profi settings. Independent calibration slots and CONFIG
+  remain unchanged.
+
+- 0025: separate confirmed resets for CONFIG, C0-C2, Breeze A/B profiles,
+  and all internal settings. Factory reset also clears RTC measurement backup
+  registers; SD and calendar stay untouched. Readback check and immediate
+  restart avoid resaving stale RAM settings. Original console clearconfig
+  retains its existing semantics.
+
+- 0026: use the supplied 22-band defaults (14 quick entries). Version the
+  bands.ini service file; create missing files and replace incompatible or
+  malformed files, without migration. Keep existing files on read errors.
+  Old SD profile decoders were removed in 0024; current Flash validation
+  remains. No user measurement files are touched.
+
+- 0027: persist changed Breeze profiles automatically on valid Band Apply
+  or SWR Plot, before temporary scans. Remove the manual Mode profiles
+  screen. Unchanged settings, navigation and SWR marker positions do not
+  trigger Flash writes. A/B format and memory allocation remain unchanged.
+
+- 0028: use a versioned binary profiles.bin on SD in preference to Flash A/B.
+  Seed missing/incompatible/corrupt files from Flash or defaults, without
+  migration. Changed Apply/Plot saves to SD or falls back to Flash on error;
+  successful SD writes never mirror to Flash. Check SD readback, do not delete
+  unreadable files, exclude access during USB MSC. Reset profiles and Factory
+  reset also remove the SD profile file. Reuse existing SPI and CCM buffers.
+
+## 0.5.1
 
 - Multi Band SWR: independent cyclic sweeps of selected nominal bands,
   compact minima, five fixed quality segments, HIGH at SWR >= 5.0.

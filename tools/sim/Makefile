@@ -9,9 +9,9 @@ headless: $(BUILD)/breeze_headless
 $(BUILD)/shared.inc: extract.py $(ROOT)/ui.c $(ROOT)/plot.c $(ROOT)/chprintf.c
 	mkdir -p $(BUILD)
 	python3 extract.py $(BUILD)/shared.inc
-$(BUILD)/band_shared.inc $(BUILD)/header_shared.inc: $(BUILD)/shared.inc
+$(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(BUILD)/navigation_shared.inc $(BUILD)/cache_shared.inc: $(BUILD)/shared.inc
 	test -f $@ || python3 extract.py $(BUILD)/shared.inc
-DEPS := breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/antenna_tune.inc $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c
+DEPS := breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/antenna_tune.inc $(ROOT)/breeze_plot_memory.h $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c
 $(BUILD)/breeze_sim: $(DEPS)
 	$(CC) $(CFLAGS) $(COMMON) $$(pkg-config --cflags sdl2) breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c -o $@ $$(pkg-config --libs sdl2) -lm
 $(BUILD)/breeze_headless: $(DEPS)
@@ -19,8 +19,25 @@ $(BUILD)/breeze_headless: $(DEPS)
 $(BUILD)/test_rf: test_rf.c sim_rf.c sim_rf.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(COMMON) test_rf.c sim_rf.c -o $@ -lm
-test: headless $(BUILD)/test_rf
+$(BUILD)/test_navigation: test_navigation.c $(BUILD)/navigation_shared.inc
+	$(CC) $(CFLAGS) $(COMMON) test_navigation.c -o $@
+$(BUILD)/test_cache: test_cache.c $(BUILD)/cache_shared.inc $(ROOT)/breeze_plot_memory.h
+	$(CC) $(CFLAGS) $(COMMON) test_cache.c -o $@
+$(BUILD)/test_profiles: $(ROOT)/tests/test_mode_store.c $(ROOT)/mode_store.c $(ROOT)/mode_store.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/bands.c $(ROOT)/bands.h
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(COMMON) $(ROOT)/tests/test_mode_store.c $(ROOT)/mode_store.c $(ROOT)/modes.c $(ROOT)/bands.c -o $@
+$(BUILD)/test_bands: $(ROOT)/tests/test_bands.c $(ROOT)/bands.c $(ROOT)/bands.h
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(COMMON) $(ROOT)/tests/test_bands.c $(ROOT)/bands.c -o $@
+test: $(BUILD)/test_bands headless $(BUILD)/test_rf $(BUILD)/test_navigation $(BUILD)/test_cache $(BUILD)/test_profiles
 	$(BUILD)/breeze_headless --selftest
 	$(BUILD)/test_rf
+	$(BUILD)/test_navigation
+	$(BUILD)/test_cache
+	$(BUILD)/test_profiles
+	$(BUILD)/test_bands $(ROOT)/doc/bands.ini
+	python3 $(ROOT)/tests/test_band_storage_host.py
+	python3 $(ROOT)/tests/test_band_controls_host.py
+	python3 $(ROOT)/tests/test_modes_host.py
 clean:
 	rm -rf $(BUILD)

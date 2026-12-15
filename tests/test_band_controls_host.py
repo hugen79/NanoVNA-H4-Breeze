@@ -68,7 +68,7 @@ static void expect(uint32_t a,uint32_t b){
 int main(void){
  band_table=h4_default_bands;band_count=h4_default_band_count;
  band_build_picker();assert(has("Clean")&&!has("All bands")&&has("Next page"));
- menu_band_item_acb(6,NULL);menu_band_item_acb(7,NULL);menu_band_item_acb(8,NULL);assert(band_selected_count()>0);
+ menu_band_item_acb(4,NULL);menu_band_item_acb(5,NULL);menu_band_item_acb(6,NULL);assert(band_selected_count()>0);
  expect(4900000,18655000);assert(!band_manual);
  button_t start={0},stop={0};
  input_band_range(KM_BAND_START,&start);input_band_range(KM_BAND_STOP,&stop);
@@ -86,7 +86,7 @@ int main(void){
  click("Next page");assert(has("Quick bands"));click("Quick bands");assert(band_quick&&band_page==0);
  band_count=3;band_build_picker();assert(has("Clean")&&has("Next page"));
  click("Next page");assert(has("All bands"));click("All bands");assert(!band_quick&&band_page==0);
- band_count=h4_default_band_count;band_mask=0;band_expansion=30;menu_band_item_acb(8,NULL);assert(band_selected_count()==1);
+ band_count=h4_default_band_count;band_mask=0;band_expansion=30;menu_band_item_acb(6,NULL);assert(band_selected_count()==1);
  expect(9800000,18655000);
  strcpy(kp_buf,"0");input_band_range(KM_BAND_EXPANSION,NULL);expect(14000000,14350000);
  strcpy(kp_buf,"30");input_band_range(KM_BAND_EXPANSION,NULL);expect(9800000,18655000);
@@ -96,7 +96,7 @@ int main(void){
 }
 '''
 launcher=part('const menuitem_t menu_top[] = {','#define MENU_STACK_DEPTH_MAX')
-assert '{MT_CALLBACK,0,"Back",menu_grid_exit_cb}' in launcher
+assert '{MT_CALLBACK,0,"Profi",menu_profi_open_cb}' in launcher
 assert '{MT_SUBMENU,0,"Settings",menu_config}' not in launcher
 assert 'SUB_PLOT_' not in s and 'sub_has_plot' not in s
 fmt=(root/'chprintf.c').read_text()

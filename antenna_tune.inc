@@ -11,16 +11,10 @@
 #include "icons_marker.c"
 #include <stdlib.h>
 
-static H4_UI_CCM_ZERO struct {
-  float value[SWEEP_POINTS_MAX]; // zero is invalid, never a real SWR
-  uint8_t y[SWEEP_POINTS_MAX];
-  uint32_t start,stop,base_start,base_stop;
-  uint8_t zoom;
-  bool zoom_change;
-  int n,best,band;
-  int graph_target,graph_best;
-  bool fresh,ready,dirty;
-} at;
+#include "breeze_plot_memory.h"
+// Only access these views when the Breeze UI owns the shared plot memory.
+#define at (breeze_plot_memory.swr.tune)
+#define mb (breeze_plot_memory.swr.multi)
 
 // Only compact per-band results; the native measured[] buffer is reused.
 // A zero frequency is never valid, 0 SWR means no valid sample, 500 = HIGH.
@@ -28,13 +22,6 @@ static H4_UI_CCM_ZERO struct {
 #define MB_ROWS 6
 #define MB_SCAN_BG RGB565(32,75,112)
 #define MB_SELECT RGB565(255,255,0)
-static H4_UI_CCM_ZERO struct {
-  struct { uint32_t frequency; uint16_t swr; } result[H4_BAND_MAX];
-  h4_range_t original;
-  uint32_t mask,dirty;
-  uint8_t list[H4_BAND_MAX], count, scan, selected, top;
-  bool active,detail,manual,full,discard;
-} mb;
 static void multi_start(uint32_t mask);
 static void multi_resume(void);
 static void multi_leave(void);
@@ -56,7 +43,7 @@ static void tune_move(int i) {
 }
 // Zoom is temporary: keep the original band range and marker frequency.
 static void tune_restore_range(void) {
-  if (at.zoom<=1) return;
+  if (!plot_cache_breeze_owned() || at.zoom<=1) return;
   uint32_t f=getFrequency(markers[0].index);
   set_sweep_range(at.base_start,at.base_stop);
   tune_move(tune_nearest(f));
@@ -82,6 +69,7 @@ static void tune_zoom(void) {
   sweep_mode|=SWEEP_ONCE;
 }
 static void tune_open_single(void) {
+  plot_cache_set_native(false);
   at.zoom=1;
   at.zoom_change=false;
   at.base_start=getFrequency(0);
@@ -740,6 +728,7 @@ static void multi_set_range(void) {
   sweep_mode|=SWEEP_ONCE;
 }
 static void multi_start(uint32_t mask) {
+  plot_cache_set_native(false);
   memset(&mb,0,sizeof(mb));
   mb.mask=mask;
   mb.original=(h4_range_t){get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP)};
@@ -755,7 +744,7 @@ static void multi_start(uint32_t mask) {
   multi_background();
 }
 static void multi_leave(void) {
-  if (!mb.active) return;
+  if (!plot_cache_breeze_owned() || !mb.active) return;
   if (mb.detail) tune_restore_range();
   mb.active=mb.detail=false;
   set_sweep_range(mb.original.start,mb.original.stop);

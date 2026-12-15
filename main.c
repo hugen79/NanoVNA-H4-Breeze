@@ -942,7 +942,7 @@ static const marker_t def_markers[MARKERS_MAX] = {
 };
 
 // Load propeties default settings
-static void load_default_properties(void) {
+void load_default_properties(void) {
 //Magic add on caldata_save
   current_props.magic             = PROPERTIES_MAGIC;
   current_props._frequency0       =     50000;    // start =  50kHz
@@ -1012,6 +1012,18 @@ void update_backup_data(void) {
   set_backup_data32(3, var_freq);
   set_backup_data32(4, config._vna_mode);
 }
+
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+// Save global settings explicitly without writing native sweep parameters.
+void update_backup_global_data(uint16_t measurement_mask) {
+  backup_0 bk = {.v = get_backup_data32(0)};
+  if (!bk.v) return;
+  bk.brightness = config._brightness;
+  set_backup_data32(0, bk.v);
+  uint32_t flags = get_backup_data32(4);
+  set_backup_data32(4, (flags & measurement_mask) | (config._vna_mode & ~measurement_mask));
+}
+#endif
 
 static void load_settings(void) {
   load_default_properties();                                     // Load default settings
@@ -1568,6 +1580,18 @@ update_frequencies(void)
   RESET_SWEEP;
 }
 
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+int load_calibration_only(uint32_t id) {
+  int r = caldata_recall_only(id);
+  if (r == 0) {
+    RESET_SWEEP;
+    sweep_mode |= SWEEP_ONCE;
+    request_to_redraw(REDRAW_CAL_STATUS | REDRAW_PLOT);
+  }
+  return r;
+}
+#endif
+
 void
 set_sweep_frequency(uint16_t type, freq_t freq)
 {
@@ -2113,7 +2137,12 @@ VNA_SHELL_FUNCTION(cmd_save)
 {
   uint32_t id;
   if (argc == 1 && (id = my_atoui(argv[0])) < SAVEAREA_MAX) {
-    caldata_save(id);
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+    int r = ui_native_calibration_mode() ? caldata_save(id) : caldata_save_only(id);
+#else
+    int r = caldata_save(id);
+#endif
+    if (r) shell_printf("Err, save failed" VNA_SHELL_NEWLINE_STR);
     request_to_redraw(REDRAW_CAL_STATUS);
     return;
   }
@@ -2124,8 +2153,12 @@ VNA_SHELL_FUNCTION(cmd_recall)
 {
   uint32_t id;
   if (argc == 1 && (id = my_atoui(argv[0])) < SAVEAREA_MAX) {
-    if (load_properties(id))  // Check for success
-      shell_printf("Err, default load" VNA_SHELL_NEWLINE_STR);
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+    int r = ui_native_calibration_mode() ? load_properties(id) : load_calibration_only(id);
+#else
+    int r = load_properties(id);
+#endif
+    if (r) shell_printf("Err, recall failed" VNA_SHELL_NEWLINE_STR);
     return;
   }
   shell_printf("usage: %s 0..%d" VNA_SHELL_NEWLINE_STR, "recall", SAVEAREA_MAX-1);
@@ -3007,8 +3040,16 @@ static const VNAShellCommand commands[] =
     {"msg"         , cmd_msg         , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_LOAD},
 #endif
     {"cal"         , cmd_cal         , CMD_WAIT_MUTEX},
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+    {"save"        , cmd_save        , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_LOAD},
+#else
     {"save"        , cmd_save        , CMD_RUN_IN_LOAD},
+#endif
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+    {"recall"      , cmd_recall      , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_LOAD},
+#else
     {"recall"      , cmd_recall      , CMD_WAIT_MUTEX|CMD_BREAK_SWEEP|CMD_RUN_IN_UI|CMD_RUN_IN_LOAD},
+#endif
     {"trace"       , cmd_trace       , CMD_RUN_IN_LOAD},
     {"marker"      , cmd_marker      , CMD_RUN_IN_LOAD},
     {"edelay"      , cmd_edelay      , CMD_RUN_IN_LOAD},

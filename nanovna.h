@@ -365,6 +365,9 @@ int  load_properties(uint32_t id);
 
 #ifdef __USE_BACKUP__
 void update_backup_data(void);
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+void update_backup_global_data(uint16_t measurement_mask);
+#endif
 #endif
 
 void set_sweep_points(uint16_t points);
@@ -1079,6 +1082,11 @@ void set_s21_offset(float offset);
 float groupdelay_from_array(int i, const float *v);
 
 void plot_init(void);
+#ifdef NANOVNA_F303
+// Sweep/UI-thread ownership of all native trace coordinate storage.
+void plot_cache_set_native(bool native);
+bool plot_cache_breeze_owned(void);
+#endif
 void update_grid(freq_t fstart, freq_t fstop);
 void request_to_redraw(uint16_t mask);
 void request_to_draw_cells_behind_menu(void);
@@ -1403,12 +1411,30 @@ get_sweep_frequency(uint16_t type)
 
 int caldata_save(uint32_t id);
 int caldata_recall(uint32_t id);
+void load_default_properties(void);
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+int caldata_save_only(uint32_t id);
+int caldata_recall_only(uint32_t id);
+int load_calibration_only(uint32_t id);
+bool ui_native_calibration_mode(void);
+#endif
 const properties_t *get_properties(uint32_t id);
 
 int config_save(void);
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+void ui_native_config_for_save(config_t *saved);
+#endif
 int config_recall(void);
 
 void clear_all_config_prop_data(void);
+
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+typedef enum {
+  BREEZE_RESET_SETTINGS, BREEZE_RESET_CALIBRATION,
+  BREEZE_RESET_PROFILES, BREEZE_RESET_FACTORY
+} breeze_reset_scope_t;
+bool breeze_reset_storage(breeze_reset_scope_t scope);
+#endif
 
 /*
  * ui.c

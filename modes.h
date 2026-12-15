@@ -7,7 +7,7 @@
 typedef enum {
   H4_MODE_RESPONSE, H4_MODE_SWR, H4_MODE_BODE, H4_MODE_SMITH, H4_MODE_RX,
   H4_MODE_MULTI, H4_MODE_CABLE, H4_MODE_TDR, H4_MODE_COMPONENTS,
-  H4_MODE_COUNT, H4_MODE_NONE=255
+  H4_MODE_PROFI, H4_MODE_COUNT, H4_MODE_NONE=255
 } h4_mode_id;
 typedef enum { H4_GROUP_RESPONSE, H4_GROUP_ANTENNA, H4_GROUP_MULTI,
                H4_GROUP_CABLE, H4_GROUP_COMPONENTS, H4_GROUP_COUNT } h4_mode_group;
@@ -16,8 +16,13 @@ typedef struct {
   uint32_t mask;
   uint16_t points, bandwidth, expansion;
   uint8_t vf;
-  bool valid, manual;
-  bool per_band; // Legacy modes.ini field, no longer selects an algorithm.
+  uint8_t valid, manual;
+  uint8_t per_band; // Reserved field; not an algorithm selector.
+  uint8_t power, cal_slot, cal_options, smooth, swr_scale, swr_limit, lever;
+  uint8_t running;
+  uint16_t display_options;
+  uint32_t step;
+  float delay[2], delay_step, offset, portz, load_r, measure_r, cable_len;
 } h4_mode_range;
 typedef struct {
   uint8_t enabled, type, channel, smith;
@@ -34,8 +39,18 @@ typedef struct {
   uint16_t flags;
   int8_t active_trace, marker_active_idx, marker_previous_idx;
   uint8_t measure;
-  bool valid;
+  uint8_t valid;
 } h4_mode_view;
+// Only a slot reference is saved, never calibration coefficients.
+#define H4_PROFILE_NO_CAL 255u
+#define H4_PROFILE_CAL_APPLY 1u
+#define H4_PROFILE_CAL_ENH 2u
+#define H4_PROFILE_POWER_AUTO 255u
+#define H4_PROFILE_SMOOTH 1u
+#define H4_PROFILE_SEARCH 2u
+#define H4_PROFILE_GRID 4u
+#define H4_PROFILE_DOT_GRID 8u
+void h4_mode_defaults(h4_mode_range *r);
 h4_mode_group h4_mode_group_for(h4_mode_id id);
 unsigned h4_mode_default_expansion(h4_mode_id id);
 h4_mode_range *h4_mode_range_for(h4_mode_id id);

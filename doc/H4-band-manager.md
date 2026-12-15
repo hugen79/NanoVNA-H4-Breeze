@@ -29,17 +29,20 @@ plot geometry unchanged. Open Main menu → Frequency → Bands / range.
   separate Plot shortcut in the editor or picker. If calibration would be switched off, use the explicit Apply button in
   the editor after reading its warning. Invalid drafts stay in the editor.
   Cancel leaves without applying. The last applied selection and expansion are
-  retained in RAM, not written to SD yet.
+  retained in RAM. From 0027, explicit Apply or Plot persists changed
+  Breeze profiles to SD (or Flash A/B if unavailable); Back and Cancel do not write profiles.
 - Reload bands: moved to Settings → Expert settings → More. Reloads the file
   and resets the draft to current plot bounds.
 
 ## File format
 
-Copy the existing `bands.ini` into the root of a FAT-formatted microSD. It is
-read at startup and when Reload bands is pressed in Expert settings → More. Despite its extension this
-file is CSV, with no header:
+As of 0026, `bands.ini` is a versioned CSV file in the root of a FAT-formatted
+microSD. The first line must be `# Breeze bands v1`. The exact 22 default
+entries are in [bands.ini](bands.ini) (14 quick-list entries). The firmware
+creates this file from its built-in table if missing, at boot or Reload bands.
 
 ```csv
+# Breeze bands v1
 "40m",7000000,7200000,true
 "30m",10100000,10150000,true
 "20m",14000000,14350000,true
@@ -47,22 +50,29 @@ file is CSV, with no header:
 
 Fields: name (1–15 printable ASCII characters, no comma or quote), start in
 integer Hz, stop in integer Hz, quick-list flag true/false (case insensitive).
-CRLF/LF, optional UTF-8 BOM, blank lines and lines starting with # or ; are
-supported. Up to 32 unique names, maximum 79 bytes per input line excluding LF.
-Out-of-range or malformed rows, duplicates, empty files, I/O errors, and files
-exceeding limits fall back to the entire built-in table (24 original rows).
-Missing file or card uses the same built-in table. A valid file replaces, rather
-than appends to, the default table. The SD file is read-only in this increment.
+CRLF/LF, optional UTF-8 BOM, blank lines and lines starting with # or ; after
+the version header are supported. Up to 32 unique names, maximum 79 bytes per
+input line excluding LF. A valid file replaces, rather than appends to, the
+built-in table. A missing/wrong version, malformed rows, duplicates, empty
+file or values outside the allowed limits cause the service file to be deleted
+and recreated from the built-in table. There is no migration or conversion.
+Copy the current versioned template to preserve a custom list; older
+unversioned files will be replaced. On I/O failure or no card, use the built-in
+list without deleting the existing file. User measurements are not touched.
+Saved profile band masks are cleared if the table hash changes, retaining
+explicit sweep endpoints.
 
 ## PC test
 
 ```sh
 cc -std=c11 -Wall -Wextra -Werror -I. bands.c tests/test_bands.c -o /tmp/test-bands
-/tmp/test-bands /path/to/original/bands.ini
+/tmp/test-bands doc/bands.ini
+python3 tests/test_band_storage_host.py
 ```
 
-This test expects the original supplied file with 24 rows. Firmware build and
-physical tests remain separate. The original SD screenshot shortcut is retained.
+The first test compares all 22 rows with the compiled table. The second runs
+firmware storage functions against a mocked FatFs. Hardware tests remain
+separate.
 
 ## UI 0.3.1 menu refresh
 
@@ -161,9 +171,9 @@ The full-width Bands tile displays selected names and the original frequency
 interval on the third line, independent of Expansion or manual edits. Long
 lists abbreviate the names with a remaining count rather than losing the
 frequency line. The final sweep endpoints remain in the START/STOP tiles.
-Existing modes.ini files retain their stored actual endpoints until the next
-preset/Expansion edit. Their old per_band field is retained for compatibility
-but ignored by the new calculation. No new static RAM or legacy changes.
+Stored profiles retain their actual endpoints until the next preset/Expansion
+edit. As of 0028, profiles use profiles.bin on SD or internal Flash A/B, not modes.ini.
+The per_band field is reserved and ignored by the calculation.
 
 Breeze 0.4.1.7: Band range (raw Bands endpoints and draft Start/Stop) and
 Select bands (header draft range) use the native integer-Hz `%q` formatter,

@@ -203,6 +203,8 @@ static uint8_t menu_current_level = 0;
 // Temporary developer shortcut: tap top center to capture the current LCD.
 #define H4_DEBUG_SCREENSHOT 1
 static H4_UI_CCM_ZERO bool grid_menu_visible;
+static H4_UI_CCM_ZERO bool profi_active, settings_session;
+bool ui_native_calibration_mode(void) { return profi_active; }
 // Cache the visible menu, not a framebuffer. -1 means LCD content was lost.
 static H4_UI_CCM_INIT int menu_drawn_layout = -1;
 static H4_UI_CCM_ZERO const char *menu_drawn_title;
@@ -288,6 +290,7 @@ static void ui_mode_keypad(int _keypad_mode);
 
 static void menu_draw(uint32_t mask);
 #ifdef H4_GRID_MENU
+static void breeze_show_launcher(void);
 static void breeze_header_status(bool force);
 static void breeze_header_begin(const char *title, int height);
 static bool breeze_cal_complete(void);
@@ -297,6 +300,8 @@ static void menu_push_submenu(const menuitem_t *submenu);
 static void menu_set_submenu(const menuitem_t *submenu);
 #ifdef H4_GRID_MENU
 static bool band_back_apply(void);
+static void mode_disk_save(bool force);
+static bool mode_sd_reset(void);
 static bool tune_band_return(void);
 static void tune_open(uint16_t data);
 static void tune_restore_range(void);
@@ -557,7 +562,7 @@ static void h4_capture_screen(void);
 static int touch_check(void) {
   int status = touch_check_raw();
 #ifdef H4_DEBUG_SCREENSHOT
-  if (status == EVT_TOUCH_PRESSED) {
+  if (!profi_active && status == EVT_TOUCH_PRESSED) {
     int x, y;
     touch_position(&x, &y);
     if (x >= LCD_WIDTH/2-24 && x < LCD_WIDTH/2+24 && y < 28) {
@@ -600,7 +605,7 @@ static void ui_draw_button(uint16_t x, uint16_t y, uint16_t w, uint16_t h, butto
 // Draw message box function
 void ui_message_box(const char *header, const char *text, uint32_t delay) {
 #ifdef H4_GRID_MENU
-  if (grid_menu_visible) menu_invalidate_display();
+  if (!profi_active && grid_menu_visible) menu_invalidate_display();
 #endif
   button_t b;
   int x , y;
@@ -915,13 +920,22 @@ static UI_FUNCTION_ADV_CALLBACK(menu_cal_apply_acb) {
 static UI_FUNCTION_ADV_CALLBACK(menu_recall_acb) {
   if (b){
     const properties_t *p = get_properties(data);
-    if (p)
-      plot_printf(b->label, sizeof(b->label), "%.6F" S_Hz "\n%.6F" S_Hz, (float)p->_frequency0, (float)p->_frequency1);
+    if (p) {
+#ifdef H4_GRID_MENU
+      if (!profi_active)
+        plot_printf(b->label, sizeof(b->label), "%.6F" S_Hz "\n%.6F" S_Hz, (float)p->_cal_frequency0, (float)p->_cal_frequency1);
+      else
+#endif
+        plot_printf(b->label, sizeof(b->label), "%.6F" S_Hz "\n%.6F" S_Hz, (float)p->_frequency0, (float)p->_frequency1);
+    }
     else
       b->p1.u = data;
     if (lastsaveid == data) b->icon = BUTTON_ICON_CHECK;
     return;
   }
+#ifdef H4_GRID_MENU
+  if (!profi_active) { load_calibration_only(data); return; }
+#endif
   load_properties(data);
 }
 
@@ -974,13 +988,24 @@ static UI_FUNCTION_CALLBACK(menu_dfu_cb) {
 static UI_FUNCTION_ADV_CALLBACK(menu_save_acb) {
   if (b){
     const properties_t *p = get_properties(data);
-    if (p)
-      plot_printf(b->label, sizeof(b->label), "%.6F" S_Hz "\n%.6F" S_Hz, (float)p->_frequency0, (float)p->_frequency1);
+    if (p) {
+#ifdef H4_GRID_MENU
+      if (!profi_active)
+        plot_printf(b->label, sizeof(b->label), "%.6F" S_Hz "\n%.6F" S_Hz, (float)p->_cal_frequency0, (float)p->_cal_frequency1);
+      else
+#endif
+        plot_printf(b->label, sizeof(b->label), "%.6F" S_Hz "\n%.6F" S_Hz, (float)p->_frequency0, (float)p->_frequency1);
+    }
     else
       b->p1.u = data;
     return;
   }
-  if (caldata_save(data) == 0) {
+#ifdef H4_GRID_MENU
+  int result = profi_active ? caldata_save(data) : caldata_save_only(data);
+#else
+  int result = caldata_save(data);
+#endif
+  if (result == 0) {
     menu_move_back(true);
     request_to_redraw(REDRAW_BACKUP | REDRAW_CAL_STATUS);
   }
@@ -2446,18 +2471,44 @@ static H4_UI_CCM_ZERO menuitem_t band_picker[13];
 static const menuitem_t menu_band_range[];
 
 // Use the original FatFs workspace; do not draw LCD pixels while it is open.
+static bool band_create_defaults(void) {
+  FRESULT res=f_open(fs_file,"bands.ini",FA_CREATE_NEW|FA_WRITE);
+  if (res!=FR_OK) return false;
+  char line[H4_BAND_LINE];
+  UINT n=0;
+  const char header[]=H4_BAND_HEADER "\r\n";
+  bool ok=f_write(fs_file,header,sizeof(header)-1,&n)==FR_OK && n==sizeof(header)-1;
+  for (unsigned i=0;ok && i<h4_default_band_count;++i) {
+    const h4_band_t *r=&h4_default_bands[i];
+    unsigned len=plot_printf(line,sizeof(line),"\"%s\",%u,%u,%s\r\n",r->name,
+      (unsigned)r->start,(unsigned)r->stop,r->quick?"true":"false");
+    ok=f_write(fs_file,line,len,&n)==FR_OK && n==len;
+  }
+  if (f_close(fs_file)!=FR_OK) ok=false;
+  if (!ok) (void)f_unlink("bands.ini"); // Only our incomplete new file.
+  return ok;
+}
+static bool band_read_line(const char *line,bool *header,unsigned *count) {
+  if (!*header) return *header=h4_band_header(line);
+  h4_band_t row;
+  int r=h4_band_parse(line,&row);
+  return r==0 || (r>0 && row.start>=FREQUENCY_MIN && row.stop<=FREQUENCY_MAX &&
+                  h4_band_append(band_sd,count,&row));
+}
 static void band_reload(void) {
   band_table=h4_default_bands;
   band_count=h4_default_band_count;
   band_source=BAND_DEFAULT;
   unsigned count=0, len=0;
-  bool ok=true;
+  bool ok=true, io_ok=true, header=false;
   char line[H4_BAND_LINE];
   lcd_bulk_finish();
   if (f_mount(fs_volume,"",1)!=FR_OK) {f_mount(NULL,"",0); return;}
   FRESULT res=f_open(fs_file,"bands.ini",FA_OPEN_EXISTING|FA_READ);
   if (res!=FR_OK) {
-    if (res!=FR_NO_FILE && res!=FR_NO_PATH) band_source=BAND_INVALID;
+    if (res==FR_NO_FILE) {
+      band_source=band_create_defaults()?BAND_DEFAULT:BAND_INVALID;
+    } else band_source=BAND_INVALID;
     f_mount(NULL,"",0);
     return;
   }
@@ -2466,33 +2517,32 @@ static void band_reload(void) {
   while (ok) {
     UINT nr=0;
     res=f_read(fs_file,buf,128,&nr);
-    if (res!=FR_OK) {ok=false; break;}
+    if (res!=FR_OK) {io_ok=false; break;}
     for (unsigned i=0;i<nr && ok;++i) {
       unsigned char c=(unsigned char)buf[i];
       if (c=='\n') {
         line[len]=0;
-        h4_band_t row;
-        int r=h4_band_parse(line,&row);
-        if (r<0 || (r>0 && (row.start<FREQUENCY_MIN || row.stop>FREQUENCY_MAX ||
-            !h4_band_append(band_sd,&count,&row)))) ok=false;
+        ok=band_read_line(line,&header,&count);
         len=0;
       } else if (!c || len>=sizeof(line)-1) ok=false;
       else line[len++]=(char)c;
     }
     if (!nr) break;
   }
-  if (ok && len) {
+  if (ok && io_ok && len) {
     line[len]=0;
-    h4_band_t row;
-    int r=h4_band_parse(line,&row);
-    if (r<0 || (r>0 && (row.start<FREQUENCY_MIN || row.stop>FREQUENCY_MAX ||
-        !h4_band_append(band_sd,&count,&row)))) ok=false;
+    ok=band_read_line(line,&header,&count);
   }
-  if (f_close(fs_file)!=FR_OK) ok=false;
-  f_mount(NULL,"",0);
-  if (ok && count) {
+  if (f_close(fs_file)!=FR_OK) io_ok=false;
+  if (io_ok && ok && header && count) {
     band_table=band_sd; band_count=count; band_source=BAND_SD;
-  } else band_source=BAND_INVALID;
+  } else {
+    band_source=BAND_INVALID;
+    // Never delete a file after an I/O failure. Only replace confirmed bad format.
+    if (io_ok && f_unlink("bands.ini")==FR_OK && band_create_defaults())
+      band_source=BAND_DEFAULT;
+  }
+  f_mount(NULL,"",0);
 }
 
 static bool band_auto_range(void) {
@@ -2678,7 +2728,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_apply_acb) {
     plot_printf(b->label,sizeof(b->label),"Apply\n%s",status);
     return;
   }
-  if (band_commit(true) && !tune_band_return()) ui_mode_normal();
+  if (!band_commit(true)) return;
+  mode_disk_save(true); // Only a valid explicit Apply persists the profiles.
+  if (!tune_band_return()) ui_mode_normal();
 }
 static UI_FUNCTION_ADV_CALLBACK(menu_band_reload_acb) {
   (void)data;
@@ -2898,10 +2950,50 @@ const menuitem_t menu_connection[] = {
 };
 #endif
 
+#ifdef H4_GRID_MENU
+static UI_FUNCTION_CALLBACK(menu_reset_execute_cb) {
+  lcd_bulk_finish();
+  bool sd_ok=true;
+  if (data==BREEZE_RESET_PROFILES || data==BREEZE_RESET_FACTORY)
+    sd_ok=mode_sd_reset();
+  bool flash_ok=breeze_reset_storage((breeze_reset_scope_t)data);
+  if (!sd_ok || !flash_ok)
+    ui_message_box("Reset failed", !sd_ok?"Check SD profiles.bin":"Check Flash after restart", 2000);
+  // Restart without capturing or saving the old RAM profile.
+  NVIC_SystemReset();
+}
+#define RESET_CONFIRM(name, scope, caption) \
+static const menuitem_t name[] = { \
+  { MT_CALLBACK, 0, S_LARROW " BACK", menu_back_cb }, \
+  { MT_CALLBACK, scope, caption, menu_reset_execute_cb }, \
+  { MT_NEXT, 0, NULL, NULL } \
+}
+RESET_CONFIRM(menu_reset_settings, BREEZE_RESET_SETTINGS, "Reset CONFIG\nand restart");
+RESET_CONFIRM(menu_reset_cal, BREEZE_RESET_CALIBRATION, "Erase C0-C2\nand restart");
+RESET_CONFIRM(menu_reset_profiles, BREEZE_RESET_PROFILES, "Erase SD/Flash profiles\nand restart");
+RESET_CONFIRM(menu_reset_factory, BREEZE_RESET_FACTORY, "Erase settings and profiles\nand restart");
+#undef RESET_CONFIRM
+static UI_FUNCTION_CALLBACK(menu_reset_select_cb) {
+  static const menuitem_t *const menus[] = {
+    menu_reset_settings, menu_reset_cal, menu_reset_profiles, menu_reset_factory
+  };
+  if (data >= sizeof(menus)/sizeof(menus[0])) return;
+  menu_push_submenu(menus[data]);
+  selection = 0; // Default joystick focus is Back, never the destructive action.
+}
+const menuitem_t menu_clear[] = {
+  { MT_CALLBACK, BREEZE_RESET_SETTINGS, "Reset HW CONFIG", menu_reset_select_cb },
+  { MT_CALLBACK, BREEZE_RESET_CALIBRATION, "Clear calibration", menu_reset_select_cb },
+  { MT_CALLBACK, BREEZE_RESET_PROFILES, "Reset profiles", menu_reset_select_cb },
+  { MT_CALLBACK, BREEZE_RESET_FACTORY, "Factory reset", menu_reset_select_cb },
+  { MT_NEXT, 0, NULL, menu_back }
+};
+#else
 const menuitem_t menu_clear[] = {
   { MT_CALLBACK, MENU_CONFIG_RESET, "CLEAR ALL\nAND RESET", menu_config_cb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
+#endif
 
 #ifdef USE_VARIABLE_OFFSET_MENU
 const menuitem_t menu_offset[] = {
@@ -2917,9 +3009,6 @@ const menuitem_t menu_offset[] = {
 };
 #endif
 
-#ifdef H4_GRID_MENU
-static const menuitem_t menu_mode_storage[];
-#endif
 const menuitem_t menu_device1[] = {
   { MT_ADV_CALLBACK, 0,                  "MODE\n " R_LINK_COLOR "%s",      menu_band_sel_acb },
 #ifdef __DIGIT_SEPARATOR__
@@ -2940,9 +3029,10 @@ const menuitem_t menu_device1[] = {
 #endif
 #ifdef H4_GRID_MENU
   { MT_ADV_CALLBACK, 0, "Reload bands", menu_band_reload_acb },
-  { MT_SUBMENU, 0, "Mode profiles", menu_mode_storage },
 #endif
+#ifndef H4_GRID_MENU
   { MT_SUBMENU, 0,                       "CLEAR CONFIG",                   menu_clear },
+#endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
@@ -2986,6 +3076,10 @@ const menuitem_t menu_device[] = {
   { MT_SUBMENU, 0,                 S_RARROW "DFU",                             menu_dfu },
 #endif
   { MT_SUBMENU, 0, S_RARROW" MORE", menu_device1 },
+#ifdef H4_GRID_MENU
+  // One level higher so every confirmation fits the original five-level stack.
+  { MT_SUBMENU, 0, "Reset", menu_clear },
+#endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
@@ -3030,26 +3124,59 @@ static const menuitem_t menu_grid_sweep[] = {
 // Measurement presets are UI state only. The native sweep, calibration,
 // transform and trace APIs are the only paths into the acquisition engine.
 static H4_UI_CCM_INIT h4_mode_id mode_active=H4_MODE_NONE;
-static H4_UI_CCM_ZERO h4_mode_id mode_pending;
-static const menuitem_t menu_swr[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_mode_confirm[], menu_advanced[];
+static H4_UI_CCM_INIT h4_mode_id mode_last_breeze=H4_MODE_NONE;
+static const menuitem_t menu_swr[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_profi[];
 extern const menuitem_t menu_top[];
 static const char * const mode_names[H4_MODE_COUNT]={
   "Frequency response", "Antenna SWR", "Antenna Bode", "Antenna Smith", "Antenna R/X",
-  "Multi Band SWR", "Cable length", "Cable TDR", "Components"
+  "Multi Band SWR", "Cable length", "Cable TDR", "Components", "Profi"
 };
-#define H4_VIEW_FLAGS (DOMAIN_MODE|TD_FUNC|TD_WINDOW|TD_MARKER_TRACK|TD_MARKER_DELTA)
+#define H4_VIEW_FLAGS (DOMAIN_MODE|TD_FUNC|TD_WINDOW|TD_MARKER_TRACK|TD_MARKER_DELTA|TD_CENTER_SPAN)
 _Static_assert(TRACES_MAX==4 && MARKERS_MAX==8, "H4 mode profile dimensions");
 
-static bool mode_valid_range(h4_range_t r) {
-  return r.start>=FREQUENCY_MIN && r.stop<=FREQUENCY_MAX && r.start<r.stop;
+#ifdef __S11_CABLE_MEASURE__
+extern float real_cable_len;
+#endif
+static bool mode_valid_range(h4_mode_id id,h4_range_t r) {
+  return r.start>=FREQUENCY_MIN && r.stop<=FREQUENCY_MAX &&
+         (r.start<r.stop || (id==H4_MODE_PROFI && r.start==r.stop));
+}
+// Do not mistake a partially collected or modified RAM calibration for a saved slot.
+static uint8_t mode_cal_slot(void) {
+  const properties_t *p=get_properties(lastsaveid);
+  if (!p || p->_cal_frequency0!=cal_frequency0 || p->_cal_frequency1!=cal_frequency1 ||
+      p->_cal_sweep_points!=cal_sweep_points || p->_cal_power!=cal_power ||
+      p->_cal_load_r!=current_props._cal_load_r ||
+      ((p->_cal_status^cal_status)&~(CALSTAT_APPLY|CALSTAT_INTERPOLATED|CALSTAT_ENHANCED_RESPONSE)) ||
+      memcmp(p->_cal_data,cal_data,sizeof(cal_data))) return H4_PROFILE_NO_CAL;
+  return (uint8_t)lastsaveid;
 }
 static h4_mode_range mode_current_range(h4_mode_id id) {
-  h4_mode_range r={0};
+  h4_mode_range r; h4_mode_defaults(&r);
   r.range=(h4_range_t){get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP)};
   r.points=sweep_points; r.bandwidth=config._bandwidth; r.vf=velocity_factor;
   r.expansion=h4_mode_default_expansion(id); r.per_band=true; r.manual=true;
-  r.valid=mode_valid_range(r.range);
-  if (band_matches_plot()) {
+  r.valid=mode_valid_range(id,r.range);
+  r.power=current_props._power; r.cal_slot=mode_cal_slot();
+  r.cal_options=((cal_status&CALSTAT_APPLY) && r.cal_slot!=H4_PROFILE_NO_CAL?H4_PROFILE_CAL_APPLY:0)|
+                ((cal_status&CALSTAT_ENHANCED_RESPONSE)?H4_PROFILE_CAL_ENH:0);
+  r.step=var_freq; r.delay[0]=electrical_delayS11; r.delay[1]=electrical_delayS21;
+  r.delay_step=current_props._var_delay; r.offset=s21_offset;
+  r.portz=current_props._portz; r.load_r=current_props._cal_load_r; r.measure_r=config._measure_r;
+#ifdef __S11_CABLE_MEASURE__
+  r.cable_len=real_cable_len;
+#endif
+  r.running=(sweep_mode&SWEEP_ENABLE)!=0; r.lever=config._lever_mode;
+  r.display_options=(VNA_MODE(VNA_MODE_SEARCH)?H4_PROFILE_SEARCH:0)|
+    (VNA_MODE(VNA_MODE_SHOW_GRID)?H4_PROFILE_GRID:0)|(VNA_MODE(VNA_MODE_DOT_GRID)?H4_PROFILE_DOT_GRID:0);
+#ifdef __USE_SMOOTH__
+  r.smooth=get_smooth_factor();
+  if (VNA_MODE(VNA_MODE_SMOOTH)) r.display_options|=H4_PROFILE_SMOOTH;
+#endif
+  if (id==H4_MODE_SWR || id==H4_MODE_MULTI) {
+    r.swr_scale=h4_swr_settings[0];r.swr_limit=h4_swr_settings[1];
+  }
+  if (id!=H4_MODE_PROFI && band_matches_plot()) {
     r.mask=band_last_mask; r.expansion=band_last_expansion;
     r.manual=band_last_manual;
   }
@@ -3059,7 +3186,9 @@ static void mode_save(void) {
   h4_mode_range *r=h4_mode_range_for(mode_active);
   h4_mode_view *v=h4_mode_view_for(mode_active);
   if (!r || !v) return;
-  *r=mode_current_range(mode_active);
+  h4_mode_range now=mode_current_range(mode_active);
+  if (!now.valid) return;
+  *r=now;
   for (int i=0;i<TRACES_MAX;++i) {
     v->tr[i]=(h4_mode_trace){trace[i].enabled,trace[i].type,trace[i].channel,trace[i].smith_format,
                              trace[i].scale,trace[i].refpos};
@@ -3072,36 +3201,94 @@ static void mode_save(void) {
 }
 static h4_mode_range mode_target_range(h4_mode_id id) {
   h4_mode_range *saved=h4_mode_range_for(id);
-  if (saved && saved->valid && mode_valid_range(saved->range)) return *saved;
-  h4_mode_range r=mode_current_range(id);
-  r.expansion=h4_mode_default_expansion(id); r.per_band=true; r.mask=0; r.manual=true;
+  if (saved && saved->valid && mode_valid_range(id,saved->range)) return *saved;
+  h4_mode_range r; h4_mode_defaults(&r);
+  r.points=POINTS_COUNT_DEFAULT; r.bandwidth=BANDWIDTH_1000;
+  r.expansion=h4_mode_default_expansion(id);
+  r.range=(h4_range_t){14000000u,14350000u};
   h4_mode_group g=h4_mode_group_for(id);
-  // Reuse a deliberately selected band on first visit, with the new mode's
-  // expansion. If there is no selection, use 20m as the initial preset.
-  if (g==H4_GROUP_RESPONSE || g==H4_GROUP_ANTENNA) {
-    uint32_t mask=band_matches_plot()?band_last_mask:0;
-    if (!mask) for (unsigned i=0;i<band_count;++i) if (!strcmp(band_table[i].name,"20m")) {
+  // New modes start from independent defaults, never the previous mode.
+  if (id==H4_MODE_PROFI) r.range=(h4_range_t){50000u,900000000u};
+  else if (g==H4_GROUP_RESPONSE || g==H4_GROUP_ANTENNA) {
+    uint32_t mask=0;
+    for (unsigned i=0;i<band_count;++i) if (!strcmp(band_table[i].name,"20m")) {
       mask=UINT32_C(1)<<i; break;
     }
     if (mask && h4_band_range(band_table,band_count,mask,r.expansion,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
       r.mask=mask; r.manual=false;
     }
-  } else if (g==H4_GROUP_MULTI) {
-    // Reuse an existing selection without expansion on the first visit.
-    uint32_t mask=band_matches_plot()?band_last_mask:0;
-    if (mask && h4_band_range(band_table,band_count,mask,0,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
-      r.mask=mask; r.manual=false;
-    }
-  } else if (g==H4_GROUP_CABLE) {
-    // Broad initial span for cable tests; TDR defaults to bandpass transform.
-    r.range=(h4_range_t){100000u,100000000u};
-  }
-  if (!mode_valid_range(r.range)) r.range=(h4_range_t){14000000u,14350000u};
+  } else if (g==H4_GROUP_CABLE) r.range=(h4_range_t){100000u,100000000u};
   r.valid=true;
   return r;
 }
-static bool mode_cal_outside(h4_mode_range r) {
-  return h4_mode_cal_outside(r.range,(cal_status&CALSTAT_APPLY)!=0,cal_frequency0,cal_frequency1);
+// Select a shared calibration without recalling that slot's sweep/trace settings.
+// A missing, unsaved or incompatible calibration never leaks across modes.
+static void mode_restore_cal(const h4_mode_range *r) {
+  const properties_t *p=r->cal_slot<SAVEAREA_MAX?get_properties(r->cal_slot):NULL;
+  cal_status=(r->cal_options&H4_PROFILE_CAL_ENH)?CALSTAT_ENHANCED_RESPONSE:0;
+  lastsaveid=NO_SAVE_SLOT;
+  if (p && p->_cal_sweep_points>=2 && p->_cal_sweep_points<=SWEEP_POINTS_MAX &&
+      p->_cal_frequency0>=FREQUENCY_MIN && p->_cal_frequency0<=p->_cal_frequency1 &&
+      p->_cal_frequency1<=FREQUENCY_MAX) {
+    memcpy(cal_data,p->_cal_data,sizeof(cal_data));
+    cal_frequency0=p->_cal_frequency0; cal_frequency1=p->_cal_frequency1;
+    cal_sweep_points=p->_cal_sweep_points; cal_power=p->_cal_power;
+    current_props._cal_load_r=p->_cal_load_r;
+    cal_status|=p->_cal_status&~(CALSTAT_APPLY|CALSTAT_INTERPOLATED|CALSTAT_ENHANCED_RESPONSE);
+    lastsaveid=r->cal_slot;
+    if ((r->cal_options&H4_PROFILE_CAL_APPLY) && r->power==cal_power &&
+        r->range.start>=cal_frequency0 && r->range.stop<=cal_frequency1 &&
+        ((p->_cal_status&CALSTAT_APPLY) ||
+         (p->_cal_status&(CALSTAT_ES|CALSTAT_ER|CALSTAT_ET))==(CALSTAT_ES|CALSTAT_ER|CALSTAT_ET)))
+      cal_status|=CALSTAT_APPLY;
+  } else {
+    memset(cal_data,0,sizeof(cal_data));
+    cal_frequency0=r->range.start;cal_frequency1=r->range.stop;
+    cal_sweep_points=r->points;cal_power=r->power;current_props._cal_load_r=r->load_r;
+  }
+}
+static uint16_t mode_config_mask(void) {
+  return (1u<<VNA_MODE_SEARCH)|(1u<<VNA_MODE_SHOW_GRID)|(1u<<VNA_MODE_DOT_GRID)
+#ifdef __USE_SMOOTH__
+    |(1u<<VNA_MODE_SMOOTH)
+#endif
+    ;
+}
+static uint16_t mode_config_bits(const h4_mode_range *r) {
+  uint16_t bits=(r->display_options&H4_PROFILE_SEARCH?1u<<VNA_MODE_SEARCH:0)|
+    (r->display_options&H4_PROFILE_GRID?1u<<VNA_MODE_SHOW_GRID:0)|
+    (r->display_options&H4_PROFILE_DOT_GRID?1u<<VNA_MODE_DOT_GRID:0);
+#ifdef __USE_SMOOTH__
+  if (r->display_options&H4_PROFILE_SMOOTH) bits|=1u<<VNA_MODE_SMOOTH;
+#endif
+  return bits;
+}
+// Global settings are shared, but CONFIG must not persist Breeze measurement options.
+void ui_native_config_for_save(config_t *saved) {
+  if (profi_active) return;
+  const h4_mode_range *r=h4_mode_range_for(H4_MODE_PROFI);
+  if (!r->valid) return;
+  saved->_bandwidth=r->bandwidth;
+  saved->_lever_mode=r->lever;
+  saved->_measure_r=r->measure_r;
+  saved->_vna_mode=(saved->_vna_mode&~mode_config_mask())|mode_config_bits(r);
+#ifdef __USE_BACKUP__
+  update_backup_global_data(mode_config_mask());
+#endif
+}
+static void mode_restore_options(const h4_mode_range *r) {
+#ifdef __USE_SMOOTH__
+  set_smooth_factor(r->smooth);
+#endif
+  config._vna_mode=(config._vna_mode&~mode_config_mask())|mode_config_bits(r);
+  var_freq=r->step; set_electrical_delay(0,r->delay[0]);set_electrical_delay(1,r->delay[1]);
+  current_props._var_delay=r->delay_step; set_s21_offset(r->offset);
+  current_props._portz=r->portz; config._measure_r=r->measure_r; velocity_factor=r->vf;
+#ifdef __S11_CABLE_MEASURE__
+  real_cable_len=r->cable_len;
+#endif
+  set_power(r->power); set_bandwidth(r->bandwidth);
+  if (r->running) sweep_mode|=SWEEP_ENABLE; else sweep_mode&=~SWEEP_ENABLE;
 }
 static void mode_trace_default(h4_mode_view *v, unsigned i, unsigned type, unsigned channel) {
   v->tr[i]=(h4_mode_trace){1,type,channel,channel?MS_LOG:MS_RX,
@@ -3112,6 +3299,9 @@ static void mode_default_view(h4_mode_id id, h4_mode_view *v) {
   v->active_trace=0; v->marker_active_idx=0; v->marker_previous_idx=MARKER_INVALID;
   v->mk[0].enabled=1; v->mk[0].index=sweep_points/2;
   switch(id) {
+    case H4_MODE_PROFI:
+      mode_trace_default(v,0,TRC_LOGMAG,0); mode_trace_default(v,1,TRC_LOGMAG,1);
+      mode_trace_default(v,2,TRC_SMITH,0); mode_trace_default(v,3,TRC_PHASE,1); break;
     case H4_MODE_RESPONSE:
       mode_trace_default(v,0,TRC_LOGMAG,1); mode_trace_default(v,1,TRC_LOGMAG,0);
       v->measure=MEASURE_FILTER; break;
@@ -3149,7 +3339,13 @@ static void mode_restore_view(h4_mode_id id) {
   if (!v->valid) mode_default_view(id,v);
   props_mode=(props_mode&~H4_VIEW_FLAGS)|v->flags;
   // Disable unused traces first, then use the existing setters for every enabled trace.
-  for (int i=0;i<TRACES_MAX;++i) if (!v->tr[i].enabled) set_trace_enable(i,false);
+  for (int i=0;i<TRACES_MAX;++i) if (!v->tr[i].enabled) {
+    h4_mode_trace *t=&v->tr[i];
+    // Restore disabled trace configuration too, without inheriting the last mode.
+    set_trace_type(i,t->type,t->channel); trace[i].smith_format=t->smith;
+    set_trace_scale(i,t->scale>0?t->scale:trace_info_list[t->type].scale_unit);
+    set_trace_refpos(i,t->refpos); set_trace_enable(i,false);
+  }
   for (int i=0;i<TRACES_MAX;++i) if (v->tr[i].enabled) {
     h4_mode_trace *t=&v->tr[i];
     set_trace_type(i,t->type,t->channel); trace[i].smith_format=t->smith;
@@ -3157,44 +3353,44 @@ static void mode_restore_view(h4_mode_id id) {
   }
   if (v->active_trace>=0 && v->active_trace<TRACES_MAX && trace[v->active_trace].enabled)
     set_active_trace(v->active_trace);
+  else current_trace=TRACE_INVALID;
   for (int i=0;i<MARKERS_MAX;++i) {
     markers[i].enabled=v->mk[i].enabled;
     set_marker_index(i,mode_marker_index(&v->mk[i],(v->flags&DOMAIN_TIME)!=0));
   }
   active_marker=v->marker_active_idx; previous_marker=v->marker_previous_idx;
   plot_set_measure_mode(v->measure);
-  select_lever_mode(LM_MARKER);
+  select_lever_mode(h4_mode_range_for(id)->lever);
   request_to_redraw(REDRAW_ALL|REDRAW_PLOT|REDRAW_MARKER|REDRAW_BACKUP);
 }
-static bool mode_apply(h4_mode_id id, bool allow_cal_off, bool keep_range) {
-  if ((unsigned)id>=H4_MODE_COUNT) return false;
-  mode_save();
+// Only modes with a dedicated Breeze renderer are enabled for now.
+static bool mode_available(h4_mode_id id) {
+  return id==H4_MODE_SWR || id==H4_MODE_MULTI;
+}
+static bool mode_apply(h4_mode_id id) {
+  if (!mode_available(id) && id!=H4_MODE_PROFI) return false;
   h4_mode_range r=mode_target_range(id);
-  if (keep_range) {
-    h4_mode_range now=mode_current_range(id);
-    if (!now.valid) return false;
-    r.range=now.range; r.mask=now.mask; r.manual=true;
-  }
-  if (mode_cal_outside(r)) {
-    if (!allow_cal_off) return false;
-    cal_status&=~CALSTAT_APPLY;
-  }
-  // Reset the existing sweep cursor even when the frequencies are identical:
-  // the channel mask or the frequency/time-domain view may have changed.
-  set_sweep_range(r.range.start,r.range.stop);
+  if (r.cal_slot>=SAVEAREA_MAX) r.cal_slot=H4_PROFILE_NO_CAL;
+  mode_restore_cal(&r);
+  mode_restore_options(&r);
+  // Rebuild the native sweep with the target profile (including Profi CW).
+  if (r.range.start==r.range.stop) set_sweep_frequency(ST_CW,r.range.start);
+  else set_sweep_range(r.range.start,r.range.stop);
   if (r.points!=sweep_points) set_sweep_points(r.points);
-  if (r.bandwidth!=config._bandwidth) set_bandwidth(r.bandwidth);
   band_last=r.range; band_last_mask=r.mask; band_last_expansion=r.expansion;
-  band_last_manual=r.manual; band_applied=true;
-  if (h4_mode_group_for(id)==H4_GROUP_CABLE) velocity_factor=r.vf;
+  band_last_manual=r.manual; band_applied=id!=H4_MODE_PROFI;
   *h4_mode_range_for(id)=r;
+  if (id==H4_MODE_SWR || id==H4_MODE_MULTI) {
+    h4_swr_settings[0]=r.swr_scale; h4_swr_settings[1]=r.swr_limit;
+  }
   mode_restore_view(id); mode_active=id;
-  if (id==H4_MODE_SWR) props_mode&=~(TD_MARKER_TRACK|DOMAIN_MODE);
-  // A paused instrument gets one new native sweep, without resuming continuous sweep.
+  if (id==H4_MODE_SWR || id==H4_MODE_MULTI) props_mode&=~(TD_MARKER_TRACK|DOMAIN_MODE);
   sweep_mode|=SWEEP_ONCE;
   return true;
 }
 static void mode_open_actions(void) {
+  if (!mode_available(mode_active)) return;
+  plot_cache_set_native(false);
   // Always keep mode actions one level below the launcher: original menu
   // stack size remains unchanged, even for nested Display and Band menus.
   menu_current_level=0;
@@ -3205,31 +3401,44 @@ static void mode_open_actions(void) {
 }
 static UI_FUNCTION_CALLBACK(menu_mode_open_cb) {
   h4_mode_id id=(h4_mode_id)data;
-  if ((unsigned)id>=H4_MODE_COUNT) return;
-  if (mode_active==id) {
-    if (id==H4_MODE_SWR) props_mode&=~TD_MARKER_TRACK;
-    mode_open_actions(); return;
+  if (!mode_available(id)) return;
+  if (mode_active!=id) {
+    mode_disk_save(false);
+    if (!mode_apply(id)) return;
   }
+  props_mode&=~TD_MARKER_TRACK;
+  mode_open_actions();
+}
+static UI_FUNCTION_CALLBACK(menu_settings_open_cb) {
+  (void)data;
+  settings_session=true;
+  menu_push_submenu(menu_config);
+}
+static UI_FUNCTION_CALLBACK(menu_profi_open_cb) {
+  (void)data;
+  mode_disk_save(false);
+  mode_last_breeze=mode_available(mode_active)?mode_active:H4_MODE_NONE;
+  mode_apply(H4_MODE_PROFI);
+  profi_active=true;
+  settings_session=false;
+  menu_current_level=0;
+  menu_set_submenu(menu_profi);
+  ui_mode_normal();
+  sweep_mode|=SWEEP_ONCE;
+}
+static UI_FUNCTION_CALLBACK(menu_profi_back_cb) {
+  (void)data;
+#ifdef __USE_BACKUP__
+  // Flush the actual native state before restoring any Breeze parameters.
+  update_backup_data();
+#endif
   mode_save();
-  if (mode_cal_outside(mode_target_range(id))) {
-    mode_pending=id; menu_push_submenu(menu_mode_confirm); return;
-  }
-  if (mode_apply(id,false,false)) mode_open_actions();
+  profi_active=false;
+  mode_active=H4_MODE_NONE;
+  breeze_show_launcher();
+  if (mode_available(mode_last_breeze)) mode_apply(mode_last_breeze);
+  menu_invalidate_display();
 }
-static UI_FUNCTION_CALLBACK(menu_mode_confirm_cb) {
-  if (mode_apply(mode_pending,data==0,data==1)) mode_open_actions();
-}
-static UI_FUNCTION_CALLBACK(menu_advanced_open_cb) {
-  (void)data; menu_current_level=0; menu_set_submenu(menu_advanced);
-}
-static UI_FUNCTION_CALLBACK(menu_launcher_open_cb) {
-  (void)data; menu_current_level=0; menu_set_submenu(menu_top);
-}
-static const menuitem_t menu_mode_confirm[]={
-  {MT_CALLBACK,0,"Use range\nCal will turn off",menu_mode_confirm_cb},
-  {MT_CALLBACK,1,"Keep current range",menu_mode_confirm_cb},
-  {MT_NEXT,0,NULL,menu_back}
-};
 // UI-only limits in tenths. A zero ceiling selects automatic scaling.
 static const uint8_t tune_scales[]={0,20,30,50,100};
 static const uint8_t tune_limits[]={20,25,30,15};
@@ -3246,11 +3455,16 @@ static UI_FUNCTION_ADV_CALLBACK(tune_setting) {
   if (!v) strcpy(b->label,"SWR scale\nAuto");
   else plot_printf(b->label,sizeof(b->label),data?"SWR limit\n%u.%u":"SWR scale\n1.0 - %u.%u",v/10,v%10);
 }
+static UI_FUNCTION_CALLBACK(menu_swr_plot_cb) {
+  // Persist the configured aggregate range before Tune or cyclic sweeps.
+  mode_disk_save(true);
+  tune_open(data);
+}
 static const menuitem_t menu_swr[]={
   {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
   {MT_ADV_CALLBACK,0,"SWR scale",tune_setting},
   {MT_ADV_CALLBACK,1,"SWR limit",tune_setting},
-  {MT_CALLBACK,0,"Plot",tune_open},
+  {MT_CALLBACK,0,"Plot",menu_swr_plot_cb},
   {MT_CALLBACK,0,"Back",menu_back_cb},
   {MT_SUBMENU,0,"Calibration",menu_cal},
   {MT_NEXT,0,NULL,NULL}
@@ -3295,142 +3509,148 @@ static const menuitem_t menu_mode_cable[]={
   {MT_CALLBACK,H4_MODE_TDR,"TDR\nBandpass transform",menu_mode_open_cb},
   {MT_NEXT,0,NULL,menu_back}
 };
-// Storage is used only in the sweep/UI thread, never from an IRQ or DMA.
-// FATFS/FIL and sector I/O stay in the original DMA-accessible spi_buffer.
-static H4_UI_CCM_ZERO uint32_t mode_disk_checksum;
-static H4_UI_CCM_ZERO bool mode_disk_known, mode_disk_auto;
-static H4_UI_CCM_INIT const char *mode_disk_status="Not saved";
+// Flash profiles are written only by explicit Apply or Plot in the UI thread.
+// CPU-only staging record; SD transfers use the DMA-accessible SPI buffer.
+static H4_UI_CCM_ZERO union {
+  h4_store_record record;
+  uint16_t words[sizeof(h4_store_record)/sizeof(uint16_t)];
+} mode_flash_scratch;
 static const h4_store_limits mode_disk_limits={FREQUENCY_MIN,FREQUENCY_MAX,
-  SWEEP_POINTS_MIN,SWEEP_POINTS_MAX,H4_VIEW_FLAGS,MAX_TRACE_TYPE,MS_END,MEASURE_END};
-typedef struct {unsigned pos, end;} mode_sd_stream;
-_Static_assert(H4_STORE_LINE+1+sizeof(FATFS)+sizeof(FIL)<=sizeof(spi_buffer), "Profile I/O overlaps FatFs");
-static int mode_sd_io(void *ctx, char *line, unsigned size, bool write) {
-  mode_sd_stream *s=ctx;
-  char *buf=(char *)spi_buffer;
-  if (write) {
-    unsigned n=strlen(line); UINT nw=0;
-    if (n>=size) return -1;
-    memcpy(buf,line,n); buf[n++]='\n';
-    return f_write(fs_file,buf,n,&nw)==FR_OK && nw==n?1:-1;
-  }
-  unsigned n=0;
-  for (;;) {
-    if (s->pos==s->end) {
-      UINT nr=0;
-      if (f_read(fs_file,buf,H4_STORE_LINE,&nr)!=FR_OK) return -1;
-      s->pos=0; s->end=nr;
-      if (!nr) return n?-1:0; // a truncated last line is invalid
-    }
-    unsigned char c=(unsigned char)buf[s->pos++];
-    if (c=='\n') {if (n && line[n-1]=='\r') --n; line[n]=0; return 1;}
-    if (!c || n>=size-1) return -1;
-    line[n++]=(char)c;
-  }
-}
+  SWEEP_POINTS_MIN,SWEEP_POINTS_MAX,H4_VIEW_FLAGS,MAX_TRACE_TYPE,MS_END,MEASURE_END,SAVEAREA_MAX};
+_Static_assert(FLASH_PAGESIZE==H4_STORE_PAGE_BYTES && BREEZE_PROFILE_FLASH_SIZE==2*FLASH_PAGESIZE,
+               "Profile reservation does not match record pages");
+#define MODE_FLASH_A ((const h4_store_record *)(uintptr_t)BREEZE_PROFILE_FLASH_ADDR)
+#define MODE_FLASH_B ((const h4_store_record *)(uintptr_t)(BREEZE_PROFILE_FLASH_ADDR+FLASH_PAGESIZE))
 static uint32_t mode_band_hash(void) {return h4_store_band_hash(band_table,band_count);}
-// Caller mounts once and closes every file before another operation or LCD draw.
-static FRESULT mode_read_file(const char *name, h4_mode_id *id, uint32_t *sum) {
-  FRESULT r=f_open(fs_file,name,FA_OPEN_EXISTING|FA_READ);
-  if (r!=FR_OK) return r;
-  mode_sd_stream stream={0};
-  bool ok=h4_store_read(&mode_disk_limits,mode_band_hash(),mode_sd_io,&stream,false,id,sum);
-  r=f_close(fs_file);
-  return r!=FR_OK?r:ok?FR_OK:FR_INVALID_OBJECT;
+// Use only the front of spi_buffer, leaving the FatFs objects at its end.
+// CCM is not DMA-accessible. No LCD drawing while the filesystem is mounted.
+#define MODE_SD_FILE "profiles.bin"
+_Static_assert(sizeof(spi_buffer)>=sizeof(h4_store_record)+3+sizeof(FATFS)+sizeof(FIL),
+               "SD profile buffer overlaps FatFs workspace");
+static h4_store_record *mode_sd_buffer(void) {
+  return (h4_store_record *)(((uintptr_t)spi_buffer+3u)&~(uintptr_t)3u);
 }
-static bool mode_file_missing(FRESULT r) {return r==FR_NO_FILE || r==FR_NO_PATH;}
-static void mode_disk_load(void) {
+typedef enum { MODE_SD_OK, MODE_SD_MISSING, MODE_SD_INVALID, MODE_SD_IO } mode_sd_result;
+static mode_sd_result mode_sd_read(void) {
+  FRESULT res=f_open(fs_file,MODE_SD_FILE,FA_OPEN_EXISTING|FA_READ);
+  if (res!=FR_OK) return res==FR_NO_FILE?MODE_SD_MISSING:MODE_SD_IO;
+  h4_store_record *buf=mode_sd_buffer();
+  bool size_ok=f_size(fs_file)==sizeof(*buf);
+  UINT n=0;
+  if (size_ok) res=f_read(fs_file,buf,sizeof(*buf),&n);
+  FRESULT closed=f_close(fs_file);
+  if (res!=FR_OK || closed!=FR_OK) return MODE_SD_IO;
+  return size_ok && n==sizeof(*buf) && h4_store_valid(buf,&mode_disk_limits)?MODE_SD_OK:MODE_SD_INVALID;
+}
+static bool mode_sd_write(const h4_store_record *next,mode_sd_result state) {
+  // Never truncate an unreadable file. Delete only a confirmed invalid format.
+  if (state==MODE_SD_IO) return false;
+  if (state==MODE_SD_INVALID && f_unlink(MODE_SD_FILE)!=FR_OK) return false;
+  h4_store_record *buf=mode_sd_buffer();
+  memcpy(buf,next,sizeof(*buf));
+  if (f_open(fs_file,MODE_SD_FILE,FA_CREATE_ALWAYS|FA_WRITE)!=FR_OK) return false;
+  UINT n=0;
+  bool ok=f_write(fs_file,buf,sizeof(*buf),&n)==FR_OK && n==sizeof(*buf);
+  if (f_close(fs_file)!=FR_OK) ok=false;
+  // Verify a complete record after close. If interrupted, CRC rejects it at boot.
+  return ok && mode_sd_read()==MODE_SD_OK && !memcmp(buf,next,sizeof(*buf));
+}
+static bool mode_sd_reset(void) {
+  if (breeze_usb_storage_active()) return false;
   lcd_bulk_finish();
-  mode_disk_status="No microSD";
-  mode_disk_auto=false; mode_disk_known=false;
-  if (f_mount(fs_volume,"",1)!=FR_OK) {f_mount(NULL,"",0); return;}
-  mode_disk_auto=true;
-  h4_mode_id last=H4_MODE_NONE; uint32_t sum=0;
-  FRESULT r=mode_read_file("modes.ini",&last,&sum);
-  bool backup=r!=FR_OK;
-  if (backup) {
-    FRESULT br=mode_read_file("modes.bak",&last,&sum);
-    if (br==FR_OK || mode_file_missing(r)) r=br;
-  }
-  bool temporary=false;
-  if (r!=FR_OK) {
-    FRESULT tr=mode_read_file("modes.new",&last,&sum);
-    if (tr==FR_OK) {r=tr; temporary=true;}
+  FRESULT res=f_mount(fs_volume,"",1);
+  if (res==FR_OK) res=f_unlink(MODE_SD_FILE);
+  f_mount(NULL,"",0);
+  // The driver cannot distinguish a removed card from a card not responding.
+  return res==FR_OK || res==FR_NO_FILE || res==FR_NOT_READY;
+}
+static void mode_disk_load(void) {
+  if (profi_active || breeze_usb_storage_active()) return;
+  const h4_store_record *p=h4_store_latest(MODE_FLASH_A,MODE_FLASH_B,&mode_disk_limits);
+  h4_store_record *scratch=&mode_flash_scratch.record;
+  lcd_bulk_finish();
+  if (f_mount(fs_volume,"",1)==FR_OK) {
+    mode_sd_result state=mode_sd_read();
+    if (state==MODE_SD_OK) {
+      memcpy(scratch,mode_sd_buffer(),sizeof(*scratch));
+      p=scratch; // SD is authoritative regardless of Flash sequence.
+    } else if (state==MODE_SD_MISSING || state==MODE_SD_INVALID) {
+      if (p) memcpy(scratch,p,sizeof(*scratch));
+      else h4_store_pack(scratch,1,mode_band_hash(),H4_MODE_NONE);
+      // Recreate from the newest Flash record (or defaults), not old SD data.
+      if (h4_store_valid(scratch,&mode_disk_limits)) (void)mode_sd_write(scratch,state);
+    }
   }
   f_mount(NULL,"",0);
-  if (r!=FR_OK) {mode_disk_status=mode_file_missing(r)?"No saved profiles":"Invalid / read error"; return;}
-  h4_store_install(); // only after complete validation AND successful file close
-  mode_disk_checksum=sum; mode_disk_known=!backup;
-  mode_active=H4_MODE_NONE; // don't overwrite freshly loaded profiles via mode_save()
-  mode_disk_status=temporary?"Recovered temp":backup?"Backup loaded":"Loaded";
-  if (last!=H4_MODE_NONE) {
-    // Never disable calibration on startup. The profile remains available
-    // through the existing confirmation dialog if incompatible.
-    if (!mode_apply(last,false,false)) mode_disk_status="Cal range differs";
-  }
+  if (!p) return;
+  h4_mode_id last=h4_store_install(p,mode_band_hash());
+  mode_active=H4_MODE_NONE; // do not capture the old live state over freshly loaded profiles
+  if (mode_available(last)) mode_apply(last);
 }
 static void mode_disk_save(bool force) {
-  if (!force && !mode_disk_auto) return;
-  if (mode_active==H4_MODE_NONE || !mode_valid_range(mode_current_range(mode_active).range)) {
-    if (force) mode_disk_status="Select a valid mode";
+  mode_save(); // capture live RAM state on every existing mode transition
+  if (!force || profi_active || !mode_available(mode_active) || breeze_usb_storage_active()) return;
+  const h4_store_record *old=h4_store_latest(MODE_FLASH_A,MODE_FLASH_B,&mode_disk_limits);
+  h4_store_record *next=&mode_flash_scratch.record;
+  lcd_bulk_finish();
+  FRESULT mount=f_mount(fs_volume,"",1);
+  bool sd_failed=mount!=FR_OK && mount!=FR_NOT_READY;
+  if (mount==FR_OK) {
+    mode_sd_result state=mode_sd_read();
+    const h4_store_record *sd=state==MODE_SD_OK?mode_sd_buffer():NULL;
+    h4_store_pack(next,sd?sd->sequence+1:old?old->sequence+1:1,mode_band_hash(),mode_active);
+    if (!h4_store_valid(next,&mode_disk_limits)) {
+      f_mount(NULL,"",0);
+      ui_message_box("Profile save failed", "Invalid profile", 2000);
+      return;
+    }
+    bool ok=h4_store_same(sd,next) || mode_sd_write(next,state);
+    f_mount(NULL,"",0);
+    if (ok) return; // Never mirror a successful SD save to Flash.
+    sd_failed=true;
+  } else f_mount(NULL,"",0);
+  // No usable SD: maintain the independent Flash A/B sequence and compare.
+  h4_store_pack(next,old?old->sequence+1:1,mode_band_hash(),mode_active);
+  if (!h4_store_valid(next,&mode_disk_limits)) {
+    ui_message_box("Profile save failed", "Invalid profile", 2000);
     return;
   }
-  mode_save();
-  uint32_t hash=mode_band_hash(), sum=0, check=0;
-  if (!h4_store_write(mode_active,hash,NULL,NULL,&sum)) return;
-  if (!force && mode_disk_known && sum==mode_disk_checksum) return;
-  lcd_bulk_finish();
-  FRESULT r=f_mount(fs_volume,"",1);
-  if (r!=FR_OK) {mode_disk_auto=false; mode_disk_status="No microSD"; f_mount(NULL,"",0); return;}
-  mode_disk_auto=true;
-  r=f_open(fs_file,"modes.new",FA_CREATE_ALWAYS|FA_WRITE);
-  if (r==FR_OK) {
-    mode_sd_stream stream={0};
-    bool ok=h4_store_write(mode_active,hash,mode_sd_io,&stream,&check);
-    r=f_close(fs_file);
-    if (!ok || sum!=check) r=FR_DISK_ERR;
+  if (!h4_store_same(old,next)) {
+    const h4_store_record *dst=old==MODE_FLASH_A?MODE_FLASH_B:MODE_FLASH_A;
+    flash_program_half_word_buffer((uint16_t *)(uintptr_t)dst,mode_flash_scratch.words,sizeof(*next));
+    if (!h4_store_valid(dst,&mode_disk_limits) || memcmp(dst,next,sizeof(*next))) {
+      ui_message_box("Profile save failed", "Check Flash", 2000);
+      return;
+    }
   }
-  h4_mode_id last=H4_MODE_NONE;
-  // Verify new contents before touching the previous file(s).
-  if (r==FR_OK) {
-    r=mode_read_file("modes.new",&last,&check);
-    if (r==FR_OK && (check!=sum || last!=mode_active)) r=FR_INVALID_OBJECT;
-  }
-  if (r==FR_OK) {
-    FRESULT old=mode_read_file("modes.ini",&last,&check);
-    if (old==FR_OK) {
-      r=f_unlink("modes.bak"); if (mode_file_missing(r)) r=FR_OK;
-      if (r==FR_OK) r=f_rename("modes.ini","modes.bak");
-    } else if (old==FR_INVALID_OBJECT) {
-      // Keep any good backup if the primary file was already damaged.
-      r=f_unlink("modes.ini");
-    } else if (!mode_file_missing(old)) r=old;
-    if (r==FR_OK) r=f_rename("modes.new","modes.ini");
-  }
-  f_mount(NULL,"",0);
-  if (r==FR_OK) {mode_disk_known=true;mode_disk_checksum=sum;mode_disk_status="Saved";}
-  else {mode_disk_known=false;mode_disk_status="Save failed";}
+  if (sd_failed) ui_message_box("SD profile error", "Saved to Flash", 2000);
 }
-static UI_FUNCTION_ADV_CALLBACK(menu_mode_disk_acb) {
-  if (b) {plot_printf(b->label,sizeof(b->label),"%s\n%s",data?"Load profiles":"Save profiles",mode_disk_status);return;}
-  if (data) mode_disk_load(); else mode_disk_save(true);
-}
-static const menuitem_t menu_mode_storage[]={
-  {MT_ADV_CALLBACK,0,"Save profiles",menu_mode_disk_acb},
-  {MT_ADV_CALLBACK,1,"Load profiles",menu_mode_disk_acb},
+
+// The native root uses existing firmware callbacks and C0-C2 slots.
+static const menuitem_t menu_profi_cal[]={
+  {MT_SUBMENU,0,"CALIBRATE",menu_calop},
+  {MT_ADV_CALLBACK,0,"POWER  AUTO",menu_power_sel_acb},
+  {MT_SUBMENU,0,"SAVE",menu_save},
+  {MT_ADV_CALLBACK,0,"RANGE",menu_cal_range_acb},
+  {MT_CALLBACK,0,"RESET",menu_cal_reset_cb},
+  {MT_ADV_CALLBACK,0,"APPLY",menu_cal_apply_acb},
+  {MT_ADV_CALLBACK,0,"ENHANCED\nRESPONSE",menu_cal_enh_acb},
+#ifdef __VNA_Z_RENORMALIZATION__
+  {MT_ADV_CALLBACK,KM_CAL_LOAD_R,"STANDARD\nLOAD R " R_LINK_COLOR "%bF" S_OHM,menu_keyboard_acb},
+#endif
   {MT_NEXT,0,NULL,menu_back}
 };
-
-static const menuitem_t menu_advanced[]={
-  { MT_SUBMENU,  0, "FREQUENCY",   menu_stimulus },
-  { MT_SUBMENU,  0, "DISPLAY",     menu_display },
-  { MT_SUBMENU,  0, "MARKERS",     menu_marker },
-  { MT_SUBMENU,  0, "CALIBRATION", menu_cal },
-  { MT_CALLBACK, 0, "MEASUREMENT", menu_measure_cb },
-  { MT_SUBMENU,  0, "FILES",       menu_sdcard },
-  { MT_SUBMENU,  0, "SWEEP",       menu_grid_sweep },
-  { MT_SUBMENU,  0, "SETTINGS",    menu_config },
-  { MT_CALLBACK, 0, "BACK",        menu_launcher_open_cb },
-  { MT_NEXT,0,NULL,NULL }
+static const menuitem_t menu_profi[]={
+  {MT_SUBMENU,0,"DISPLAY",menu_display},
+  {MT_SUBMENU,0,"MARKER",menu_marker},
+  {MT_SUBMENU,0,"STIMULUS",menu_stimulus},
+  {MT_SUBMENU,0,"CALIBRATE",menu_profi_cal},
+  {MT_SUBMENU,0,"RECALL",menu_recall},
+  {MT_CALLBACK,0,"MEASURE",menu_measure_cb},
+  {MT_SUBMENU,0,"SD CARD",menu_sdcard},
+  {MT_CALLBACK,0,S_LARROW " BACK",menu_profi_back_cb},
+  {MT_ADV_CALLBACK,0,"%s\nSWEEP",menu_pause_acb},
+  {MT_NEXT,0,NULL,NULL}
 };
 #endif
 
@@ -3442,9 +3662,8 @@ const menuitem_t menu_top[] = {
   {MT_CALLBACK,H4_MODE_MULTI,"Multi Band SWR",menu_mode_open_cb},
   {MT_SUBMENU,0,"Cable tools",menu_mode_cable},
   {MT_CALLBACK,H4_MODE_COMPONENTS,"Components",menu_mode_open_cb},
-  {MT_CALLBACK,0,"Advanced",menu_advanced_open_cb},
-  {MT_SUBMENU,0,"Calibration",menu_cal},
-  {MT_CALLBACK,0,"Back",menu_grid_exit_cb},
+  {MT_CALLBACK,0,"Settings",menu_settings_open_cb},
+  {MT_CALLBACK,0,"Profi",menu_profi_open_cb},
 #else
   { MT_SUBMENU, 0, "DISPLAY",   menu_display },
   { MT_SUBMENU, 0, "MARKER",    menu_marker },
@@ -3518,6 +3737,12 @@ static void menu_move_back(bool leave_ui) {
   if (menu_current_level == 0)
     return;
   menu_current_level--;
+#ifdef H4_GRID_MENU
+  if (settings_session && menu_current_level==0) {
+    settings_session=false;
+    leave_ui=false;
+  } else if (!profi_active && menu_current_level==0) mode_disk_save(false);
+#endif
   ensure_selection();
   if (leave_ui)
     ui_mode_normal();
@@ -3545,7 +3770,16 @@ menu_move_top(void)
 }
 */
 
+#ifdef H4_GRID_MENU
+static bool launcher_available(int i) {
+  return i==1 || i==3 || i==6 || i==7;
+}
+#endif
 static void menu_invoke(int item) {
+#ifdef H4_GRID_MENU
+  if (!profi_active && menu_current_level==0 && menu_stack[0]==menu_top &&
+      !launcher_available(item)) return;
+#endif
   const menuitem_t *menu = current_menu_item(item);
   if (menu == NULL) return;
   switch (menu->type) {
@@ -3569,7 +3803,6 @@ static void menu_invoke(int item) {
 //=====================================================================================================
 //                                      UI Menu processing
 //=====================================================================================================
-#ifndef H4_GRID_MENU
 static void menu_draw_buttons(const menuitem_t *m, uint32_t mask) {
   int i;
   int y = MENU_BUTTON_Y_OFFSET;
@@ -3629,18 +3862,10 @@ static void menu_draw_buttons(const menuitem_t *m, uint32_t mask) {
   }
   lcd_set_font(FONT_NORMAL);
 }
-#endif
 
 #ifdef H4_GRID_MENU
 // Full-screen launcher: fixed layout for 480x320, no extra framebuffer.
 // Row 0 is reserved for the existing sweep progress indicator.
-#define GRID_X 7
-#define GRID_Y 42
-#define GRID_W 152
-#define GRID_H 85
-#define GRID_DX 157
-#define GRID_DY 91
-#define GRID_COUNT 9
 #define GRID_BG RGB565(13,19,27)
 #define GRID_HEADER RGB565(28,38,51)
 #define GRID_TILE RGB565(28,43,58)
@@ -3652,92 +3877,8 @@ static void menu_draw_buttons(const menuitem_t *m, uint32_t mask) {
 #define GRID_SECONDARY RGB565(159,180,199)
 #define GRID_GREEN RGB565(100,220,163)
 
-static const uint8_t grid_icons[GRID_COUNT][96] = {
-  {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x07, 0x00,
-    0x00, 0x70, 0x07, 0x00, 0x00, 0xd8, 0x0d, 0x80, 0x00, 0xd8, 0x0d, 0x80, 0x01, 0x98, 0x0c, 0xc0,
-    0x01, 0x8c, 0x18, 0xc0, 0x03, 0x0c, 0x18, 0x60, 0x03, 0x0c, 0x18, 0x60, 0x06, 0x06, 0x30, 0x30,
-    0x7e, 0x06, 0x30, 0x3e, 0x7e, 0x06, 0x30, 0x3e, 0x00, 0x03, 0x60, 0x00, 0x00, 0x03, 0x60, 0x00,
-    0x00, 0x03, 0x60, 0x00, 0x00, 0x01, 0xc0, 0x00, 0x00, 0x01, 0xc0, 0x00, 0x00, 0x01, 0xc0, 0x00,
-    0x00, 0x01, 0xc0, 0x00, 0x00, 0x01, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-  },
-  {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x10,
-    0x18, 0x00, 0x00, 0x38, 0x18, 0x00, 0x00, 0x70, 0x18, 0x00, 0x00, 0x60, 0x18, 0x00, 0x00, 0xe0,
-    0x18, 0x14, 0x01, 0xc0, 0x18, 0x3e, 0x03, 0x80, 0x18, 0x37, 0x07, 0x00, 0x18, 0x63, 0x8e, 0x00,
-    0x18, 0xe0, 0xec, 0x00, 0x19, 0xc0, 0x7c, 0x00, 0x19, 0x80, 0x38, 0x00, 0x1b, 0x00, 0x10, 0x00,
-    0x1f, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00,
-    0x18, 0x00, 0x00, 0x00, 0x1f, 0xff, 0xff, 0xfe, 0x1f, 0xff, 0xff, 0xfe, 0x00, 0x00, 0x00, 0x00
-  },
-  {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x10, 0x0f, 0xff, 0xff, 0xf8,
-    0x07, 0xff, 0xff, 0xf0, 0x07, 0x00, 0x00, 0x70, 0x03, 0x80, 0x00, 0xe0, 0x01, 0xc0, 0x01, 0xc0,
-    0x00, 0xc0, 0x01, 0x80, 0x00, 0xe0, 0x03, 0x80, 0x00, 0x70, 0x07, 0x00, 0x00, 0x38, 0x0e, 0x00,
-    0x00, 0x18, 0x0c, 0x00, 0x00, 0x1c, 0x1c, 0x00, 0x00, 0x0e, 0x38, 0x00, 0x00, 0x07, 0x70, 0x00,
-    0x00, 0x03, 0x60, 0x00, 0x00, 0x03, 0xe0, 0x00, 0x00, 0x01, 0xc0, 0x00, 0x00, 0x00, 0xc0, 0x00,
-    0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0xc0, 0x00
-  },
-  {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x1c,
-    0x00, 0x00, 0x00, 0x3e, 0x00, 0x00, 0x00, 0x7c, 0x00, 0x00, 0x00, 0xf8, 0x00, 0x00, 0x01, 0xf0,
-    0x00, 0x00, 0x03, 0xe0, 0x00, 0x00, 0x07, 0xc0, 0x00, 0x00, 0x0f, 0x80, 0x08, 0x00, 0x0f, 0x00,
-    0x1c, 0x00, 0x1e, 0x00, 0x3e, 0x00, 0x3c, 0x00, 0x1f, 0x00, 0x7c, 0x00, 0x0f, 0x80, 0xf8, 0x00,
-    0x07, 0xc1, 0xf0, 0x00, 0x03, 0xe3, 0xe0, 0x00, 0x01, 0xf7, 0xc0, 0x00, 0x00, 0xff, 0x80, 0x00,
-    0x00, 0x7f, 0x00, 0x00, 0x00, 0x3e, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-  },
-  {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x80, 0x00, 0xff, 0xff, 0x80, 0x00, 0xc0, 0x01, 0x80,
-    0x00, 0xc0, 0x01, 0x80, 0x00, 0xc0, 0x01, 0x80, 0x00, 0xc0, 0x01, 0x80, 0x00, 0xc0, 0x01, 0x80,
-    0x00, 0xc0, 0x01, 0x80, 0x00, 0xc0, 0x01, 0x80, 0x00, 0xc0, 0x01, 0x80, 0x00, 0xc0, 0x01, 0x80,
-    0x00, 0xc0, 0x01, 0x80, 0x00, 0xc0, 0x01, 0x80, 0x1f, 0xc0, 0x01, 0xfc, 0x1f, 0xc0, 0x01, 0xfc,
-    0x00, 0x00, 0x00, 0x00, 0x3f, 0xff, 0xff, 0xfe, 0x3f, 0xff, 0xff, 0xfe, 0x00, 0x00, 0x00, 0x00
-  },
-  {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x7f, 0xfc, 0x00, 0x00, 0x7f, 0xfe, 0x00, 0x00, 0x60, 0x07, 0x00, 0x00, 0x60, 0x03, 0x80, 0x00,
-    0x60, 0x01, 0xff, 0xff, 0x60, 0x00, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff,
-    0x60, 0x00, 0x00, 0x03, 0x60, 0x00, 0x00, 0x03, 0x60, 0x00, 0x00, 0x03, 0x60, 0x00, 0x00, 0x03,
-    0x60, 0x00, 0x00, 0x03, 0x60, 0x00, 0x00, 0x03, 0x60, 0x00, 0x00, 0x03, 0x60, 0x00, 0x00, 0x03,
-    0x7f, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-  },
-  {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x3f, 0xfe, 0x00, 0x00, 0x3f, 0xfe, 0x00, 0x00, 0x07, 0x06, 0x00, 0x00, 0x1e, 0x06,
-    0x00, 0x00, 0x38, 0x06, 0x00, 0x00, 0xf0, 0x06, 0x00, 0x01, 0xc0, 0x06, 0x00, 0x07, 0x80, 0x06,
-    0x00, 0x0e, 0x00, 0x06, 0x00, 0x3c, 0x00, 0x06, 0x00, 0x70, 0x00, 0x06, 0x01, 0xe0, 0x00, 0x00,
-    0x03, 0x80, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x1c, 0x00, 0x00, 0x00, 0x78, 0x00, 0x00, 0x00,
-    0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0xff, 0xff, 0xfe, 0x00, 0x00, 0x00, 0x00
-  },
-  {
-    0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x01, 0x03, 0xe0, 0x40,
-    0x03, 0x8f, 0xf8, 0xe0, 0x01, 0xfc, 0x1f, 0xc0, 0x00, 0xf0, 0x07, 0x80, 0x00, 0x70, 0x07, 0x00,
-    0x00, 0xe1, 0xc3, 0x80, 0x00, 0xc7, 0xf1, 0x80, 0x01, 0x86, 0x30, 0xc0, 0x01, 0x8c, 0x18, 0xc0,
-    0x1f, 0x8c, 0x18, 0xfc, 0x1f, 0x8c, 0x18, 0xfc, 0x01, 0x86, 0x30, 0xc0, 0x00, 0xc7, 0xf1, 0x80,
-    0x00, 0xc1, 0xc1, 0x80, 0x00, 0x60, 0x03, 0x00, 0x00, 0xf0, 0x07, 0x80, 0x01, 0xfc, 0x1f, 0xc0,
-    0x03, 0x8f, 0xf8, 0xe0, 0x07, 0x03, 0xe0, 0x70, 0x02, 0x00, 0xc0, 0x20, 0x00, 0x00, 0xc0, 0x00
-  },
-  {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00,
-    0x00, 0x1f, 0x00, 0x00, 0x00, 0x7e, 0x00, 0x00, 0x00, 0xfc, 0x00, 0x00, 0x01, 0xf0, 0x00, 0x00,
-    0x03, 0xe0, 0x00, 0x00, 0x0f, 0xc0, 0x00, 0x00, 0x1f, 0x80, 0x00, 0x00, 0x3f, 0xff, 0xff, 0xfc,
-    0x1f, 0xff, 0xff, 0xfc, 0x3f, 0xff, 0xff, 0xfc, 0x1f, 0x80, 0x00, 0x00, 0x0f, 0xc0, 0x00, 0x00,
-    0x03, 0xe0, 0x00, 0x00, 0x01, 0xf0, 0x00, 0x00, 0x00, 0xfc, 0x00, 0x00, 0x00, 0x7e, 0x00, 0x00,
-    0x00, 0x1f, 0x00, 0x00, 0x00, 0x0e, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-  }
-};
-static const char * const grid_subtitle[GRID_COUNT] = {
-  "Bands / Start / Stop", "Trace / Format", "Search / Delta",
-  "SOLT / Save / Recall", "Filter / Cable", "S1P / S2P / Capture",
-  "Points / BW / Power", "System / Expert", "Return to graph"
-};
-
-static bool menu_is_launcher(void) {
-  return menu_current_level==0 && menu_stack[0]==menu_top;
-}
-
 static bool menu_is_grid(void) {
-  return menu_current_level == 0 && (menu_stack[0] == menu_top || menu_stack[0] == menu_advanced);
+  return menu_current_level==0 && menu_stack[0]==menu_top;
 }
 
 static uint32_t menu_selection_mask(int index) {
@@ -3929,9 +4070,9 @@ static const uint8_t mode_icons[6][96]={
   {0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x00,0x00,0x00,0x80,0x03,0x80,0x00,0x80,0x03,0x80,0x00,0x80,0x03,0x80,0x00,0x80,0x07,0x80,0x00,0x80,0x06,0x80,0x00,0x80,0x06,0xc0,0x00,0x80,0x06,0xc0,0x00,0x80,0x06,0xc0,0x00,0x80,0x04,0xc0,0x00,0x80,0x0c,0xc0,0x00,0x80,0x0c,0xc0,0x00,0x80,0x0c,0xc0,0x00,0x80,0x0c,0x40,0x00,0x80,0x0c,0x60,0x00,0x80,0x18,0x60,0x00,0x80,0x18,0x60,0x00,0xbf,0xf8,0x7f,0xfe,0xbf,0xf8,0x7f,0xfe,0x80,0x00,0x00,0x00,0xff,0xff,0xff,0xff},
   {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x03,0x8e,0x38,0xe0,0x03,0x8e,0x38,0xe0,0x02,0xdb,0x6d,0xb0,0x06,0xdb,0x6d,0xb0,0x06,0x51,0x45,0x10,0x06,0x71,0xc7,0x18,0x04,0x71,0xc7,0x18,0x0c,0x71,0xc7,0x0c,0x7c,0x71,0xc7,0x0f,0x7c,0x00,0x00,0x0f,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}
 };
-static const char * const launcher_titles[9]={
+static const char * const launcher_titles[8]={
   "Frequency response", "Antenna SWR", "Antenna analysis",
-  "Multi Band SWR", "Cable tools", "Components", "Advanced", "Calibration", "Back"
+  "Multi Band SWR", "Cable tools", "Components", "Settings", "Profi"
 };
 static const char * const launcher_subtitles[6]={
   "S21 / S11 / Filters", "SWR / Tuning", "Bode / Smith / R-X",
@@ -3939,10 +4080,9 @@ static const char * const launcher_subtitles[6]={
 };
 // One geometry routine for draw and hit testing.
 typedef struct {int x,y,w,h;} grid_rect_t;
-static grid_rect_t grid_rect(int i, bool launcher) {
-  if (!launcher) return (grid_rect_t){GRID_X+i%3*GRID_DX,GRID_Y+i/3*GRID_DY,GRID_W,GRID_H};
+static grid_rect_t grid_rect(int i) {
   if (i<6) return (grid_rect_t){7+i%3*157,42+i/3*113,152,107};
-  return (grid_rect_t){7+i%3*157,271,152,44};
+  return (grid_rect_t){7+(i-6)*235,271,231,44};
 }
 static bool launcher_active(int i) {
   switch (i) {
@@ -3956,47 +4096,35 @@ static bool launcher_active(int i) {
   }
 }
 static void grid_draw(uint32_t mask) {
-  bool launcher=menu_is_launcher();
-  static const char * const advanced_titles[GRID_COUNT]={
-    "Frequency", "Display", "Markers", "Calibration", "Measurement",
-    "Files", "Sweep", "Settings", "Back"
-  };
-  for (int i=0;i<GRID_COUNT;++i) {
+  for (int i=0;i<8;++i) {
     if (!(mask&(1u<<i))) continue;
-    const char *title=launcher?launcher_titles[i]:advanced_titles[i];
-    const char *subtitle=launcher?(i<6?launcher_subtitles[i]:""):grid_subtitle[i];
-    char range[40];
-    if (!launcher && i==0) {
-      plot_printf(range,sizeof(range),"%.3q-%.3q",get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP));
-      subtitle=range;
-    }
-    if (!launcher && i==6) subtitle=(sweep_mode&SWEEP_ENABLE)?"Running / BW / Power":"Paused / BW / Power";
-    if (!launcher && i==8) subtitle="Measurements";
-    bool active=launcher && launcher_active(i);
+    const char *title=launcher_titles[i];
+    bool enabled=launcher_available(i);
+    const char *subtitle=i<6?(enabled?launcher_subtitles[i]:"Coming later"):"";
+    bool active=enabled && launcher_active(i);
     uint32_t state=(i==selection?1u:0u)|(active?2u:0u);
     if (!menu_tile_changed(i,state,subtitle)) continue;
-    grid_rect_t r=grid_rect(i,launcher);
-    pixel_t bg=i==selection?GRID_SELECTED:((launcher?i>=6:i==8)?GRID_EXIT:GRID_TILE);
+    grid_rect_t r=grid_rect(i);
+    pixel_t bg=i==selection?GRID_SELECTED:i>=6?GRID_EXIT:GRID_TILE;
     pixel_t edge=i==selection?GRID_HIGHLIGHT:active?GRID_GREEN:GRID_BORDER;
     int border=(i==selection||active)?2:1;
     grid_fill(r.x,r.y,r.w,r.h,edge);
     grid_fill(r.x+border,r.y+border,r.w-2*border,r.h-2*border,bg);
-    if (launcher && i>=6) {
+    if (i>=6) {
       grid_text(r.x+r.w/2,r.y+r.h/2,title,&aa_font_17,r.w-12,GRID_TEXT,bg);
       continue;
     }
-    foreground_color=active||(!launcher&&i==3)?GRID_GREEN:GRID_HIGHLIGHT;
+    foreground_color=!enabled?GRID_SECONDARY:active?GRID_GREEN:GRID_HIGHLIGHT;
     background_color=bg;
-    lcd_blitBitmap(r.x+(r.w-32)/2,r.y+(launcher?14:8),32,24,launcher?mode_icons[i]:grid_icons[i]);
-    grid_text(r.x+r.w/2,r.y+(launcher?70:50),title,&aa_font_17,r.w-12,GRID_TEXT,bg);
-    grid_text(r.x+r.w/2,r.y+(launcher?91:72),subtitle,&aa_font_13,r.w-12,GRID_SECONDARY,bg);
+    lcd_blitBitmap(r.x+(r.w-32)/2,r.y+14,32,24,mode_icons[i]);
+    grid_text(r.x+r.w/2,r.y+70,title,&aa_font_17,r.w-12,enabled?GRID_TEXT:GRID_SECONDARY,bg);
+    grid_text(r.x+r.w/2,r.y+91,subtitle,&aa_font_13,r.w-12,GRID_SECONDARY,bg);
   }
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
 static int grid_hit_test(int x, int y) {
-  bool launcher=menu_is_launcher();
-  for(int i=0;i<GRID_COUNT;++i) {
-    grid_rect_t r=grid_rect(i,launcher);
+  for(int i=0;i<8;++i) {
+    grid_rect_t r=grid_rect(i);
     if(x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h) return i;
   }
   return -1;
@@ -4016,6 +4144,10 @@ static bool sub_is_band_range(void) {
   return menu_stack[menu_current_level]==menu_band_range;
 }
 static sub_rect_t sub_rect(int index, int count) {
+  const menuitem_t *menu=menu_stack[menu_current_level];
+  if (menu==menu_reset_settings || menu==menu_reset_cal ||
+      menu==menu_reset_profiles || menu==menu_reset_factory)
+    return (sub_rect_t){7+index*235,254,231,61};
   if (menu_stack[menu_current_level]==menu_swr) {
     if (index==0 || index==3) return (sub_rect_t){6,index?177:37,468,64};
     return (sub_rect_t){6+235*(index==2 || index==5),index<3?106:247,233,67};
@@ -4050,7 +4182,6 @@ static const char *sub_title(void) {
     return mode_names[mode_active];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
     {menu_mode_analysis,"Antenna analysis"}, {menu_mode_cable,"Cable tools"},
-    {menu_mode_confirm,"Calibration / range"}, {menu_mode_storage,"Mode profiles"},
     {menu_stimulus,"Frequency"}, {menu_display,"Display"},
     {menu_band_range,"Band range"}, {band_picker,"Select bands"},
     {menu_marker,"Markers"}, {menu_cal,"Calibration"},
@@ -4066,7 +4197,11 @@ static const char *sub_title(void) {
     {menu_marker_sel,"Select marker"}, {menu_marker_ops,"Marker operations"},
     {menu_marker_s11smith,"S11 Smith format"}, {menu_marker_s21smith,"S21 Smith format"},
     {menu_device,"Expert settings"}, {menu_device1,"Expert - more"},
-    {menu_clear,"Clear config"},
+    {menu_clear,"Reset"},
+    {menu_reset_settings,"Reset global settings?"},
+    {menu_reset_cal,"Erase calibration and native slots?"},
+    {menu_reset_profiles,"Reset Breeze profiles?"},
+    {menu_reset_factory,"Factory reset?"},
 #ifdef __DFU_SOFTWARE_MODE__
     {menu_dfu,"Firmware update"},
 #endif
@@ -4273,7 +4408,7 @@ static void sub_draw(uint32_t mask) {
     }
     // Calibration range is a three-line status tile. Format into the
     // larger display buffer, so the end frequency cannot be truncated by
-    // the legacy 32-byte callback label. C0..C3 on H4 match the plot slot IDs;
+    // the legacy 32-byte callback label. C0..C2 on H4 match the plot slot IDs;
     // C* is unslotted calibration (RAM or a calibration loaded from SD).
     if (m->reference==(const void *)menu_cal_range_acb && strchr(text,'\n')) {
       if (lastsaveid<SAVEAREA_MAX)
@@ -4289,7 +4424,7 @@ static void sub_draw(uint32_t mask) {
       const properties_t *prop=get_properties(m->data);
       if (prop)
         plot_printf(pretty,sizeof(pretty),"C%u\n%.6F" S_Hz "\n%.6F" S_Hz,
-                    (unsigned)m->data,(float)prop->_frequency0,(float)prop->_frequency1);
+                    (unsigned)m->data,(float)prop->_cal_frequency0,(float)prop->_cal_frequency1);
     }
     // Compare the final rendered label (including calibration overrides),
     // focus, icon, arrow and actual palette color. No LCD writes on a match.
@@ -4318,10 +4453,15 @@ static void sub_draw(uint32_t mask) {
 
 static void menu_draw(uint32_t mask) {
 #ifdef H4_GRID_MENU
+  if (profi_active) {
+    menu_draw_buttons(menu_stack[menu_current_level],mask);
+    return;
+  }
   bool grid=menu_is_grid();
-  int layout=grid?(menu_is_launcher()?101:0):sub_is_band_range()?SUB_BAND_LAYOUT:
+  plot_cache_set_native(false);
+  int layout=grid?101:sub_is_band_range()?SUB_BAND_LAYOUT:
              menu_stack[menu_current_level]==menu_swr?102:current_menu_get_count();
-  const char *title=grid?(menu_is_launcher()?"Measurements":"Advanced"):sub_title();
+  const char *title=grid?"Measurements":sub_title();
   bool full=!grid_menu_visible || menu_drawn_layout<0;
   bool geometry=full || layout!=menu_drawn_layout;
   if (full) {
@@ -4376,6 +4516,21 @@ static void erase_menu_buttons(void) {
 }
 #endif
 
+#ifdef H4_GRID_MENU
+static void breeze_show_launcher(void) {
+  plot_cache_set_native(false);
+  settings_session=false;
+  ui_mode=UI_MENU;
+  menu_current_level=0;
+  menu_stack[0]=menu_top;
+  selection=1;
+  ensure_selection();
+  menu_invalidate_display();
+  set_area_size(0,0);
+  menu_draw(-1);
+}
+#endif
+
 //  Menu mode processing
 static void ui_mode_menu(void) {
   if (ui_mode == UI_MENU)
@@ -4383,15 +4538,10 @@ static void ui_mode_menu(void) {
 
   ui_mode = UI_MENU;
 #ifdef H4_GRID_MENU
-  // Always open the launcher, rather than reopening the last submenu.
-  menu_current_level = 0;
-  menu_stack[0] = menu_top;
-  selection = 0;
+  if (!profi_active) {breeze_show_launcher();return;}
+  // Restore native sidebar input, including reopening the last submenu.
 #endif
-  // Full-screen H4 menus suppress graph drawing; other targets keep sidebar.
-#ifndef H4_GRID_MENU
   set_area_size(AREA_WIDTH_NORMAL - MENU_BUTTON_WIDTH, AREA_HEIGHT_NORMAL);
-#endif
   ensure_selection();
   menu_draw(-1);
 }
@@ -4399,7 +4549,7 @@ static void ui_mode_menu(void) {
 static void ui_menu_lever(uint16_t status) {
   uint16_t count = current_menu_get_count();
 #ifdef H4_GRID_MENU
-  {
+  if (!profi_active) {
     if (status & EVT_BUTTON_SINGLE_CLICK) {
       if ((unsigned)selection < count) menu_invoke(selection);
       else ui_mode_normal();
@@ -4407,9 +4557,12 @@ static void ui_menu_lever(uint16_t status) {
     }
     do {
       int old = selection;
-      if (status & EVT_UP) selection = (selection < 0 || selection >= count-1) ? 0 : selection+1;
-      else if (status & EVT_DOWN) selection = selection <= 0 ? count-1 : selection-1;
-      else break;
+      do {
+        if (status & EVT_UP) selection = (selection < 0 || selection >= count-1) ? 0 : selection+1;
+        else if (status & EVT_DOWN) selection = selection <= 0 ? count-1 : selection-1;
+        else break;
+      } while (menu_is_grid() && !launcher_available(selection));
+      if (!(status & (EVT_UP|EVT_DOWN))) break;
       menu_draw(menu_selection_mask(old) | menu_selection_mask(selection));
       chThdSleepMilliseconds(100);
     } while ((status = btn_wait_release()) != 0);
@@ -4440,9 +4593,9 @@ static void ui_menu_lever(uint16_t status) {
 
 static void ui_menu_touch(int touch_x, int touch_y) {
 #ifdef H4_GRID_MENU
-  {
+  if (!profi_active) {
     int i = menu_is_grid() ? grid_hit_test(touch_x,touch_y) : sub_hit_test(touch_x,touch_y,current_menu_get_count());
-    if (i >= 0) {
+    if (i >= 0 && (!menu_is_grid() || launcher_available(i))) {
       int old = selection;
       selection = i;
       menu_draw(menu_selection_mask(old) | menu_selection_mask(i));
@@ -4492,12 +4645,17 @@ static const keypad_pos_t key_pos[] = {
   [NUM_KEYBOARD] = {0, H4_KEY_Y, LCD_WIDTH/4, H4_KEY_H},
   [TXT_KEYBOARD] = {0, H4_KEY_Y, LCD_WIDTH/10, H4_KEY_H}
 };
-#else
-static const keypad_pos_t key_pos[] = {
+#endif
+static const keypad_pos_t native_key_pos[] = {
   [NUM_KEYBOARD] = {KP_X_OFFSET, KP_Y_OFFSET, KP_WIDTH, KP_HEIGHT},
   [TXT_KEYBOARD] = {KPF_X_OFFSET, KPF_Y_OFFSET, KPF_WIDTH, KPF_HEIGHT}
 };
+static const keypad_pos_t *active_key_pos(void) {
+#ifdef H4_GRID_MENU
+  if (!profi_active) return key_pos;
 #endif
+  return native_key_pos;
+}
 
 static const keypads_t keypads_freq[] = {
   { 16, NUM_KEYBOARD },     // 16 buttons NUM keyboard (4x4 size)
@@ -4997,7 +5155,8 @@ static const char *h4_key_label(unsigned ch, char text[2]) {
 static void keypad_draw_button(int id) {
   if (id < 0 || id >= keypads->size) return;
 #ifdef H4_GRID_MENU
-  const keypad_pos_t *p=&key_pos[keypads->type];
+  if (!profi_active) {
+  const keypad_pos_t *p=&active_key_pos()[keypads->type];
   unsigned ch=keypads->buttons[id].c;
   if (ch==KP_EMPTY) return;
   int x=p->x_offs+(keypads->buttons[id].pos>>4)*p->width+3;
@@ -5012,7 +5171,9 @@ static void keypad_draw_button(int id) {
   grid_fill(x+border,y+border,w-2*border,h-2*border,bg);
   grid_text(x+w/2,y+h/2,h4_key_label(ch,text),&aa_font_22,w-8,GRID_TEXT,bg);
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
-#else
+  return;
+  }
+#endif
   button_t button;
   button.fg = LCD_MENU_TEXT_COLOR;
 
@@ -5024,7 +5185,7 @@ static void keypad_draw_button(int id) {
     button.border = KEYBOARD_BUTTON_BORDER|BUTTON_BORDER_RISE;
   }
 
-  const keypad_pos_t *p = &key_pos[keypads->type];
+  const keypad_pos_t *p = &active_key_pos()[keypads->type];
   int x = p->x_offs + (keypads->buttons[id].pos>> 4) * p->width;
   int y = p->y_offs + (keypads->buttons[id].pos&0xF) * p->height;
   ui_draw_button(x, y, p->width, p->height, &button);
@@ -5045,7 +5206,7 @@ static void keypad_draw_button(int id) {
                      y + KPF_HEIGHT/2 - FONT_GET_HEIGHT, 2);
 #endif
   }
-#endif // H4_GRID_MENU
+
 }
 
 static void draw_keypad(void) {
@@ -5057,6 +5218,7 @@ static int period_pos(void) {int j; for (j = 0; kp_buf[j] && kp_buf[j] != '.'; j
 
 static void draw_numeric_area_frame(void) {
 #ifdef H4_GRID_MENU
+  if (!profi_active) {
   char title[48];
   sub_pretty_label(title,sizeof(title),keypads_mode_tbl[keypad_mode].name,true,true);
   breeze_header_begin(title,36);
@@ -5067,17 +5229,20 @@ static void draw_numeric_area_frame(void) {
   grid_fill(6,42,270,48,GRID_BORDER);
   grid_fill(7,43,268,46,GRID_TILE);
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
-#else
+  return;
+  }
+#endif
   lcd_set_colors(LCD_INPUT_TEXT_COLOR, LCD_INPUT_BG_COLOR);
   lcd_fill(0, LCD_HEIGHT-NUM_INPUT_HEIGHT, LCD_WIDTH, NUM_INPUT_HEIGHT);
   const char *label = keypads_mode_tbl[keypad_mode].name;
   int lines = get_lines_count(label);
   lcd_drawstring(10, LCD_HEIGHT-(FONT_STR_HEIGHT * lines + NUM_INPUT_HEIGHT)/2, label);
-#endif
+
 }
 
 static void draw_numeric_input(const char *buf) {
 #ifdef H4_GRID_MENU
+  if (!profi_active) {
   // Redraw just the input field; a long filename shows its trailing characters.
   const aa_font_t *font=&aa_font_22;
   const char *p=buf;
@@ -5087,7 +5252,9 @@ static void draw_numeric_input(const char *buf) {
   if (!*p) grid_text(141,66,keypads->type==TXT_KEYBOARD?"Enter filename":"Enter value",&aa_font_17,254,GRID_SECONDARY,GRID_TILE);
   else grid_text(267-w+w/2,66,p,font,w,GRID_TEXT,GRID_TILE);
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
-#else
+  return;
+  }
+#endif
   uint16_t x = 14 + FONT_STR_WIDTH(12), space;
   uint16_t y = LCD_HEIGHT-(NUM_FONT_GET_HEIGHT+NUM_INPUT_HEIGHT)/2;
   uint32_t xsim;
@@ -5113,13 +5280,16 @@ static void draw_numeric_input(const char *buf) {
     x+=NUM_FONT_GET_WIDTH;
   }
   lcd_fill(x, y, NUM_FONT_GET_WIDTH+2+10, NUM_FONT_GET_HEIGHT);
-#endif
+
 }
 
 static void draw_text_input(const char *buf) {
 #ifdef H4_GRID_MENU
+  if (!profi_active) {
   draw_numeric_input(buf);
-#else
+  return;
+  }
+#endif
   lcd_set_colors(LCD_INPUT_TEXT_COLOR, LCD_INPUT_BG_COLOR);
 #if 0
   uint16_t x = 14 + FONT_STR_WIDTH(5);
@@ -5133,7 +5303,7 @@ static void draw_text_input(const char *buf) {
   lcd_fill(x, y, FONT_STR_WIDTH(20) * n, FONT_GET_HEIGHT*n);
   lcd_drawstring_size(buf, x, y, n);
 #endif
-#endif
+
 }
 
 //=====================================================================================================
@@ -5205,14 +5375,14 @@ static void ui_mode_keypad(int mode) {
   if (ui_mode == UI_KEYPAD)
     return;
 #ifdef H4_GRID_MENU
-  keypad_from_menu=ui_mode==UI_MENU;
+  keypad_from_menu=!profi_active && ui_mode==UI_MENU;
   keypad_menu_focus=selection;
   menu_invalidate_display();
 #endif
   ui_mode = UI_KEYPAD;
   set_area_size(0, 0);
 #ifdef H4_GRID_MENU
-  grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
+  if (!profi_active) grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
 #endif
   // keypads array
   keypad_mode = mode;
@@ -5223,7 +5393,7 @@ static void ui_mode_keypad(int mode) {
   draw_keypad();
   draw_numeric_area_frame();
 #ifdef H4_GRID_MENU
-  draw_numeric_input(kp_buf);
+  if (!profi_active) draw_numeric_input(kp_buf);
 #endif
 }
 
@@ -5260,7 +5430,7 @@ static void keypad_click(int key) {
 
 static void ui_keypad_touch(int touch_x, int touch_y) {
 #ifdef H4_GRID_MENU
-  if (touch_y>=H4_KEY_HEADER_Y && touch_y<H4_KEY_HEADER_Y+H4_KEY_HEADER_H) {
+  if (!profi_active && touch_y>=H4_KEY_HEADER_Y && touch_y<H4_KEY_HEADER_Y+H4_KEY_HEADER_H) {
     if (touch_x>=H4_KEY_CANCEL_X && touch_x<H4_KEY_CANCEL_X+94) {
       touch_wait_release(); keypad_finish(K_CANCEL); return;
     }
@@ -5269,14 +5439,14 @@ static void ui_keypad_touch(int touch_x, int touch_y) {
     }
   }
 #endif
-  const keypad_pos_t *p = &key_pos[keypads->type];
+  const keypad_pos_t *p = &active_key_pos()[keypads->type];
   if (touch_x < p->x_offs || touch_y < p->y_offs ||
       touch_x>=p->x_offs+p->width*(keypads->type==NUM_KEYBOARD?4:10) ||
       touch_y>=p->y_offs+4*p->height) return;
 #ifdef H4_GRID_MENU
   // Gaps between visible buttons are not active.
   int dx=(touch_x-p->x_offs)%p->width, dy=(touch_y-p->y_offs)%p->height;
-  if (dx<3 || dx>=p->width-3 || dy<2 || dy>=p->height-2) return;
+  if (!profi_active && (dx<3 || dx>=p->width-3 || dy<2 || dy>=p->height-2)) return;
 #endif
   // Calculate key position from touch x and y
   touch_x-= p->x_offs; touch_x/= p->width;
@@ -5325,8 +5495,12 @@ static void ui_mode_normal(void) {
   if (ui_mode == UI_NORMAL)
     return;
 #ifdef H4_GRID_MENU
+  if (settings_session) {breeze_show_launcher();return;}
   if (ui_mode==UI_TUNE) tune_restore_range();
   multi_leave();
+  // No native graph is reachable from Breeze, including inherited callbacks.
+  if (!profi_active) {mode_disk_save(false);breeze_show_launcher();return;}
+  plot_cache_set_native(true);
 #endif
 
   set_area_size(AREA_WIDTH_NORMAL, AREA_HEIGHT_NORMAL);
@@ -5347,9 +5521,6 @@ static void ui_mode_normal(void) {
     request_to_redraw(REDRAW_ALL);
 #endif
   ui_mode = UI_NORMAL;
-#ifdef H4_GRID_MENU
-  mode_disk_save(false);
-#endif
 }
 
 #define MARKER_SPEEDUP  3
@@ -5642,7 +5813,7 @@ void breeze_ui_usb_hide(void) {
     usb_touch_held=false;
   }
   touch_start_watchdog();
-  // All USB exits return to autonomous graph mode, not a stale menu cache.
+  // Restore the active UI family after USB; do not reopen stale submenus.
   if (ui_mode==UI_TUNE) tune_restore_range();
   multi_leave();
   set_area_size(AREA_WIDTH_NORMAL,AREA_HEIGHT_NORMAL);
@@ -5650,7 +5821,8 @@ void breeze_ui_usb_hide(void) {
   grid_menu_visible=false;
   menu_invalidate_display();
   operation_requested=OP_NONE;
-  request_to_redraw(REDRAW_ALL|REDRAW_PLOT);
+  if (!profi_active) breeze_show_launcher();
+  else {plot_cache_set_native(true);request_to_redraw(REDRAW_ALL|REDRAW_PLOT);}
 }
 void breeze_ui_usb_prepare_sd(void) {
   if (ui_mode==UI_TUNE) tune_restore_range();
@@ -5660,11 +5832,7 @@ void breeze_ui_usb_prepare_sd(void) {
   f_mount(NULL,"",0);
 }
 void breeze_ui_usb_release_sd(void) {
-  // Avoid overwriting modes.ini that the PC may have edited. The user can
-  // explicitly reload profiles or reboot. No live FatFs object survives MSC.
-  mode_disk_known=false;
-  mode_disk_auto=false;
-  mode_disk_status="Reload after USB";
+  // Profile storage is internal Flash, independent of SD/MSC.
   f_mount(NULL,"",0);
 }
 void breeze_ui_usb_input(bool storage) {
@@ -5695,11 +5863,11 @@ void ui_process(void) {
   if (operation_requested&OP_TOUCH)
     ui_process_touch();
 #ifdef H4_GRID_MENU
-  if (ui_mode==UI_MENU || ui_mode==UI_KEYPAD
+  if (!profi_active && (ui_mode==UI_MENU || ui_mode==UI_KEYPAD
 #ifdef __SD_FILE_BROWSER__
       || ui_mode==UI_BROWSER
 #endif
-     ) breeze_header_status(false);
+     )) breeze_header_status(false);
 #endif
   touch_start_watchdog();
   operation_requested = OP_NONE;
@@ -5775,7 +5943,13 @@ void ui_init() {
   touch_init();
 #ifdef H4_GRID_MENU
   band_reload();
+  // Capture the original Flash/RTC boot state before loading any Breeze data.
+  // Breeze SD/Flash profiles cannot replace this native session snapshot.
+  mode_active=H4_MODE_PROFI;
+  mode_save();
+  mode_active=H4_MODE_NONE;
   mode_disk_load();
+  breeze_show_launcher();
 #endif
   // Set LCD display brightness
  //#ifdef  __LCD_BRIGHTNESS__

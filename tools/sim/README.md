@@ -29,6 +29,10 @@ The tests compare incremental and full Antenna Tune renders pixel by pixel,
 exercise marker moves, all zoom levels, Band Manager multi-selection and Apply,
 synthetic RF models, Touchstone parsing and interpolation, Multi Band SWR cyclic scanning and redraw, and the shared
 calibration/battery header (including status precedence and unchanged redraw).
+A separate navigation test compiles the actual Measurements / Settings / Profi
+transition callbacks, menu tables, disabled mode checks, cache ownership
+transitions and launcher hit geometry with hardware stubs.
+The native sidebar, keypad and browser rendering still require hardware testing.
 
 ## Controls
 
@@ -70,8 +74,10 @@ starts at the file range clipped to instrument limits. Zoom interpolates the
 file, it cannot create additional measured frequency resolution. Touchstone v2,
 noise data and other reference impedances are not supported.
 
-`bands.ini` uses the real firmware parser; an invalid file falls back to
-built-in bands. The file is read at simulator startup, not from a real microSD.
+`bands.ini` uses the real firmware parser and requires `# Breeze bands v1`
+as the first line (see `doc/bands.ini`). An invalid file falls back to built-in
+bands. The simulator never rewrites the supplied host file; firmware storage
+replacement is tested separately with mocked FatFs.
 
 ## Scope and limits
 
@@ -87,3 +93,19 @@ Save writes PPM rather than using the firmware BMP driver.
 
 The simulator is not a hardware performance benchmark. The host build does not change the firmware binary. The extraction script intentionally fails if shared source
 anchors change; update it when refactoring these firmware functions.
+
+The shared plot workspace tests use the actual typed union. The cache harness
+checks all 8,020 bytes, zeroing on ownership changes, preservation on repeated
+Breeze calls, Stored Trace invalidation and native rebuild. The SWR harness
+checks both states coexist during band detail and guards cleanup when the
+native owner holds the memory. Host sizes are checked independently of the
+STM32 linker map.
+
+The profile tests exercise the production UI adapter with mocked acquisition
+and two emulated Flash pages plus mocked FatFs calls (independent SWR/Multi/Profi settings, calibration
+references, CW, changed-only Apply/Plot saves, interrupted writes and A/B recovery). The real
+Flash codec rejects unknown versions, corrupted CRC and invalid fields, and
+handles sequence wrap. The interactive SDL renderer remains a limited SWR
+display simulator; it does not emulate physical Flash or microSD persistence.
+The UI adapter additionally verifies SD priority, changed-only saves, invalid-file
+recovery, Flash fallback, USB MSC exclusion and profile resets.

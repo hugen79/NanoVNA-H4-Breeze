@@ -1,5 +1,8 @@
 # H4-ZK UI 0.4.0 — Measurement Mode Manager
 
+Historical design note. For current Breeze 0.5.2 behavior (Profi, independent
+profiles, and format 3), see [profile storage](Breeze-mode-storage.md).
+
 Baseline: UI 0.3.5. F303/H4, 480 x 320 only. No changes to the legacy linker
 script, stack sizes, sampling, DSP, flash calibration layout or DMA buffers.
 
@@ -59,8 +62,9 @@ zero/init sections. No new static SRAM or DMA buffers. Host test: 1200 bytes for
 profiles, plus IDs (up to 8 bytes). The Cortex-M4 object contains 1200 bytes in
 the CCM section. Full firmware map is required to verify final placement and
 Flash usage. Existing `bands.ini` and debug screenshot shortcut are unchanged.
-Profiles are volatile; `modes.ini`, automatic calibration-slot selection, custom
-plot panels, and sequential multi-band scanning remain future work.
+This section describes the initial implementation. As of 0.5.2/0024,
+[profiles use SD with internal Flash fallback](Breeze-mode-storage.md); Antenna Tune
+and sequential Multi Band SWR are implemented.
 
 ## Host tests
 

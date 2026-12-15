@@ -51,11 +51,27 @@ static map_t markmap[MAX_MARKMAP_Y];
 // Trace data cache, for faster redraw cells
 #define TRACE_INDEX_COUNT (TRACES_MAX+STORED_TRACES)
 
+#ifdef NANOVNA_F303
+#include "breeze_plot_memory.h"
+typedef breeze_plot_index_t index_t;
+// One allocation, in ordinary SRAM, with two typed views. BSS starts cleared.
+breeze_plot_memory_t breeze_plot_memory;
+#define trace_index (breeze_plot_memory.native)
+_Static_assert(TRACE_INDEX_COUNT==5, "H4 native trace count");
+// Ownership changes only in the sweep/UI thread, never in DMA or IRQs.
+static bool native_cache_owned;
+static bool native_cache_ready;
+_Static_assert(sizeof(trace_index)==8020, "H4 native cache size");
+static bool plot_cache_readable(void) {return native_cache_owned && native_cache_ready;}
+bool plot_cache_breeze_owned(void) {return !native_cache_owned;}
+#else
 typedef struct {
   uint16_t x;
   uint16_t y;
 } index_t;
 static index_t trace_index[TRACE_INDEX_COUNT][SWEEP_POINTS_MAX];
+#define plot_cache_readable() true
+#endif
 
 #if 1
 // All used in plot v > 0
@@ -846,6 +862,7 @@ static float distance_of_index(int idx) {
 static uint8_t enabled_store_trace = 0;
 static uint16_t stored_traces_points[TRACE_INDEX_COUNT - TRACES_MAX] = {0};
 void toogleStoredTrace(int t) {
+  if (!plot_cache_readable()) return;
   uint32_t mask = 1<<t;
   if (enabled_store_trace & mask) {
     enabled_store_trace&= ~mask;
@@ -871,6 +888,7 @@ static int getTracesPoints(int t) {
 }
 
 void plot_debug_data(int t, int point, int y) {
+  if (!plot_cache_readable()) return;
   trace_index[TRACES_MAX + t][point].x = CELLOFFSETX + (point-1) * WIDTH / (sweep_points-1);
   trace_index[TRACES_MAX + t][point].y = y;
   redraw_request|= REDRAW_AREA;
@@ -879,6 +897,23 @@ void plot_debug_data(int t, int point, int y) {
 #else
 static int getTracesPoints(int t) {
   return trace[t].enabled ? sweep_points - 1 : 0;
+}
+#endif
+
+#ifdef NANOVNA_F303
+// Invalidate Stored Trace too. Repeated calls with the same owner are harmless.
+void plot_cache_set_native(bool native) {
+  if (native_cache_owned==native) return;
+  native_cache_owned=native;
+  native_cache_ready=false;
+#if STORED_TRACES > 0
+  enabled_store_trace=0;
+  memset(stored_traces_points,0,sizeof(stored_traces_points));
+#endif
+  // Neither view may inherit bytes from the other owner. Keep repeated
+  // same-owner calls harmless, especially while opening a multi-band detail.
+  memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));
+  if (native) request_to_redraw(REDRAW_ALL|REDRAW_PLOT);
 }
 #endif
 
@@ -910,6 +945,7 @@ static void search_index_range_x(int x1, int x2, index_t *index, int *i0, int *i
 #include "icons_marker.c"
 
 void request_to_draw_marker(uint16_t mk_idx) {
+  if (!plot_cache_readable()) return;
   for (int t = 0; t < TRACES_MAX; t++) {
     if (!trace[t].enabled)
       continue;
@@ -959,6 +995,7 @@ static bool _greater(int x, int y) { return x > y; }
 static bool _lesser(int x, int y) { return x < y; }
 
 void marker_search(void) {
+  if (!plot_cache_readable()) return;
   int i, value;
   int found = 0;
   if (current_trace == TRACE_INVALID || active_marker == MARKER_INVALID)
@@ -977,6 +1014,7 @@ void marker_search(void) {
     }
 
 void marker_search_dir(int16_t from, int16_t dir) {
+  if (!plot_cache_readable()) return;
   int i, value;
   int found = -1;
   if (current_trace == TRACE_INVALID || active_marker == MARKER_INVALID)
@@ -1003,6 +1041,7 @@ void marker_search_dir(int16_t from, int16_t dir) {
     }
 
 int distance_to_index(int8_t t, uint16_t idx, int16_t x, int16_t y) {
+  if (!plot_cache_readable()) return 0x7fffffff;
   index_t *index = trace_index[t];
   x-= index[idx].x;
   y-= index[idx].y;
@@ -1010,6 +1049,7 @@ int distance_to_index(int8_t t, uint16_t idx, int16_t x, int16_t y) {
   }
 
 int search_nearest_index(int x, int y, int t) {
+  if (!plot_cache_readable()) return -1;
   int min_i = -1;
   int min_d = MARKER_PICKUP_DISTANCE * MARKER_PICKUP_DISTANCE;
   int i;
@@ -1184,6 +1224,9 @@ static void trace_into_index(int t) {
 // Build graph data and cache it for output
 //**************************************************************************************
 static void plot_into_index(void) {
+#ifdef NANOVNA_F303
+  if (!native_cache_owned) return;
+#endif
   // Mark old markers for erase
   markmap_all_markers();
 //  START_PROFILE;
@@ -1192,6 +1235,9 @@ static void plot_into_index(void) {
     if (trace[t].enabled)
       trace_into_index(t);
 //  STOP_PROFILE;
+#ifdef NANOVNA_F303
+  native_cache_ready=true;
+#endif
   // Marker track on data update
   if (props_mode & TD_MARKER_TRACK)
     marker_search();
@@ -1590,6 +1636,7 @@ static void draw_all_cells(void) {
 // Call this function then need fast draw marker and marker info
 // Used in ui.c for leveler move marker, drag marker and etc.
 void redraw_marker(int8_t marker) {
+  if (!plot_cache_readable()) return;
   if (marker == MARKER_INVALID || !markers[marker].enabled)
     return;
 #ifdef __VNA_MEASURE_MODULE__
@@ -1724,13 +1771,23 @@ static void draw_battery_status(void) {
 //**************************************************************************************
 void draw_all(void) {
 #ifdef __USE_BACKUP__
-  if (redraw_request & REDRAW_BACKUP)
-    update_backup_data();
+  if ((redraw_request & REDRAW_BACKUP)
+#ifdef NANOVNA_F303
+      && native_cache_owned
+#endif
+      ) update_backup_data();
 #endif
 #ifdef BREEZE_USB
   if (breeze_usb_dialog_active()) return;
 #endif
+#ifdef NANOVNA_F303
+  // Completed sweeps still request plots in Breeze; stop before touching
+  // the coordinate cache or the native RTC state.
+  if (!native_cache_owned) {redraw_request=0; return;}
+  if (!native_cache_ready || (redraw_request & REDRAW_PLOT)) plot_into_index();
+#else
   if (redraw_request & REDRAW_PLOT) plot_into_index();
+#endif
   if (area_width == 0) {redraw_request = 0; return;}
   if (redraw_request & REDRAW_CLRSCR) {
     lcd_set_background(LCD_BG_COLOR);
