@@ -1,0 +1,48 @@
+/* H4 only: mutually exclusive native coordinate cache and Breeze workspaces.
+ * All access is CPU-only, in the sweep/UI thread. Never pass this memory to DMA.
+ * Both SWR states must coexist while viewing a band's detail screen. */
+#ifndef BREEZE_PLOT_MEMORY_H
+#define BREEZE_PLOT_MEMORY_H
+#include <stdbool.h>
+#include <stdint.h>
+#include "bands.h"
+#include "breeze_response.h"
+
+typedef struct { uint16_t x, y; } breeze_plot_index_t;
+typedef struct {
+  float value[SWEEP_POINTS_MAX]; // zero is invalid, never a real SWR
+  uint8_t y[SWEEP_POINTS_MAX];
+  uint32_t start,stop,base_start,base_stop;
+  uint8_t zoom;
+  bool zoom_change;
+  int n,best,band;
+  int graph_target,graph_best;
+  bool fresh,ready,dirty;
+} breeze_tune_state_t;
+
+typedef struct {
+  struct { uint32_t frequency; uint16_t swr; } result[H4_BAND_MAX];
+  h4_range_t original;
+  uint32_t mask,dirty;
+  uint8_t list[H4_BAND_MAX], count, scan, selected, top;
+  bool active,detail,manual,full,discard;
+} breeze_multi_state_t;
+
+typedef struct {
+  breeze_tune_state_t tune;
+  breeze_multi_state_t multi;
+} breeze_swr_workspace_t;
+
+typedef union {
+  breeze_plot_index_t native[5][SWEEP_POINTS_MAX]; // 4 traces + Stored Trace
+  breeze_swr_workspace_t swr;
+  breeze_response_workspace_t response;
+} breeze_plot_memory_t;
+
+_Static_assert(sizeof(breeze_plot_memory_t)==8020, "H4 shared plot memory size");
+_Static_assert(sizeof(breeze_swr_workspace_t)<=sizeof(breeze_plot_memory_t), "SWR workspace fits");
+_Static_assert(_Alignof(breeze_plot_memory_t)>=_Alignof(breeze_swr_workspace_t), "SWR workspace alignment");
+_Static_assert(BR_POINTS_MAX==SWEEP_POINTS_MAX, "Response point capacity matches H4");
+_Static_assert(sizeof(breeze_response_workspace_t)<=sizeof(breeze_plot_memory_t), "Response workspace fits");
+extern breeze_plot_memory_t breeze_plot_memory;
+#endif
