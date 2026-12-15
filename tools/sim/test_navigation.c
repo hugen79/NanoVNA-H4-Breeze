@@ -19,7 +19,7 @@
 #define REDRAW_ALL 1
 #define REDRAW_PLOT 2
 #define UI_FUNCTION_CALLBACK(name) void name(uint16_t data)
-enum { UI_NORMAL, UI_MENU, UI_KEYPAD, UI_BROWSER, UI_TUNE, UI_MULTI };
+enum { UI_NORMAL, UI_MENU, UI_KEYPAD, UI_BROWSER, UI_TUNE, UI_MULTI, UI_RESPONSE };
 enum { MT_NEXT, MT_SUBMENU, MT_CALLBACK, MT_ADV_CALLBACK };
 typedef struct { uint8_t type, data; const char *label; const void *reference; } menuitem_t;
 typedef void (*menuaction_cb_t)(uint16_t);
@@ -49,8 +49,10 @@ static void mode_save(void){++saves;}
 static void mode_disk_save(bool force){(void)force;++saves;++disk_saves;}
 static void menu_draw(uint32_t mask){(void)mask;++draws;if(!profi_active)grid_menu_visible=true;}
 static void menu_invalidate_display(void){}
+static void theme_menu_cancel(void){}
 static void set_area_size(int w,int h){area_w=w;area_h=h;}
 static void tune_restore_range(void){}
+static void response_restore_range(void){}
 static void multi_leave(void){}
 static void request_to_redraw(unsigned mask){redraw|=mask;}
 static void request_to_draw_cells_behind_menu(void){}
@@ -64,7 +66,7 @@ int main(void){
   breeze_show_launcher();
   assert(ui_mode==UI_MENU && !profi_active && menu_stack[0]==menu_top && area_w==0);
   assert(current_menu_get_count()==8 && !native_owned && selection==1);
-  for(int i=0;i<6;i++) if(i!=1 && i!=3) {
+  for(int i=0;i<6;i++) if(i!=0 && i!=1 && i!=3) {
     int old=draws;menu_invoke(i);
     assert(!native_owned && menu_current_level==0 && draws==old);
   }

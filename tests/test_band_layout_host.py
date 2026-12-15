@@ -44,17 +44,21 @@ struct mock_vmt { _base_sequential_stream_methods };
 typedef struct { const struct mock_vmt *vmt; } BaseSequentialStream;
 #define streamPut(s,c) ((s)->vmt->put((s),(c)))
 typedef int menuitem_t;
-static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, advanced[]={5}, menu_swr[]={6};
+static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, advanced[]={5}, menu_swr[]={6},menu_response[]={7};
 static const menuitem_t menu_reset_settings[]={7},menu_reset_cal[]={8},menu_reset_profiles[]={9},menu_reset_factory[]={10};
 static menuitem_t band_picker[]={4};
+static const menuitem_t menu_grid_sweep[]={13},menu_sweep_points[]={14,18},menu_bandwidth[]={15},menu_power[]={16},menu_cal[]={17};
+static const menuitem_t menu_theme[]={11}, menu_config[]={12};
 static const menuitem_t *menu_stack[1]={menu_band_range};
 static int menu_current_level;
-static unsigned count=7;
+static unsigned count=8;
 static h4_range_t band_draft={6940000,14455000};
 static uint32_t band_mask;
 static unsigned band_count;
 static const h4_band_t *band_table;
-static bool grid_menu_visible;
+static bool grid_menu_visible, profi_active;
+static void menu_draw_buttons(const menuitem_t *m,uint32_t mask){(void)m;(void)mask;assert(!"unexpected native menu");}
+static void plot_cache_set_native(bool native){assert(!native);}
 static int menu_drawn_layout=-1;
 static const char *menu_drawn_title;
 static unsigned fills, body_clears, full_clears, plot_labels, tile_writes, range_labels, range_clears;
@@ -81,7 +85,7 @@ static void breeze_header_begin(const char *title,int h){assert(title&&h==36);}
 static void breeze_header_title(const char *title,int y,int w){assert(title&&y==10&&w==320);}
 static void set_area_size(int w,int h){assert(!w&&!h);}
 static bool menu_is_launcher(void){return menu_stack[0]==launcher;}
-static bool menu_is_grid(void){return menu_is_launcher()||menu_stack[0]==advanced;}
+static bool menu_is_grid(void){return menu_is_launcher();}
 static int current_menu_get_count(void){return count;}
 static const char *sub_title(void){return menu_stack[0]==menu_band_range?"Band range":menu_stack[0]==band_picker?"Select bands":"Ordinary";}
 '''
@@ -100,28 +104,52 @@ static void grid_draw(uint32_t mask){sub_draw(mask);}
 render = part('static void menu_draw(uint32_t mask) {', '\n#if 0\nstatic void erase_menu_buttons')
 main = r'''
 static void geometry_check(void){
- for(int i=0;i<7;i++){
-  sub_rect_t a=sub_rect(i,7);
+ for(int i=0;i<8;i++){
+  sub_rect_t a=sub_rect(i,8);
   assert(a.x>=0&&a.y>=36&&a.x+a.w<=480&&a.y+a.h<=315);
-  assert(sub_hit_test(a.x+a.w/2,a.y+a.h/2,7)==i);
-  assert(sub_hit_test(a.x,a.y,7)==i);
-  assert(sub_hit_test(a.x+a.w-1,a.y+a.h-1,7)==i);
+  assert(sub_hit_test(a.x+a.w/2,a.y+a.h/2,8)==i);
+  assert(sub_hit_test(a.x,a.y,8)==i);
+  assert(sub_hit_test(a.x+a.w-1,a.y+a.h-1,8)==i);
   for(int j=0;j<i;j++){
-   sub_rect_t b=sub_rect(j,7);
+   sub_rect_t b=sub_rect(j,8);
    assert(a.x>=b.x+b.w||b.x>=a.x+a.w||a.y>=b.y+b.h||b.y>=a.y+a.h);
   }
  }
- assert(sub_rect(0,7).w==466&&sub_rect(0,7).h>=60);
- assert(sub_rect(1,7).w==466&&sub_rect(1,7).h>=40);
- assert(sub_rect(2,7).y==sub_rect(3,7).y);
- assert(sub_rect(4,7).y==sub_rect(5,7).y&&sub_rect(5,7).y==sub_rect(6,7).y);
- assert(sub_hit_test(425,18,7)==-1&&sub_hit_test(240,126,7)==-1);
+ assert(sub_rect(0,8).w==466&&sub_rect(0,8).h>=60);
+ assert(sub_rect(1,8).w==231&&sub_rect(2,8).w==231&&sub_rect(1,8).y==sub_rect(2,8).y);
+ assert(sub_rect(3,8).y==sub_rect(4,8).y);
+ assert(sub_rect(5,8).y==sub_rect(6,8).y&&sub_rect(6,8).y==sub_rect(7,8).y);
+ assert(sub_hit_test(425,18,8)==-1&&sub_hit_test(240,126,8)==-1);
+}
+static void sweep_geometry_check(void){
+ const menuitem_t *menus[]={menu_grid_sweep,menu_sweep_points+1,menu_bandwidth,menu_power};
+ const int counts[]={4,6,7,6};
+ for(int k=0;k<4;++k){
+  menu_stack[0]=menus[k];int n=counts[k];
+  for(int i=0;i<n;++i){
+   sub_rect_t r=sub_rect(i,n);
+   assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=315);
+   assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,n)==i);
+   for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,n);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
+  }
+  assert(sub_hit_test(100,280,n)==n-1&&sub_hit_test(350,280,n)==-1);
+ }
+ menu_stack[0]=menu_sweep_points+1;
+ assert(sub_hit_test(350,210,6)==-1); // no sixth preset or manual entry
+ menu_stack[0]=menu_grid_sweep;
+ assert(sub_hit_test(100,70,4)==0&&sub_hit_test(350,70,4)==1);
+ assert(sub_hit_test(100,140,4)==2&&sub_hit_test(350,140,4)==-1);
+ assert(sub_hit_test(100,210,4)==-1&&sub_hit_test(350,210,4)==-1);
+ menu_stack[0]=menu_cal;
+ for(int n=9;n<=10;++n){sub_rect_t r=sub_rect(n-1,n);assert(r.x==7&&r.y>240&&sub_hit_test(r.x+r.w/2,r.y+r.h/2,n)==n-1);}
+ menu_stack[0]=menu_band_range;
+ puts("Sweep tiles and option lists: order / gaps / touch targets / bottom-left Back: PASS");
 }
 int main(void){
- geometry_check();
+ geometry_check();sweep_geometry_check();
  band_table=h4_default_bands;band_count=h4_default_band_count;
  char text[64];
- band_mask=(1u<<6)|(1u<<7)|(1u<<8);
+ band_mask=(1u<<4)|(1u<<5)|(1u<<6);
  band_selection_label(text,sizeof(text)); assert(!strcmp(text,"Bands\n40m + 30m + 20m\n7.000 000 MHz - 14.350 000 MHz"));
  // The selected preset's raw endpoints must not depend on the draft.
  band_draft=(h4_range_t){4900000,18655000};
@@ -132,32 +160,94 @@ int main(void){
  for(unsigned i=0;i<32;i++) {memset(&long_bands[i],0,sizeof(long_bands[i]));snprintf(long_bands[i].name,16,"WWWWWWWWWWWWW%02u",i);long_bands[i].start=1000000000u;long_bands[i].stop=1500000000u;}
  band_table=long_bands;band_count=32;band_mask=UINT32_MAX;
  for(unsigned cap=24;cap<=64;cap++) {memset(text,0x55,sizeof(text));band_selection_label(text,cap);assert(strlen(text)<cap&&strchr(text,'\n'));if(cap<64)assert(text[cap]==0x55);if(cap==64)assert(strstr(text,"\n1.000 000 000 GHz - 1.500 000 000 GHz"));}
- menu_draw(UINT32_MAX);assert(full_clears==1&&plot_labels==0&&tile_writes==7);
- unsigned oldfills=fills;menu_draw(UINT32_MAX);assert(fills==oldfills&&tile_writes==7);
- changed_index=2;menu_draw(UINT32_MAX);assert(fills==oldfills&&tile_writes==8);
- menu_stack[0]=ordinary;menu_draw(UINT32_MAX);assert(body_clears==1&&plot_labels==0&&tile_writes==15);
- assert(sub_hit_test(425,18,7)==-1);
- menu_stack[0]=menu_band_range;menu_draw(UINT32_MAX);assert(body_clears==2&&plot_labels==0&&tile_writes==22);
- menu_stack[0]=band_picker;menu_draw(UINT32_MAX);assert(body_clears==3&&plot_labels==0&&sub_hit_test(425,18,7)==-1);
+ menu_draw(UINT32_MAX);assert(full_clears==1&&plot_labels==0&&tile_writes==8);
+ unsigned oldfills=fills;menu_draw(UINT32_MAX);assert(fills==oldfills&&tile_writes==8);
+ changed_index=2;menu_draw(UINT32_MAX);assert(fills==oldfills&&tile_writes==9);
+ menu_stack[0]=ordinary;menu_draw(UINT32_MAX);assert(body_clears==1&&plot_labels==0&&tile_writes==17);
+ assert(sub_hit_test(425,18,8)==-1);
+ menu_stack[0]=menu_band_range;menu_draw(UINT32_MAX);assert(body_clears==2&&plot_labels==0&&tile_writes==25);
+ menu_stack[0]=band_picker;menu_draw(UINT32_MAX);assert(body_clears==3&&plot_labels==0&&sub_hit_test(425,18,8)==-1);
  assert(range_labels==1&&!strcmp(last_range,"6.940 000 MHz - 14.455 000 MHz"));
  oldfills=fills;menu_draw(UINT32_MAX);assert(fills==oldfills&&range_labels==1);
  band_draft=(h4_range_t){5897500,15452500};menu_draw(UINT32_MAX);
  assert(range_labels==2&&range_clears==1&&!strcmp(last_range,"5.897 500 MHz - 15.452 500 MHz"));
  assert(body_clears==3&&full_clears==1);
  menu_stack[0]=launcher;count=9;menu_draw(UINT32_MAX);assert(menu_drawn_layout==101&&plot_labels==0);
- menu_stack[0]=advanced;menu_draw(UINT32_MAX);assert(menu_drawn_layout==0&&plot_labels==0);
+ menu_stack[0]=advanced;menu_draw(UINT32_MAX);assert(menu_drawn_layout==(int)count&&plot_labels==0);
  puts("Band layout, labels, hidden Plot, and partial redraw routing passed.");
 }
 '''
 menu = part('static const menuitem_t menu_band_range[]={', '\n#endif')
-expected = ['menu_band_select_acb', 'KM_BAND_EXPANSION', 'KM_BAND_START', 'KM_BAND_STOP', 'menu_back_cb', 'menu_band_cancel_cb', 'menu_band_apply_acb']
+expected = ['menu_band_select_acb', 'KM_BAND_EXPANSION', 'menu_show_bands_cb', 'KM_BAND_START', 'KM_BAND_STOP', 'menu_back_cb', 'menu_band_cancel_cb', 'menu_band_apply_acb']
 positions = [menu.index(x) for x in expected]
-assert positions == sorted(positions) and menu.count('{MT_') == 8
+assert positions == sorted(positions) and menu.count('{MT_') == 9
 assert 'Reset range' not in menu and 'Reload bands' not in menu
+# Check production menu routing and ensure the legacy Profi root is separate.
+sweep = part('static const menuitem_t menu_grid_sweep[] = {', '\n};')
+assert sweep.count('{ MT_') == 4 and 'menu_pause_acb' not in sweep
+assert [sweep.index(x) for x in ('menu_points_sel_acb','menu_bandwidth_sel_acb','menu_power_sel_acb','menu_back')] == sorted(sweep.index(x) for x in ('menu_points_sel_acb','menu_bandwidth_sel_acb','menu_power_sel_acb','menu_back'))
+cal = part('const menuitem_t menu_cal[] = {', '\n};')
+assert '"Sweep",        menu_grid_sweep' in cal
+for name in ('menu_swr','menu_response'):
+    assert '"Calibration",menu_cal' in part(f'static const menuitem_t {name}[]={{','\n};')
+profi = part('static const menuitem_t menu_profi_cal[]={','\n};')
+assert 'menu_power_sel_acb' in profi and 'menu_grid_sweep' not in profi
+# Compile the actual selector, preset callbacks and menu table, including
+# native chained Back traversal. No hardware or calibration is emulated.
+assert '{menu_sweep_points + 1,"Sweep points"}' in s
+native_header=(root/'nanovna.h').read_text()
+preset_defs=native_header[native_header.index('// Optional sweep point (in UI menu)'):native_header.index('extern float measured')]
+points_head=r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define H4_GRID_MENU 1
+#define SWEEP_POINTS_MAX 401
+#define R_LINK_COLOR ""
+#define UI_FUNCTION_ADV_CALLBACK(name) void name(uint16_t data, button_t *b)
+#define BUTTON_ICON_GROUP_CHECKED 1
+#define BUTTON_ICON_GROUP 0
+enum {MT_NEXT, MT_CALLBACK, MT_ADV_CALLBACK, KM_POINTS=9};
+typedef struct {int icon;struct {unsigned u;} p1;} button_t;
+typedef struct {int type,data;const char *label;const void *reference;} menuitem_t;
+static bool profi_active;
+static unsigned sweep_points=101, manual_calls;
+static const menuitem_t *opened;
+static void menu_push_submenu(const menuitem_t *m){opened=m;}
+static void set_sweep_points(unsigned n){sweep_points=n;}
+static void menu_keyboard_acb(uint16_t d,button_t *b){assert(d==KM_POINTS&&!b);manual_calls++;}
+static const menuitem_t menu_back[]={{MT_CALLBACK,0,"Back",NULL},{MT_NEXT,0,NULL,NULL}};
+'''
+points_code=part('const menuitem_t menu_sweep_points[];', 'const menuitem_t menu_power[];')+part('const menuitem_t menu_sweep_points[] = {','\n#ifdef H4_GRID_MENU')+part('static const menuitem_t *menu_next_item(', 'static const menuitem_t *current_menu_item(')
+points_main=r'''
+int main(void){
+ const unsigned values[]={51,101,201,301,401};
+ button_t b={0};menu_points_sel_acb(0,&b);assert(b.p1.u==101&&!opened);
+ menu_points_sel_acb(0,NULL);assert(opened==menu_sweep_points+1);
+ const menuitem_t *m=opened;
+ for(unsigned i=0;i<5;i++,m=menu_next_item(m)){
+  assert(m->type==MT_ADV_CALLBACK&&m->reference==menu_points_acb);
+  menu_points_acb(m->data,&b);assert(b.p1.u==values[i]);
+  menu_points_acb(m->data,NULL);assert(sweep_points==values[i]);
+  menu_points_acb(m->data,&b);assert(b.icon==BUTTON_ICON_GROUP_CHECKED);
+ }
+ assert(m==menu_back&&menu_next_item(m)==NULL&&!manual_calls);
+ profi_active=true;menu_points_sel_acb(0,NULL);assert(opened==menu_sweep_points);
+ assert(opened->data==KM_POINTS&&opened->reference==menu_keyboard_acb);
+ menu_keyboard_acb(opened->data,NULL);assert(manual_calls==1);
+ assert(menu_next_item(opened)==menu_sweep_points+1);
+ puts("Breeze preset-only selector; native Profi manual entry: PASS");
+}
+'''
 fmt=(root/'chprintf.c').read_text()
 formatter=fmt[fmt.index('// Enable [flags]'):]
 with tempfile.TemporaryDirectory(prefix='h4-band-layout-') as tmp:
     source=Path(tmp)/'test.c'; binary=Path(tmp)/'test'
     source.write_text(head+formatter+cache+label+geometry+stubs+render+main)
     subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-const-variable','-no-pie','-fsanitize=address,undefined','-g','-I',str(root),str(source),str(root/'bands.c'),'-o',str(binary)],check=True)
+    subprocess.run([str(binary)],check=True)
+    source.write_text(points_head+preset_defs+points_code+points_main)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-no-pie','-fsanitize=address,undefined','-g',str(source),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

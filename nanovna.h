@@ -1085,7 +1085,9 @@ void plot_init(void);
 #ifdef NANOVNA_F303
 // Sweep/UI-thread ownership of all native trace coordinate storage.
 void plot_cache_set_native(bool native);
-bool plot_cache_breeze_owned(void);
+bool plot_cache_breeze_owned(void); // SWR family only
+void plot_cache_set_response(void);
+bool plot_cache_response_owned(void);
 #endif
 void update_grid(freq_t fstart, freq_t fstop);
 void request_to_redraw(uint16_t mask);
@@ -1417,6 +1419,7 @@ int caldata_save_only(uint32_t id);
 int caldata_recall_only(uint32_t id);
 int load_calibration_only(uint32_t id);
 bool ui_native_calibration_mode(void);
+pixel_t ui_sweep_progress_color(bool clear);
 #endif
 const properties_t *get_properties(uint32_t id);
 

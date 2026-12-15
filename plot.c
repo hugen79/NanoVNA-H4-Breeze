@@ -54,16 +54,19 @@ static map_t markmap[MAX_MARKMAP_Y];
 #ifdef NANOVNA_F303
 #include "breeze_plot_memory.h"
 typedef breeze_plot_index_t index_t;
-// One allocation, in ordinary SRAM, with two typed views. BSS starts cleared.
+// One allocation, in ordinary SRAM, with mutually exclusive typed views.
 breeze_plot_memory_t breeze_plot_memory;
 #define trace_index (breeze_plot_memory.native)
 _Static_assert(TRACE_INDEX_COUNT==5, "H4 native trace count");
 // Ownership changes only in the sweep/UI thread, never in DMA or IRQs.
-static bool native_cache_owned;
+enum {PLOT_OWNER_SWR, PLOT_OWNER_NATIVE, PLOT_OWNER_RESPONSE};
+static uint8_t plot_owner; // BSS starts in the SWR family.
 static bool native_cache_ready;
 _Static_assert(sizeof(trace_index)==8020, "H4 native cache size");
-static bool plot_cache_readable(void) {return native_cache_owned && native_cache_ready;}
-bool plot_cache_breeze_owned(void) {return !native_cache_owned;}
+static bool plot_cache_readable(void) {return plot_owner==PLOT_OWNER_NATIVE && native_cache_ready;}
+// Historical API is used only by the two SWR modes; never alias Response.
+bool plot_cache_breeze_owned(void) {return plot_owner==PLOT_OWNER_SWR;}
+bool plot_cache_response_owned(void) {return plot_owner==PLOT_OWNER_RESPONSE;}
 #else
 typedef struct {
   uint16_t x;
@@ -902,19 +905,23 @@ static int getTracesPoints(int t) {
 
 #ifdef NANOVNA_F303
 // Invalidate Stored Trace too. Repeated calls with the same owner are harmless.
-void plot_cache_set_native(bool native) {
-  if (native_cache_owned==native) return;
-  native_cache_owned=native;
+static void plot_cache_set_owner(uint8_t owner) {
+  if (plot_owner==owner) return;
+  plot_owner=owner;
   native_cache_ready=false;
 #if STORED_TRACES > 0
   enabled_store_trace=0;
   memset(stored_traces_points,0,sizeof(stored_traces_points));
 #endif
-  // Neither view may inherit bytes from the other owner. Keep repeated
+  // No view may inherit bytes from another owner. Keep repeated
   // same-owner calls harmless, especially while opening a multi-band detail.
   memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));
-  if (native) request_to_redraw(REDRAW_ALL|REDRAW_PLOT);
+  if (owner==PLOT_OWNER_NATIVE) request_to_redraw(REDRAW_ALL|REDRAW_PLOT);
 }
+void plot_cache_set_native(bool native) {
+  plot_cache_set_owner(native?PLOT_OWNER_NATIVE:PLOT_OWNER_SWR);
+}
+void plot_cache_set_response(void) {plot_cache_set_owner(PLOT_OWNER_RESPONSE);}
 #endif
 
 //**************************************************************************************
@@ -1225,7 +1232,7 @@ static void trace_into_index(int t) {
 //**************************************************************************************
 static void plot_into_index(void) {
 #ifdef NANOVNA_F303
-  if (!native_cache_owned) return;
+  if (plot_owner!=PLOT_OWNER_NATIVE) return;
 #endif
   // Mark old markers for erase
   markmap_all_markers();
@@ -1773,7 +1780,7 @@ void draw_all(void) {
 #ifdef __USE_BACKUP__
   if ((redraw_request & REDRAW_BACKUP)
 #ifdef NANOVNA_F303
-      && native_cache_owned
+      && plot_owner==PLOT_OWNER_NATIVE
 #endif
       ) update_backup_data();
 #endif
@@ -1783,7 +1790,7 @@ void draw_all(void) {
 #ifdef NANOVNA_F303
   // Completed sweeps still request plots in Breeze; stop before touching
   // the coordinate cache or the native RTC state.
-  if (!native_cache_owned) {redraw_request=0; return;}
+  if (plot_owner!=PLOT_OWNER_NATIVE) {redraw_request=0; return;}
   if (!native_cache_ready || (redraw_request & REDRAW_PLOT)) plot_into_index();
 #else
   if (redraw_request & REDRAW_PLOT) plot_into_index();

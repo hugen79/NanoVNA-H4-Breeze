@@ -1,5 +1,35 @@
 # Breeze changelog
 
+## 0.6.0
+
+- 0029–0030: replace band checkboxes with selected/unselected color tiles;
+  preserve original names and use Atkinson 22 with long-label fallback.
+- 0031–0034: central palette, SD `themes.ini`, theme preview and selection,
+  changed-only Apply, file recovery, shared-render palette audit.
+- 0035/0035a: independent Response workspace within the existing 8020-byte
+  union; three owner families, phase interpolation and macro collision fix.
+  Limit temporary Breeze Zoom to 1x/2x/4x.
+- 0036: enable Frequency Response, real S21/S11 measurements, M1, BMP and
+  two curves with independent axes.
+- 0037: persistent shared left/right scale policies, hysteresis, clipping
+  and tile redraw improvements.
+- 0038: independent BPF/LPF/HPF/BSF analysis at peak minus 3 dB, cutoff
+  interpolation, minimal result overlay, OFF.
+- 0039: Memory Trace store/show/hide/clear, frequency-aligned comparison,
+  no analysis or persistence of the stored trace.
+- 0040: release version in Breeze About, documentation and repair of
+  host test harnesses; no measurement, calibration, layout or storage
+  algorithm changes. See [audit](doc/Breeze-0.6.0-audit.md).
+- 0041: shared Band range Show bands toggle with independent per-mode
+  persistence; use theme colors for automatic amateur-band overlays in
+  Antenna SWR, Multi Band detail and Frequency Response, including Zoom.
+  Reuse the former reserved profile byte without changing the format.
+- 0042: expose Sweep points, IF bandwidth and Power via Breeze Calibration /
+  Sweep; reuse native setters and existing per-mode profiles. Keep Back at
+  lower left; omit Pause sweep; leave Profi unchanged.
+- 0043: Breeze Sweep points offers presets only (51/101/201/301/401);
+  keep native manual entry in Profi and reuse the existing preset table.
+
 ## 0.5.2 (development)
 
 - Boot directly to Measurements; retain the six existing measurement groups.

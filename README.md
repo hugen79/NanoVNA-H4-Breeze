@@ -9,7 +9,32 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 ![](doc/NanoVNA-H-2.jpg)
 
 
-## Breeze 0.5.2 (NanoVNA-H4, development)
+## Breeze 0.6.0 (NanoVNA-H4 only)
+
+- Dedicated Frequency Response screen: S21 LogMag + S11 SWR (default),
+  S21 LogMag + S11 LogMag, or S21 LogMag + S21 Phase.
+- Independent left/right scale policies: Default, Auto Max, Auto Min and
+  Auto Min Max; shared across the three graph combinations and persisted
+  through the existing Breeze profile storage.
+- Independent manual M1, temporary 1x/2x/4x Zoom and BMP screenshots.
+- Optional BPF, LPF, HPF and BSF analysis at peak S21 minus 3 dB;
+  interpolated cutoff frequencies and bandwidth, without F0 or Q.
+- One temporary Memory Trace for comparison, with no markers or analysis
+  of the stored curve; no SD or Flash writes for Memory Trace.
+- Theme selection, preview, Apply/Back and Reload SD in Settings. Copy
+  [themes.ini](doc/themes.ini) to the SD root; the active theme is stored
+  in the same file. One built-in Breeze palette is available without SD.
+- Select bands uses green/gray tiles, original preset names and Atkinson 22
+  with fallback for long names. Profi retains its native UI and palette.
+- No new static SRAM/CCM for Frequency Response; the 8,020-byte shared
+  plot workspace is reused. Three future measurement groups stay disabled.
+- [Release audit and hardware validation](doc/Breeze-0.6.0-audit.md).
+
+Build for H4 with `make TARGET=F303 -j$(nproc)`. The Breeze About header
+shows 0.6.0; the native NanoVNA console `version` remains 1.2.50 for client
+compatibility. Hardware tests are not a complete RF validation.
+
+## Breeze 0.5.2 (historical)
 
 - Measurements launcher, global Settings and original NanoVNA Profi mode.
 - Independent Antenna SWR and Multi Band SWR profiles on microSD, with internal Flash A/B fallback; Profi
@@ -20,7 +45,7 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 - Reuse the 8,020-byte native coordinate cache for specialized Breeze displays.
 - [Hybrid profile storage](doc/Breeze-mode-storage.md): automatic changed-only Apply/Plot saves;
   save new calibrations to a slot before switching modes. No old profile migration.
-- [Versioned band table](doc/bands.ini): 22 defaults, 14 quick entries.
+- [Versioned band table](tests/fixtures/bands-v1.ini): 22 defaults, 14 quick entries.
   Missing or incompatible bands.ini is recreated; valid custom tables are retained.
 
 ## Breeze 0.5.0 (NanoVNA-H4)
@@ -51,9 +76,8 @@ use an authorized identity before public distribution.
 
 ## 编译
 ## Build firmware
-NanoVNA-H   `TARGET = F072`
-
-NanoVNA-H4 `TARGET = F303`
+Breeze supports NanoVNA-H4 (`TARGET = F303`) only. The original upstream
+F072 target is not a supported Breeze build.
 
 
 

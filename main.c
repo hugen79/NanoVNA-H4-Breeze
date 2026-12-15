@@ -1193,7 +1193,11 @@ static bool sweep(bool break_on_operation, uint16_t mask)
   int delay = 0;
   float offset = vna_expf(s21_offset * (logf(10.0f) / 20.0f));
 //  START_PROFILE;
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+  background_color=ui_sweep_progress_color(false);
+#else
   lcd_set_background(LCD_SWEEP_LINE_COLOR);
+#endif
   // Wait some time for stable power
   int st_delay = DELAY_SWEEP_START;
   int bar_start = 0;
@@ -1271,7 +1275,11 @@ static bool sweep(bool break_on_operation, uint16_t mask)
     }
   }
   if (bar_start){
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+    background_color=ui_sweep_progress_color(true);
+#else
     lcd_set_background(LCD_GRID_COLOR);
+#endif
     lcd_fill(OFFSETX+CELLOFFSETX, OFFSETY, bar_start, 1);
   }
 

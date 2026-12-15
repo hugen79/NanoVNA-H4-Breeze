@@ -47,17 +47,18 @@ void h4_store_pack(h4_store_record *out,uint32_t sequence,uint32_t bands,h4_mode
   }
   out->checksum=record_crc(out);
 }
-static bool valid_profile(const h4_store_profile *p,const h4_store_limits *l) {
+static bool valid_profile(const h4_store_profile *p,const h4_store_limits *l, unsigned id) {
   const h4_mode_range *r=&p->range;const h4_mode_view *v=&p->view;
   if (r->valid>1 || v->valid>1 || r->valid!=v->valid) return false;
   if (!r->valid) return true;
   if (r->range.start<l->min_freq || r->range.stop>l->max_freq || r->range.start>=r->range.stop ||
       r->points<l->min_points || r->points>l->max_points || r->bandwidth>511 ||
-      r->expansion>H4_BAND_EXP_MAX || r->manual>1 || r->per_band>1 || r->running>1 ||
+      r->expansion>H4_BAND_EXP_MAX || r->manual>1 || r->show_bands>1 || r->running>1 ||
       (r->power>3 && r->power!=H4_PROFILE_POWER_AUTO) ||
       (r->cal_slot>=l->cal_slots && r->cal_slot!=H4_PROFILE_NO_CAL) ||
       r->cal_options>3 || r->smooth>8 || r->swr_scale>=H4_SWR_SCALE_COUNT ||
       r->swr_limit>=H4_SWR_LIMIT_COUNT || r->display_options>15 || r->step>l->max_freq || r->lever>4) return false;
+  if (id==H4_MODE_RESPONSE && r->swr_scale>=4u) return false;
   if (!finite_float(r->delay[0]) || !finite_float(r->delay[1]) || !finite_float(r->delay_step) ||
       !finite_float(r->offset) || !finite_float(r->portz) || !finite_float(r->load_r) ||
       !finite_float(r->measure_r) || !finite_float(r->cable_len) ||
@@ -79,7 +80,7 @@ bool h4_store_valid(const h4_store_record *r,const h4_store_limits *l) {
   if (!r || r->magic!=H4_STORE_MAGIC || r->version!=H4_STORE_VERSION || r->size!=sizeof(*r) ||
       r->checksum!=record_crc(r) || (r->active>=H4_MODE_PROFI && r->active!=H4_MODE_NONE)) return false;
   for (unsigned i=0;i<H4_MODE_PROFI;++i) {
-    if (!valid_profile(&r->profile[i],l)) return false;
+    if (!valid_profile(&r->profile[i],l,i)) return false;
     if (r->profile[i].range.valid && h4_mode_group_for((h4_mode_id)i)==H4_GROUP_CABLE &&
         (!r->profile[i].range.vf || r->profile[i].range.vf>100)) return false;
   }
@@ -96,11 +97,11 @@ bool h4_store_same(const h4_store_record *a,const h4_store_record *b) {
   // Last active mode is navigation state, not a reason to erase Flash.
   for (unsigned i=0;i<H4_MODE_PROFI;++i) {
     const h4_store_profile *x=&a->profile[i], *y=&b->profile[i];
-    if (i!=H4_MODE_SWR && i!=H4_MODE_MULTI) {
+    if (i!=H4_MODE_SWR && i!=H4_MODE_MULTI && i!=H4_MODE_RESPONSE) {
       if (memcmp(x,y,sizeof(*x))) return false;
       continue;
     }
-    // SWR's temporary sweep/zoom and M1 movement change marker coordinates.
+    // Dedicated modes' temporary sweep/zoom can change native marker coordinates.
     // These are not setup changes; the detail plot centers M1 on entry.
     if (memcmp(x,y,offsetof(h4_store_profile,view.mk)) ||
         memcmp(&x->view.flags,&y->view.flags,

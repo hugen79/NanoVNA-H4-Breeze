@@ -1,12 +1,12 @@
 /* Breeze H4: private presentation code, included only by ui.c.
  * All persistent samples are CPU-only. Only spi_buffer goes to the LCD. */
-#define AT_BG RGB565(12,19,29)
-#define AT_GREEN RGB565(124,228,166)
-#define AT_YELLOW RGB565(248,211,72)
-#define AT_GRAPH RGB565(16,27,37)
-#define AT_BAND RGB565(40,72,61)
-#define AT_INFO RGB565(51,48,33)
-#define AT_RULE RGB565(67,87,105)
+#define AT_BG (breeze_theme.background)
+#define AT_GREEN (breeze_theme.band_text)
+#define AT_YELLOW (breeze_theme.trace_1)
+#define AT_GRAPH (breeze_theme.graph_background)
+#define AT_BAND (breeze_theme.band_fill)
+#define AT_INFO (breeze_theme.advice_background)
+#define AT_RULE (breeze_theme.rule)
 
 #include "icons_marker.c"
 #include <stdlib.h>
@@ -20,8 +20,8 @@
 // A zero frequency is never valid, 0 SWR means no valid sample, 500 = HIGH.
 #define MB_HIGH 500u
 #define MB_ROWS 6
-#define MB_SCAN_BG RGB565(32,75,112)
-#define MB_SELECT RGB565(255,255,0)
+#define MB_SCAN_BG (breeze_theme.scan_background)
+#define MB_SELECT (breeze_theme.selection)
 static void multi_start(uint32_t mask);
 static void multi_resume(void);
 static void multi_leave(void);
@@ -54,7 +54,7 @@ static void tune_zoom(void) {
   uint32_t f=getFrequency(markers[0].index);
   uint32_t span=at.base_stop-at.base_start;
   if (!span) return;
-  unsigned zoom=at.zoom>=8?1:at.zoom*2;
+  unsigned zoom=breeze_next_zoom(at.zoom);
   uint32_t width=span/zoom;
   if (!width) {zoom=1;width=span;}
   // Center on M1 when possible, but never scan outside the original range.
@@ -97,7 +97,13 @@ static void tune_open(uint16_t data) {
   } else tune_open_single();
 }
 static bool tune_band_return(void) {
-  if (!menu_current_level || menu_stack[menu_current_level-1]!=menu_swr) return false;
+  if (!menu_current_level) return false;
+#ifdef BREEZE_RESPONSE_UI
+  if (menu_stack[menu_current_level-1]==menu_response) {
+    menu_move_back(false);response_open();return true;
+  }
+#endif
+  if (menu_stack[menu_current_level-1]!=menu_swr) return false;
   menu_move_back(false);
   tune_open(0);
   return true;
@@ -279,11 +285,12 @@ static void tune_status(void) {
 static void tune_row_marker(int x,int cy,int number,pixel_t color) {
   const uint8_t *plate=MARKER_BITMAP(0),*symbol=MARKER_BITMAP(number);
   const int stride=(MARKER_WIDTH+7)/8;
+  const pixel_t ink=breeze_theme_marker_ink(color);
   lcd_bulk_finish();
   for (int r=0;r<MARKER_HEIGHT;++r) for (int c=0;c<MARKER_WIDTH;++c) {
     unsigned mask=0x80u>>(c%8);
     int k=r*stride+c/8;
-    spi_buffer[r*MARKER_WIDTH+c]=(symbol[k]&mask)?GET_PALTETTE_COLOR(LCD_TXT_SHADOW_COLOR):
+    spi_buffer[r*MARKER_WIDTH+c]=(symbol[k]&mask)?ink:
                                (plate[k]&mask)?color:AT_BG;
   }
   lcd_bulk(x,cy-MARKER_HEIGHT/2,MARKER_WIDTH,MARKER_HEIGHT);
@@ -295,10 +302,10 @@ static void tune_row(int row,const char *name,const char *value) {
   grid_fill(188,y-11,285,23,AT_BG);
   at_text(190,y,name,&aa_font_13,GRID_SECONDARY,AT_BG);
   if (row==0 || row==3) {
-    tune_row_marker(190+width+4,y,row==0?2:1,row==0?GRID_TEXT:AT_YELLOW);
+    tune_row_marker(190+width+4,y,row==0?2:1,row==0?breeze_theme.marker_auto:breeze_theme.marker_manual);
     width+=MARKER_WIDTH+4;
   }
-  at_right(470,y,276-width,value,row==3?AT_YELLOW:GRID_TEXT,AT_BG);
+  at_right(470,y,276-width,value,row==3?breeze_theme.marker_manual:GRID_TEXT,AT_BG);
 }
 // Keep the selected band identity while zoom changes the active sweep.
 static bool tune_band_matches(void) {
@@ -368,10 +375,7 @@ static void tune_advice(uint32_t target) {
   }
 }
 static int tune_x(uint32_t f) {
-  if (at.stop<=at.start) return 240;
-  if (f<=at.start) return 8;
-  if (f>=at.stop) return 471;
-  return 8+(int)(((uint64_t)(f-at.start)*463+(at.stop-at.start)/2)/(at.stop-at.start));
+  return h4_band_plot_x((h4_range_t){at.start,at.stop},f,8,464);
 }
 static int tune_y(float v,float top) {
   if (!v || v>=top) return 0;
@@ -457,33 +461,13 @@ static void tune_graph_marker(int left,int w,int i,int number,pixel_t color,bool
   const uint8_t *plate=reverse?MARKER_RBITMAP(0):MARKER_BITMAP(0);
   const uint8_t *symbol=reverse?MARKER_RBITMAP(number):MARKER_BITMAP(number);
   const int stride=(MARKER_WIDTH+7)/8;
+  const pixel_t ink=breeze_theme_marker_ink(color);
   for (int r=0;r<MARKER_HEIGHT;++r) for (int c=0;c<MARKER_WIDTH;++c) {
     int k=r*stride+c/8;
     unsigned mask=0x80u>>(c%8);
     if (plate[k]&mask) tune_pixel(x+c,y+r,left,w,color);
-    if (symbol[k]&mask) tune_pixel(x+c,y+r,left,w,GET_PALTETTE_COLOR(LCD_TXT_SHADOW_COLOR));
+    if (symbol[k]&mask) tune_pixel(x+c,y+r,left,w,ink);
   }
-}
-// Band Manager also contains broadcast bands and broad sweep presets.
-// Only wavelength-labelled amateur bands are automatic graph overlays.
-// Optional text after the wavelength (e.g. "20m EU") is allowed.
-static bool tune_amateur_band(const char *s) {
-  if (*s<'0' || *s>'9') return false;
-  do {++s;} while (*s>='0' && *s<='9');
-  if (*s=='.') {
-    ++s;
-    if (*s<'0' || *s>'9') return false;
-    do {++s;} while (*s>='0' && *s<='9');
-  }
-  if ((*s|32)=='c') ++s;
-  if ((*s|32)!='m') return false;
-  ++s;
-  if ((*s|32)=='m') ++s;
-  return !*s || *s==' ';
-}
-static bool tune_visible_band(unsigned i) {
-  const h4_band_t *b=&band_table[i];
-  return b->start<=at.stop && b->stop>=at.start && tune_amateur_band(b->name);
 }
 static void tune_graph(int target,float limit) {
   float top=tune_scales[tune_scale]*0.1f;
@@ -493,7 +477,7 @@ static void tune_graph(int target,float limit) {
     top=(int)(top+0.999f);
   }
   int threshold=limit<=top?tune_y(limit,top):-1;
-  bool full=menu_tile_changed(10,threshold,"");
+  bool full=menu_tile_changed(10,(threshold+1)*2+band_visibility.applied,"");
   uint32_t dirty=full?AT_ALL_TILES:0;
   for (int i=0;i<at.n;i++) {
     int y=at.value[i]?tune_y(at.value[i],top):255;
@@ -514,9 +498,7 @@ static void tune_graph(int target,float limit) {
   if (!dirty) return;
 
   // No extra persistent buffer: a mask identifies bands in the current view.
-  uint32_t visible=0;
-  for (unsigned i=0;i<band_count;++i)
-    if (tune_visible_band(i)) visible|=UINT32_C(1)<<i;
+  uint32_t visible=h4_band_visible_mask(band_table,band_count,(h4_range_t){at.start,at.stop},band_visibility.applied);
   char label[12]="";
   if (threshold>=0) {
     if (tune_limits[tune_limit]%10) plot_printf(label,sizeof(label),"%.1f:1",limit);
@@ -570,7 +552,7 @@ static void tune_graph(int target,float limit) {
     if (threshold>=0) {
       for (int x=left;x<left+w;++x)
         if ((x-AT_GX)%7<4 && x-(x-AT_GX)%7<470)
-          tune_pixel(x,threshold,left,w,RGB565(107,155,142));
+          tune_pixel(x,threshold,left,w,breeze_theme.limit_line);
       if (*label)
         tune_graph_text(left,w,12,threshold<17?threshold+9:threshold-9,
                         label,&aa_font_13,AT_GREEN,AT_GRAPH);
@@ -589,8 +571,8 @@ static void tune_graph(int target,float limit) {
       }
       if (x>=left+w) break;
     }
-    tune_graph_marker(left,w,at.best,2,GRID_TEXT,best_reverse);
-    tune_graph_marker(left,w,target,1,AT_YELLOW,target_reverse);
+    tune_graph_marker(left,w,at.best,2,breeze_theme.marker_auto,best_reverse);
+    tune_graph_marker(left,w,target,1,breeze_theme.marker_manual,target_reverse);
     lcd_bulk(left,AT_GY,w,AT_GH);
   }
 }
@@ -606,8 +588,8 @@ static void tune_update(void) {
   // Match the displayed hundredths at color boundaries.
   unsigned hundredths=(unsigned)(v*100.0f+0.5f);
   unsigned threshold=10u*tune_limits[tune_limit];
-  pixel_t color=!v?GRID_SECONDARY:hundredths>threshold?RGB565(255,32,32):
-                hundredths>(100u+threshold)/2?RGB565(255,255,0):RGB565(0,255,0);
+  pixel_t color=!v?GRID_SECONDARY:hundredths>threshold?breeze_theme.swr_bad:
+                hundredths>(100u+threshold)/2?breeze_theme.swr_mid:breeze_theme.swr_good;
   at_digits(buf,color);
   if (at.best<0) strcpy(buf,"---");
   else plot_printf(buf,sizeof(buf),"%.2f @ %qHz",at.value[at.best],getFrequency(at.best));
@@ -669,11 +651,11 @@ static void multi_row(unsigned row) {
   } else if (swr) {
     unsigned n=multi_segments(swr);
     if (n) for (unsigned j=0;j<5;++j)
-      grid_fill(193+j*16,y+13,12,12,j<n?BREEZE_STATUS_GREEN:AT_RULE);
+      grid_fill(193+j*16,y+13,12,12,j<n?breeze_theme.swr_segments:AT_RULE);
     char buf[28];
     plot_printf(buf,sizeof(buf),"%u.%02u",swr/100,swr%100);
     unsigned threshold=10u*tune_limits[tune_limit];
-    pixel_t fg=swr>threshold?RGB565(255,32,32):swr>(100u+threshold)/2?MB_SELECT:BREEZE_STATUS_GREEN;
+    pixel_t fg=swr>threshold?breeze_theme.swr_bad:swr>(100u+threshold)/2?breeze_theme.swr_mid:breeze_theme.swr_good;
     at_right(326,cy,52,buf,fg,bg);
     unsigned khz=(mb.result[id].frequency+500u)/1000u;
     plot_printf(buf,sizeof(buf),"%u.%03u MHz",khz/1000u,khz%1000u);
@@ -869,6 +851,9 @@ static bool multi_frame(bool completed) {
 bool ui_tune_frame(bool completed) {
 #ifdef BREEZE_USB
   if (breeze_usb_dialog_active()) return false;
+#endif
+  #ifdef BREEZE_RESPONSE_UI
+  if (ui_mode==UI_RESPONSE) return response_frame(completed);
 #endif
   if (ui_mode==UI_MULTI) return multi_frame(completed);
   if (ui_mode!=UI_TUNE) return false;

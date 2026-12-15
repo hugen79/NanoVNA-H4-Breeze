@@ -1,7 +1,7 @@
 # H4-ZK UI 0.4.0 — Measurement Mode Manager
 
-Historical design note. For current Breeze 0.5.2 behavior (Profi, independent
-profiles, and format 3), see [profile storage](Breeze-mode-storage.md).
+Historical design note. For current Breeze 0.6.0 behavior, see the
+[release audit](Breeze-0.6.0-audit.md) and [profile storage](Breeze-mode-storage.md).
 
 Baseline: UI 0.3.5. F303/H4, 480 x 320 only. No changes to the legacy linker
 script, stack sizes, sampling, DSP, flash calibration layout or DMA buffers.

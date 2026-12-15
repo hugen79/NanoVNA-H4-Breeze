@@ -41,6 +41,29 @@ static void lcd_fill(int x,int y,int w,int h){region(x,y,w,h);}
 static void lcd_bulk(int x,int y,int w,int h){region(x,y,w,h);assert(w*h<=SPI_BUFFER_SIZE);}
 static void lcd_bulk_finish(void){}
 static void lcd_set_colors(int f,int b){(void)f;(void)b;}
+/* Native branches must compile, but this harness tests only Breeze. */
+#define LCD_MENU_TEXT_COLOR 1
+#define LCD_MENU_ACTIVE_COLOR 2
+#define LCD_MENU_COLOR 3
+#define LCD_INPUT_TEXT_COLOR 4
+#define LCD_INPUT_BG_COLOR 5
+#define KEYBOARD_BUTTON_BORDER 1
+#define BUTTON_BORDER_FALLING 2
+#define BUTTON_BORDER_RISE 4
+#define NUM_FONT_GET_WIDTH 20
+#define NUM_FONT_GET_HEIGHT 22
+#define FONT_WIDTH 7
+#define FONT_GET_HEIGHT 11
+#define FONT_STR_HEIGHT 13
+#define FONT_STR_WIDTH(n) ((n)*FONT_WIDTH)
+typedef struct{int fg,bg,border;}button_t;
+static void ui_draw_button(int x,int y,int w,int h,button_t*b){(void)x;(void)y;(void)w;(void)h;(void)b;assert(!"unexpected native keypad");}
+static void lcd_drawfont(int c,int x,int y){(void)c;(void)x;(void)y;assert(!"unexpected native keypad");}
+static void lcd_drawchar_size(int c,int x,int y,int n){(void)c;(void)x;(void)y;(void)n;assert(!"unexpected native keypad");}
+static void lcd_drawstring(int x,int y,const char*s){(void)x;(void)y;(void)s;assert(!"unexpected native keypad");}
+static void lcd_drawstring_size(const char*s,int x,int y,int n){(void)s;(void)x;(void)y;(void)n;assert(!"unexpected native keypad");}
+static int get_lines_count(const char*s){int n=1;while(*s)if(*s++=='\n')++n;return n;}
+
 static void set_area_size(int w,int h){assert(w==0&&h==0);}
 static void touch_wait_release(void){touch_releases++;}
 static void menu_invalidate_display(void){invalidations++;}
@@ -49,7 +72,7 @@ static void menu_draw(uint32_t mask){assert(mask==UINT32_MAX);menu_redraws++;}
 static void ensure_selection(void){}
 enum{UI_NORMAL,UI_MENU,UI_KEYPAD};
 static int ui_mode,selection,keypad_mode,keyboard_temp,sweep_mode;
-static bool keypad_from_menu;
+static bool keypad_from_menu, profi_active;
 static int8_t keypad_menu_focus;
 static char kp_buf[256];
 static void ui_mode_normal(void){ui_mode=UI_NORMAL;normal_calls++;}
@@ -60,7 +83,10 @@ typedef struct{uint16_t x_offs,y_offs,width,height;} keypad_pos_t;
 typedef struct{uint8_t size,type;struct{uint8_t pos,c;}buttons[];}keypads_t;
 static const keypads_t *keypads;
 '''
-font=part('#define GRID_BG','#define GRID_GREEN')+part('static void grid_fill(', '// Shared H4 status header:')
+native_header=(root/'nanovna.h').read_text()
+start=native_header.index('#define NUM_INPUT_HEIGHT')
+geometry=native_header[start:native_header.index('\n#if _USE_FONT_',start)]
+font='#define H4_UI_CCM_INIT\n'+part('#include "breeze_theme.h"','\nstatic bool menu_is_grid')+part('static void grid_fill(', '// Shared H4 status header:')
 pretty=part('static bool sub_keep_word(', '// Choose a font for each line independently.')
 keydata=part('enum {NUM_KEYBOARD, TXT_KEYBOARD};','// Get value from keyboard functions')
 table=r'''
@@ -95,6 +121,6 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix="h4-keypad-") as temp:
     source=Path(temp)/"test.c"
     binary=Path(temp)/"test"
-    source.write_text('#include <stdlib.h>\n'+head+font+pretty+keydata+table+funcs+tests)
-    subprocess.run(shlex.split(os.environ.get("CC","cc"))+["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces","-fsanitize=address,undefined","-g","-I",str(root),str(source),"-o",str(binary)],check=True)
+    source.write_text('#include <stdlib.h>\n'+head+geometry+font+pretty+keydata+table+funcs+tests)
+    subprocess.run(shlex.split(os.environ.get("CC","cc"))+["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces","-Wno-unused-function","-no-pie","-fsanitize=address,undefined","-g","-I",str(root),str(source),"-o",str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

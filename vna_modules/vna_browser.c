@@ -84,7 +84,11 @@ static void browser_draw_button(int idx, const char *txt) {
   b.fg = LCD_MENU_TEXT_COLOR;
   b.border = (idx == selection) ? BROWSER_BUTTON_BORDER|BUTTON_BORDER_FALLING : BROWSER_BUTTON_BORDER|BUTTON_BORDER_RISE;
   if (txt == NULL) b.border|= BUTTON_BORDER_NO_FILL;
-  ui_draw_button(btn.x, btn.y, btn.w, btn.h, &b);
+#ifdef H4_GRID_MENU
+  if (!breeze_browser_button(btn.x,btn.y,btn.w,btn.h,b.border&BUTTON_BORDER_WIDTH_MASK,
+       idx==selection,idx==FILE_BUTTON_DEL && (browser_mode&BROWSER_DELETE),txt!=NULL))
+#endif
+    ui_draw_button(btn.x, btn.y, btn.w, btn.h, &b);
   if (txt) lcd_printf(btn.x + btn.ofs, btn.y + (btn.h - FONT_STR_HEIGHT) / 2, txt);
 }
 
@@ -130,7 +134,11 @@ repeat:
   file_load_cb_t load = file_opt[keypad_mode].load;
   if (load == NULL) return;
   //
+#ifdef H4_GRID_MENU
+  breeze_legacy_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+#else
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
+#endif
 
   if (f_open(fs_file, fno.fname, FA_READ) != FR_OK) return;
   //  START_PROFILE;
@@ -217,7 +225,10 @@ static void browser_draw_page(int page) {
     file_count = cnt;
     page_count = cnt == 0 ? 1 : (file_count + FILES_PER_PAGE - 1) / FILES_PER_PAGE;
   }
-  // Erase not used button
+  // Erase unused buttons with the Breeze background, not the last tile fill.
+#ifdef H4_GRID_MENU
+  if (!profi_active) breeze_legacy_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+#endif
   cnt-= start_file;
   while(cnt < FILES_PER_PAGE) {
     browser_btn_t btn;
@@ -229,6 +240,9 @@ static void browser_draw_page(int page) {
   lcd_fill(0,end,LCD_WIDTH,LCD_HEIGHT-end);
 
   browser_draw_buttons();
+#ifdef H4_GRID_MENU
+  if (!profi_active) breeze_legacy_colors(LCD_FG_COLOR,LCD_BG_COLOR);
+#endif
   lcd_printf((LCD_WIDTH - FONT_STR_WIDTH(6)) / 2, LCD_HEIGHT - (FILE_BOTTOM_HEIGHT + FONT_STR_HEIGHT) / 2, "- %u | %u -", page, page_count);
   return;
 }

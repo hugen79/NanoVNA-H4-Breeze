@@ -11,11 +11,11 @@ $(BUILD)/shared.inc: extract.py $(ROOT)/ui.c $(ROOT)/plot.c $(ROOT)/chprintf.c
 	python3 extract.py $(BUILD)/shared.inc
 $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(BUILD)/navigation_shared.inc $(BUILD)/cache_shared.inc: $(BUILD)/shared.inc
 	test -f $@ || python3 extract.py $(BUILD)/shared.inc
-DEPS := breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/antenna_tune.inc $(ROOT)/breeze_plot_memory.h $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c
+DEPS := breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/antenna_tune.inc $(ROOT)/frequency_response.inc $(ROOT)/breeze_response.c $(ROOT)/breeze_theme.h $(ROOT)/breeze_plot_memory.h $(ROOT)/breeze_response.h $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c
 $(BUILD)/breeze_sim: $(DEPS)
-	$(CC) $(CFLAGS) $(COMMON) $$(pkg-config --cflags sdl2) breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c -o $@ $$(pkg-config --libs sdl2) -lm
+	$(CC) $(CFLAGS) $(COMMON) $$(pkg-config --cflags sdl2) breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c -o $@ $$(pkg-config --libs sdl2) -lm
 $(BUILD)/breeze_headless: $(DEPS)
-	$(CC) $(CFLAGS) $(COMMON) -DHEADLESS breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c -o $@ -lm
+	$(CC) $(CFLAGS) $(COMMON) -DHEADLESS breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c -o $@ -lm
 $(BUILD)/test_rf: test_rf.c sim_rf.c sim_rf.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(COMMON) test_rf.c sim_rf.c -o $@ -lm
@@ -29,15 +29,33 @@ $(BUILD)/test_profiles: $(ROOT)/tests/test_mode_store.c $(ROOT)/mode_store.c $(R
 $(BUILD)/test_bands: $(ROOT)/tests/test_bands.c $(ROOT)/bands.c $(ROOT)/bands.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(COMMON) $(ROOT)/tests/test_bands.c $(ROOT)/bands.c -o $@
-test: $(BUILD)/test_bands headless $(BUILD)/test_rf $(BUILD)/test_navigation $(BUILD)/test_cache $(BUILD)/test_profiles
+$(BUILD)/test_response: test_response.c $(ROOT)/breeze_response.c $(ROOT)/breeze_response.h $(ROOT)/breeze_plot_memory.h
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(COMMON) -DSWEEP_POINTS_MAX=401 -ffast-math test_response.c $(ROOT)/breeze_response.c -o $@ -lm
+$(BUILD)/test_bot: $(ROOT)/tests/test_breeze_bot.c $(ROOT)/breeze_bot.c $(ROOT)/breeze_bot.h
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(COMMON) $(ROOT)/tests/test_breeze_bot.c $(ROOT)/breeze_bot.c -o $@
+test: $(BUILD)/test_bot $(BUILD)/test_response $(BUILD)/test_bands headless $(BUILD)/test_rf $(BUILD)/test_navigation $(BUILD)/test_cache $(BUILD)/test_profiles
 	$(BUILD)/breeze_headless --selftest
 	$(BUILD)/test_rf
+	$(BUILD)/test_response
 	$(BUILD)/test_navigation
 	$(BUILD)/test_cache
 	$(BUILD)/test_profiles
-	$(BUILD)/test_bands $(ROOT)/doc/bands.ini
-	python3 $(ROOT)/tests/test_band_storage_host.py
+	$(BUILD)/test_bands $(if $(wildcard $(ROOT)/doc/bands.ini),$(ROOT)/doc/bands.ini,$(ROOT)/tests/fixtures/bands-v1.ini)
+	@if test -f $(ROOT)/tests/test_band_storage_host.py; then python3 $(ROOT)/tests/test_band_storage_host.py; else echo "SKIP: test_band_storage_host.py absent from source archive"; fi
 	python3 $(ROOT)/tests/test_band_controls_host.py
+	python3 $(ROOT)/tests/test_band_layout_host.py
+	python3 $(ROOT)/tests/test_keypad_host.py
+	python3 $(ROOT)/tests/test_sub_labels_host.py
 	python3 $(ROOT)/tests/test_modes_host.py
+	python3 $(ROOT)/tests/test_theme_defaults.py
+	python3 $(ROOT)/tests/test_theme_io_host.py
+	python3 $(ROOT)/tests/test_theme_menu_host.py
+	python3 $(ROOT)/tests/test_theme_render_host.py
+	python3 $(ROOT)/tests/test_cal_flash_host.py
+	python3 $(ROOT)/tests/test_breeze_csd_host.py
+	python3 $(ROOT)/tests/test_breeze_usb_host.py
+	$(BUILD)/test_bot
 clean:
 	rm -rf $(BUILD)

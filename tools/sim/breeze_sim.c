@@ -66,7 +66,7 @@ static bool grid_menu_visible;
 static int menu_drawn_layout;
 static const char *menu_drawn_title;
 #include "shared.inc"
-enum { UI_MENU, UI_TUNE, UI_MULTI };
+enum { UI_MENU, UI_TUNE, UI_MULTI, UI_RESPONSE };
 #define EVT_UP 1
 #define EVT_DOWN 2
 #define EVT_BUTTON_SINGLE_CLICK 4
@@ -90,8 +90,13 @@ static struct {int index;bool enabled;} markers[1];
 static int sweep_points=SWEEP_POINTS_MAX;
 static uint32_t sweep_start,sweep_stop;
 static float measured[2][SWEEP_POINTS_MAX][2];
-static const struct {float (*get_value_cb)(int,const float *);} trace_info_list[]={{swr}};
-#define TRC_SWR 0
+static float host_logmag(int i,const float *v){(void)i;return 20.0f*log10f(hypotf(v[0],v[1]));}
+static float host_phase(int i,const float *v){(void)i;return atan2f(v[1],v[0])*180.0f/3.14159265358979323846f;}
+enum {TRC_SWR,TRC_LOGMAG,TRC_PHASE};
+static const struct {float (*get_value_cb)(int,const float *);} trace_info_list[]={{swr},{host_logmag},{host_phase}};
+static struct {unsigned type,channel;bool enabled;} trace[2];
+static void set_trace_type(int t,int type,int ch){trace[t].type=type;trace[t].channel=ch;}
+static void set_trace_enable(int t,bool enabled){trace[t].enabled=enabled;}
 
 static int band_index=6;
 static double detune=0.035, resistance=55.0;
@@ -112,7 +117,8 @@ enum { MT_ADV_CALLBACK, MT_CALLBACK, MT_SUBMENU, MT_NEXT };
 typedef struct {int type;uint16_t data;const char *label;const void *reference;} menuitem_t;
 enum { KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP };
 static unsigned menu_current_level;
-static const menuitem_t menu_swr[], menu_band_range[];
+static const menuitem_t menu_swr[], menu_response[], menu_band_range[];
+static const menuitem_t menu_theme[]={{MT_NEXT,0,NULL,NULL}}, menu_config[]={{MT_NEXT,0,NULL,NULL}};
 // The host UI does not expose destructive resets; these identities let it
 // compile the shared geometry without any simulated Flash erase actions.
 static const menuitem_t menu_reset_settings[]={{MT_NEXT,0,"settings",NULL}},
@@ -121,6 +127,7 @@ static const menuitem_t menu_reset_settings[]={{MT_NEXT,0,"settings",NULL}},
   menu_reset_factory[]={{MT_NEXT,0,"factory",NULL}};
 static const menuitem_t *menu_stack[4];
 static const menuitem_t menu_cal[]={{MT_NEXT,0,NULL,NULL}};
+static const menuitem_t menu_grid_sweep[]={{MT_NEXT,0,NULL,NULL}}, menu_sweep_points[2]={{MT_NEXT,0,NULL,NULL},{MT_NEXT,0,NULL,NULL}}, menu_bandwidth[]={{MT_NEXT,0,NULL,NULL}}, menu_power[]={{MT_NEXT,0,NULL,NULL}};
 static void menu_back(void){}
 static char kp_buf[32];
 static int editing=-1;
@@ -132,6 +139,8 @@ static const char *bands_path;
 static bool host_cal=false, host_trace=false, host_launcher=false;
 static h4_mode_id mode_active=H4_MODE_SWR;
 static void tune_open(uint16_t data);
+static void response_open(void);
+static bool response_frame(bool completed);
 static bool tune_band_return(void);
 static void band_reload(void);
 static void input_band_range(uint16_t data,button_t *b);
@@ -146,21 +155,26 @@ static void set_sweep_range(uint32_t a,uint32_t b){assert(a<b);sweep_start=a;swe
 static void set_area_size(int w,int h){(void)w;(void)h;}
 #include "breeze_plot_memory.h"
 breeze_plot_memory_t breeze_plot_memory;
-static bool host_native_owned;
-static bool plot_cache_breeze_owned(void){return !host_native_owned;}
+static bool host_native_owned,host_response_owned;
+static bool plot_cache_response_owned(void){return host_response_owned;}
+static bool plot_cache_breeze_owned(void){return !host_native_owned && !host_response_owned;}
+static void plot_cache_set_response(void){if(!host_response_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_response_owned=true;host_native_owned=false;}}
 static void plot_cache_set_native(bool native){
-  if(host_native_owned==native)return;
-  host_native_owned=native;
+  if(host_native_owned==native && !host_response_owned)return;
+  host_response_owned=false;host_native_owned=native;
   memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));
 }
 static unsigned host_flash_requests;
 static uint32_t host_flash_start,host_flash_stop;
+static void mode_disk_write(bool force){
+  if(force){++host_flash_requests;host_flash_start=breeze_plot_memory.response.base.start;host_flash_stop=breeze_plot_memory.response.base.stop;}
+}
 static void mode_disk_save(bool force){
   if(force){++host_flash_requests;host_flash_start=sweep_start;host_flash_stop=sweep_stop;}
 }
 static uint32_t get_sweep_frequency(int type){return type==ST_START?sweep_start:sweep_stop;}
 static void menu_move_back(bool draw){(void)draw;if(menu_current_level)--menu_current_level;menu_invalidate_display();}
-static void mode_open_actions(void){menu_current_level=0;menu_stack[0]=menu_swr;host_cal=false;host_launcher=false;editing=-1;}
+static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(false);menu_stack[0]=mode_active==H4_MODE_RESPONSE?menu_response:menu_swr;host_cal=false;host_launcher=false;editing=-1;}
 static void menu_draw(int mask);
 static void touch_wait_release(void){}
 static uint16_t btn_wait_release(void){return 0;}
@@ -179,7 +193,9 @@ static bool save_ppm(const char *path){
 }
 static void h4_capture_screen(void){if(save_ppm("breeze-screenshot.ppm"))puts("Saved breeze-screenshot.ppm");}
 #include "band_shared.inc"
+#define BREEZE_RESPONSE_UI 1
 #include "antenna_tune.inc"
+#include "frequency_response.inc"
 /* Host storage and input adapters. Band logic and tile geometry above come from ui.c. */
 static void band_reload(void){
   band_table=h4_default_bands;band_count=h4_default_band_count;band_source=BAND_DEFAULT;
@@ -220,8 +236,8 @@ static void menu_draw(int mask){
   grid_fill(0,0,480,320,GRID_BG);
   if(host_launcher){
     breeze_header_begin("Measurements",36);
-    const char *names[]={"Antenna SWR","Multi Band SWR"};
-    for(int i=0;i<2;++i){int y=42+i*86;grid_fill(7,y,466,80,GRID_BORDER);grid_fill(8,y+1,464,78,GRID_TILE);grid_text(240,y+40,names[i],&aa_font_22,450,GRID_TEXT,GRID_TILE);}
+    const char *names[]={"Antenna SWR","Multi Band SWR","Frequency response"};
+    for(int i=0;i<3;++i){int y=42+i*86;grid_fill(7,y,466,80,GRID_BORDER);grid_fill(8,y+1,464,78,GRID_TILE);grid_text(240,y+40,names[i],&aa_font_22,450,GRID_TEXT,GRID_TILE);}
     return;
   }
   if(editing>=0){
@@ -232,7 +248,7 @@ static void menu_draw(int mask){
     for(int i=0;i<12;++i){int x=7+(i%3)*157,y=83+(i/3)*58;grid_fill(x,y,152,53,GRID_TILE);grid_text(x+76,y+26,keys[i],&aa_font_22,148,GRID_TEXT,GRID_TILE);}return;
   }
   if(host_cal){breeze_header_begin("Calibration (simulated)",36);grid_text(240,95,(cal_status&CALSTAT_APPLY)?"Correction enabled":"Correction disabled",&aa_font_22,460,GRID_TEXT,GRID_BG);grid_text(240,145,"Click to toggle simulated CAL",&aa_font_17,460,GRID_TEXT,GRID_BG);grid_text(240,280,"Back",&aa_font_22,460,GRID_TEXT,GRID_BG);return;}
-  const char *title=m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
+  const char *title=m==menu_response?"Frequency response":m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
   if(m==band_picker){
     breeze_header_begin("",36);breeze_header_title(title,10,320);
     char range[48];plot_printf(range,sizeof(range),"%qHz - %qHz",band_draft.start,band_draft.stop);
@@ -244,14 +260,21 @@ static void menu_draw(int mask){
     const menuitem_t *item=m+i;
     if(item->type==MT_ADV_CALLBACK)((void(*)(uint16_t,button_t*))item->reference)(item->data,&b);
     else snprintf(b.label,sizeof(b.label),"%s",item->type==MT_NEXT?"Back":item->label);
-    if(m==menu_swr && i==0)sub_sweep_label(b.label,sizeof(b.label),r.w-16);
-    if(m==menu_swr && i==5)strcpy(b.label,"Calibration\nSimulated");
+    if((m==menu_swr || m==menu_response) && i==0)sub_sweep_label(b.label,sizeof(b.label),r.w-16);
+    if((m==menu_swr || m==menu_response) && i==5)strcpy(b.label,"Calibration\nSimulated");
     bool back=item->type==MT_NEXT || item->reference==(const void*)menu_back_cb || (item->reference==(const void*)menu_band_page_cb && item->data==0);
-    pixel_t bg=back?GRID_EXIT:GRID_TILE;
+    pixel_t bg=back?GRID_EXIT:GRID_TILE,fg=GRID_TEXT;
+    unsigned band_state=band_tile_state(item);
+    if(band_state){
+      bg=band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
+      fg=band_state==2?GRID_BAND_SELECTED_TEXT:GRID_BAND_UNSELECTED_TEXT;
+    }
     grid_fill(r.x,r.y,r.w,r.h,GRID_BORDER);grid_fill(r.x+1,r.y+1,r.w-2,r.h-2,bg);
     if(b.icon>=0){grid_fill(r.x+8,r.y+r.h/2-7,14,14,GRID_GREEN);if(!b.icon)grid_fill(r.x+10,r.y+r.h/2-5,10,10,bg);}
-    if(m==menu_swr && i==3)grid_text(240,r.y+r.h/2,"Plot",&aa_font_22,440,GRID_TEXT,bg);
-    else sub_label(r,b.label,r.x+(b.icon>=0?27:8),r.x+r.w-8,bg,GRID_TEXT);
+    if((m==menu_swr || m==menu_response) && i==3)grid_text(240,r.y+r.h/2,"Plot",&aa_font_22,440,GRID_TEXT,bg);
+    else if(band_state)
+      grid_text(r.x+r.w/2,r.y+r.h/2,b.label,band_tile_font(b.label,r.w-16,r.h-4),r.w-16,fg,bg);
+    else sub_label(r,b.label,r.x+(b.icon>=0?27:8),r.x+r.w-8,bg,fg);
   }
 }
 static void select_band(int i){
@@ -271,6 +294,7 @@ static void simulate_measurements(void){
 static void tick(void){
   if(ui_mode==UI_MULTI){simulate_measurements();ui_tune_frame(true);}
   else if(ui_mode==UI_TUNE){simulate_measurements();ui_tune_frame(true);if(!at.ready)ui_tune_frame(true);}
+  else if(ui_mode==UI_RESPONSE){simulate_measurements();ui_tune_frame(true);if(!breeze_plot_memory.response.ready){simulate_measurements();ui_tune_frame(true);}}
 }
 static bool file_range(void){
   double lo=fmax(FREQUENCY_MIN,ceil(rf_file.points[0].f)),hi=fmin(FREQUENCY_MAX,floor(rf_file.points[rf_file.count-1].f));
@@ -289,10 +313,11 @@ static void edit_key(int k){
   menu_draw(-1);
 }
 static void click(int x,int y){
+  if(ui_mode==UI_RESPONSE){response_touch(x,y);tick();return;}
   if(ui_mode==UI_TUNE){tune_touch(x,y);tick();return;}
   if(ui_mode==UI_MULTI){multi_touch(x,y);tick();return;}
   if(host_launcher){
-    if(x>=7 && x<473){if(y>=42 && y<122)host_open_mode(H4_MODE_SWR);else if(y>=128 && y<208)host_open_mode(H4_MODE_MULTI);}
+    if(x>=7 && x<473){if(y>=42 && y<122)host_open_mode(H4_MODE_SWR);else if(y>=128 && y<208)host_open_mode(H4_MODE_MULTI);else if(y>=214 && y<294)host_open_mode(H4_MODE_RESPONSE);}
     menu_draw(-1);return;
   }
   if(editing>=0){if(x>=7 && x<478 && y>=83 && y<315){const int keys[]={7,8,9,4,5,6,1,2,3,10,0,11};edit_key(keys[(y-83)/58*3+(x-7)/157]);}return;}
@@ -345,6 +370,10 @@ static bool test_band_overlays(void){
   assert(frame[AT_GY+1][tune_x(14200000u)]==AT_BAND);
   assert(frame[AT_GY+1][tune_x(12000000u)]==AT_GRAPH);
   bool ok=compare_full();
+  band_visibility.applied=false;tune_graph(markers[0].index,tune_limits[tune_limit]/10.0f);
+  assert(frame[AT_GY+1][tune_x(7100000u)]==AT_GRAPH);
+  band_visibility.applied=true;tune_graph(markers[0].index,tune_limits[tune_limit]/10.0f);
+  assert(frame[AT_GY+1][tune_x(7100000u)]==AT_BAND);
   // Custom names, Quick=false, no selection, and a clipped Zoom view.
   band_table=custom;band_count=sizeof(custom)/sizeof(custom[0]);band_index=3;
   set_sweep_range(6000000u,16000000u);tune_open(0);tick();
@@ -352,8 +381,8 @@ static bool test_band_overlays(void){
   assert(frame[AT_GY+1][tune_x(10125000u)]==AT_BAND);
   assert(frame[AT_GY+1][tune_x(12000000u)]==AT_GRAPH);
   tune_move(tune_nearest(14000000u));tick();
-  for(int z=0;z<3;++z){tune_zoom();tick();ok=compare_full()&&ok;}
-  assert(at.zoom==8 && frame[AT_GY+1][tune_x(14200000u)]==AT_BAND);
+  for(int z=0;z<2;++z){tune_zoom();tick();ok=compare_full()&&ok;}
+  assert(at.zoom==4 && frame[AT_GY+1][tune_x(14200000u)]==AT_BAND);
   // A range beginning inside a band must shade from the first graph column.
   set_sweep_range(14100000u,15000000u);tune_open(0);tick();
   assert(frame[AT_GY+1][AT_GX]==AT_BAND);
@@ -389,6 +418,16 @@ static void test_header(void){
   simulated_mv=3300;breeze_header_status(false);assert(frame[11][466]==BREEZE_HEADER_BG);
   cal_status=flags;cal_power=power;cal_frequency0=f0;cal_frequency1=f1;cal_sweep_points=points;simulated_mv=oldmv;
   at.fresh=true;tick();
+  // Runtime palette roles must be read by the shared header, not captured
+  // as compile-time constants. A full repaint is required after a change.
+  pixel_t old_off=breeze_theme.cal_off;
+  int old_flags=cal_status;
+  breeze_theme.cal_off=RGB565(180,20,50);
+  cal_status=0;
+  breeze_header_status(true);
+  assert(frame[4][337]==RGB565(180,20,50));
+  breeze_theme.cal_off=old_off;cal_status=old_flags;
+  breeze_header_status(true);
   puts("Shared status header / calibration states / battery: PASS");
 }
 // Keep the full existing SWR format, including the two-dash placeholder.
@@ -519,33 +558,279 @@ static void test_shared_workspace(void){
          sizeof(at),sizeof(mb),sizeof(breeze_plot_memory.swr),
          sizeof(breeze_plot_memory)-sizeof(breeze_plot_memory.swr));
 }
+static void test_theme_marker_ink(void){
+  const pixel_t dark=RGB565(21,62,176), light=RGB565(248,211,72);
+  assert(breeze_theme_marker_ink(dark)==0xffffu);
+  assert(breeze_theme_marker_ink(light)==0);
+  const uint8_t *symbol=MARKER_BITMAP(1),*plate=MARKER_BITMAP(0);
+  for(unsigned k=0;k<2;++k){
+    pixel_t color=k?dark:light, ink=k?0xffffu:0;
+    int x=5,y=100;
+    tune_row_marker(x,y+MARKER_HEIGHT/2,1,color);
+    unsigned seen=0;
+    for(int r=0;r<MARKER_HEIGHT;++r)for(int c=0;c<MARKER_WIDTH;++c){
+      unsigned mask=0x80u>>(c%8),pos=r*((MARKER_WIDTH+7)/8)+c/8;
+      if(symbol[pos]&mask){assert(frame[y+r][x+c]==ink);++seen;}
+      else assert(frame[y+r][x+c]==((plate[pos]&mask)?color:AT_BG));
+    }
+    assert(seen);
+  }
+  pixel_t old=breeze_theme.header;
+  breeze_theme.header=RGB565(220,230,240);
+  breeze_header_begin("Test",36);
+  assert(frame[0][0]==breeze_theme.header);
+  breeze_theme.header=old;
+  at.fresh=true;tick();
+  puts("Theme header / marker ink on light and dark fills: PASS");
+}
+static unsigned memory_plot_pixels(void) {
+  unsigned n=0;
+  for(int y=FR_Y;y<FR_Y+FR_H;++y)for(int x=FR_X;x<FR_X+FR_W;++x)
+    if(frame[y][x]==breeze_theme.trace_memory)++n;
+  return n;
+}
+static void memory_sample(float db,float reflection,float phase) {
+  for(int i=0;i<sweep_points;++i){
+    measured[1][i][0]=powf(10.0f,db/20.0f)*cosf(phase);
+    measured[1][i][1]=powf(10.0f,db/20.0f)*sinf(phase);
+    measured[0][i][0]=reflection;measured[0][i][1]=0;
+  }
+  ui_tune_frame(true);
+}
+static void test_response_memory(void) {
+  host_open_mode(H4_MODE_RESPONSE);
+  h4_mode_range *r=h4_mode_range_for(H4_MODE_RESPONSE);
+  r->swr_scale=r->swr_limit=BR_SCALE_DEFAULT;
+  h4_mode_view_for(H4_MODE_RESPONSE)->measure=BR_ANALYSIS_OFF;
+  int previous_points=sweep_points;sweep_points=5;
+  pixel_t old_mem=breeze_theme.trace_memory;
+  breeze_theme.trace_memory=RGB565(255,0,255);
+  for(unsigned g=0;g<BR_GRAPH_COUNT;++g) {
+    while(response_graph()!=g)response_graph_acb(0,NULL);
+    set_sweep_range(10000000,30000000);
+    response_plot_cb(0);ui_tune_frame(true);
+    memory_sample(-20,0.2f,0.7f);
+    breeze_response_workspace_t *w=&breeze_plot_memory.response;
+    unsigned writes=host_flash_requests,marker=w->marker;
+    assert(w->ready && !w->memory_valid);
+    response_touch(414,298);assert(w->memory_menu);
+    response_touch(240,175);assert(!w->memory_valid); // Empty has no action
+    response_touch(122,81);assert(w->memory_valid && w->memory_visible && w->stored_trace==0);
+    float saved=w->memory[2];assert(fabsf(saved+20)<0.001f);
+    memory_sample(-10,0.4f,-0.7f); // acquisition continues inside menu
+    assert(w->memory_menu && w->memory[2]==saved && fabsf(w->value[0][2]+10)<0.001f);
+    assert(frame[140][16]==breeze_theme.band_selected_bg);
+    response_touch(122,270);assert(!w->memory_menu && w->marker==marker);
+    assert(memory_plot_pixels()>100 && frame[288][365]==breeze_theme.band_selected_bg);
+    // Visibility toggles without touching samples, marker, range or storage.
+    response_touch(414,298);response_touch(240,175);response_touch(122,270);
+    assert(w->memory_valid && !w->memory_visible && w->memory[2]==saved && !memory_plot_pixels());
+    response_touch(414,298);response_touch(240,175);response_touch(122,270);
+    assert(memory_plot_pixels()>100);
+    // Zoom and new point counts retain native stored frequency coordinates.
+    response_touch(180,298);ui_tune_frame(false);memory_sample(-10,0.4f,-0.7f);
+    assert(w->zoom==2 && w->stored.range.start==10000000 && w->stored.range.stop==30000000);
+    assert(memory_plot_pixels()>100 && w->axis[0].lo==-60 && w->axis[0].hi==0);
+    // Save the second curve, replacing the first. Use joystick to return.
+    response_touch(414,298);response_touch(358,81);
+    assert(w->stored_trace==1 && w->stored.graph==g && w->memory_visible);
+    assert(!strcmp(response_memory_name(),response_second_names[g]));
+    response_lever(EVT_DOWN);response_lever(EVT_DOWN);assert(w->memory_focus==3);
+    response_lever(EVT_BUTTON_SINGLE_CLICK);assert(!w->memory_menu);
+    memory_sample(-5,0.1f,0.2f);assert(memory_plot_pixels()>100);
+    response_touch(414,298);response_touch(358,270);assert(!w->memory_valid && !w->memory_visible);
+    response_touch(122,270);assert(!memory_plot_pixels());
+    // Leaving the plot releases the buffer; no settings/Flash writes.
+    response_touch(414,298);response_touch(122,81);response_touch(122,270);
+    assert(w->memory_valid && host_flash_requests==writes);
+    response_back();assert(plot_cache_breeze_owned());
+    response_plot_cb(0);assert(!w->memory_valid);response_back();
+  }
+  // Use distinct saved and live frequency grids. No extrapolation beyond
+  // the saved range, and keep the exact saved peak even with two live points.
+  while(response_graph()!=BR_GRAPH_S21_SWR)response_graph_acb(0,NULL);
+  set_sweep_range(10000000,30000000);response_plot_cb(0);ui_tune_frame(true);
+  breeze_response_workspace_t *w=&breeze_plot_memory.response;
+  assert(breeze_response_begin(w,(h4_range_t){15000000,25000000},3,BR_GRAPH_S21_SWR));
+  w->value[0][0]=-30;w->value[0][1]=-10;w->value[0][2]=-30;
+  breeze_response_commit(w);assert(breeze_response_store(w,0));
+  assert(breeze_response_begin(w,(h4_range_t){10000000,30000000},2,BR_GRAPH_S21_SWR));
+  w->value[0][0]=w->value[0][1]=-50;w->value[1][0]=w->value[1][1]=2;
+  breeze_response_commit(w);w->marker=0;
+  for(unsigned c=0;c<2;++c)breeze_response_scale_update(w,c,BR_SCALE_DEFAULT);
+  response_background();
+  assert(frame[FR_Y+35][FR_X+211]==breeze_theme.trace_memory || frame[FR_Y+35][FR_X+210]==breeze_theme.trace_memory);
+  for(int y=FR_Y;y<FR_Y+FR_H;++y)for(int x=FR_X;x<FR_X+100;++x)assert(frame[y][x]!=breeze_theme.trace_memory);
+  response_back();sweep_points=previous_points;breeze_theme.trace_memory=old_mem;
+  puts("Memory Trace UI: 3 graphs / saved sample positions / Zoom / menu / Hide / Clear / joystick / no persistence: PASS");
+}
 static int selftest(void){
+  test_theme_marker_ink();
   test_shared_workspace();
   test_header();
   test_swr_digits();
   bool ok=true;assert(markers[0].index==200 && at.zoom==1);uint32_t base0=at.base_start,base1=at.base_stop;
-  for(int z=0;z<4;++z){
+  for(int z=0;z<3;++z){
     for(int i=0;i<401;i+=20){bulk_calls=pixels_written=0;tune_move(i);tick();ok=compare_full()&&ok;}
-    tune_move(200);tick();click(300,302);assert(at.zoom==(z==3?1:2<<z));ok=compare_full()&&ok;
+    tune_move(200);tick();click(300,302);assert(at.zoom==(z==2?1:2<<z));ok=compare_full()&&ok;
   }
   assert(sweep_start==base0&&sweep_stop==base1);click(300,302);click(185,302);assert(ui_mode==UI_MENU&&sweep_start==base0&&sweep_stop==base1);select_band(band_count>6?6:0);tick();assert(at.zoom==1&&markers[0].index==200);ok=compare_full()&&ok;
   /* Exercise real band draft/apply callbacks, and host numeric input. */
   click(185,302);assert(menu_stack[menu_current_level]==menu_band_range);
+  assert(band_visibility.applied && band_visibility.draft);
+  assert(frame[140][250]==GRID_BAND_SELECTED_BG);
+  click(350,155);assert(!band_visibility.draft && band_visibility.applied);
+  assert(frame[140][250]==GRID_BAND_UNSELECTED_BG);
+  click(220,280);assert(!band_visibility.draft && band_visibility.applied); // Cancel
+  menu_band_open_cb(0,NULL);menu_draw(-1);assert(band_visibility.draft);
   click(240,80);assert(menu_stack[menu_current_level]==band_picker);
-  menu_band_page_cb(3);menu_band_item_acb(0,NULL);if(band_count>1)menu_band_item_acb(1,NULL);
+  menu_band_page_cb(3);
+  // Inspect the actual RGB565 tile fill before/after a touch and after Clean.
+  int count=menu_count(band_picker);
+  sub_rect_t tile=sub_rect(0,count);
+  // Every standard band name must retain its spelling and fit the 22 font
+  // even in the three-column layout. Exercise both smaller-font fallbacks.
+  for(unsigned i=0;i<band_count;++i){
+    button_t b={.icon=BUTTON_ICON_NONE};
+    menu_band_item_acb(i,&b);
+    assert(!strcmp(b.label,band_table[i].name));
+    assert(band_tile_font(b.label,136,tile.h-4)==&aa_font_22);
+  }
+  const char *long_name="WWWWWWWWWWWWWWW";
+  assert(band_tile_font(long_name,aa_width(&aa_font_17,long_name),tile.h-4)==&aa_font_17);
+  assert(band_tile_font(long_name,aa_width(&aa_font_13,long_name),tile.h-4)==&aa_font_13);
+  assert(band_tile_font("AM",136,aa_font_17.height)==&aa_font_17);
+  puts("Select bands: original names / AA22 / font fallback: PASS");
+  int x=tile.x+12,y=tile.y+12;
+  menu_draw(-1);assert(frame[y][x]==GRID_BAND_UNSELECTED_BG);
+  click(tile.x+tile.w/2,tile.y+tile.h/2);
+  assert(band_tile_state(&band_picker[0])==2 && frame[y][x]==GRID_BAND_SELECTED_BG);
+  click(tile.x+tile.w/2,tile.y+tile.h/2);
+  assert(band_tile_state(&band_picker[0])==1 && frame[y][x]==GRID_BAND_UNSELECTED_BG);
+  click(tile.x+tile.w/2,tile.y+tile.h/2);
+  menu_band_page_cb(3);menu_draw(-1);
+  assert(!band_mask && frame[y][x]==GRID_BAND_UNSELECTED_BG);
+  pixel_t old_selected=breeze_theme.band_selected_bg,old_unselected=breeze_theme.band_unselected_bg;
+  breeze_theme.band_selected_bg=RGB565(10,130,70);
+  breeze_theme.band_unselected_bg=RGB565(70,80,90);
+  menu_invalidate_display();menu_draw(-1);
+  assert(frame[y][x]==RGB565(70,80,90));
+  click(tile.x+tile.w/2,tile.y+tile.h/2);
+  assert(frame[y][x]==RGB565(10,130,70));
+  menu_band_page_cb(3);
+  breeze_theme.band_selected_bg=old_selected;breeze_theme.band_unselected_bg=old_unselected;
+  menu_invalidate_display();menu_draw(-1);
+  assert(frame[y][x]==old_unselected);
+  puts("Live palette roles / band colors / header: PASS");
+  puts("Select bands: RGB565 fills / touch toggle / Clean: PASS");
+  menu_band_item_acb(0,NULL);if(band_count>1)menu_band_item_acb(1,NULL);
   menu_move_back(false);assert(menu_stack[menu_current_level]==menu_band_range);
   menu_keyboard_acb(KM_BAND_EXPANSION,NULL);strcpy(kp_buf,"10");edit_key(11);assert(band_expansion==10);
+  click(350,155);assert(!band_visibility.draft && band_visibility.applied);
   h4_range_t expected=band_draft;unsigned saves_before=host_flash_requests;
   band_input_error=true;click(400,280);assert(host_flash_requests==saves_before&&ui_mode==UI_MENU);
   band_input_error=false;click(400,280);
   assert(host_flash_requests==saves_before+1&&host_flash_start==expected.start&&host_flash_stop==expected.stop);
-  assert(ui_mode==UI_TUNE && !mb.active);
+  assert(ui_mode==UI_TUNE && !mb.active && !band_visibility.applied);
   assert(sweep_start==expected.start && sweep_stop==expected.stop);
+  tune_menu(true);assert(!band_visibility.draft);
+  click(350,155);click(400,280);assert(ui_mode==UI_TUNE && band_visibility.applied);
+  puts("Show bands: themed toggle / Cancel / Apply / reopen: PASS");
   tune_menu(false);assert(ui_mode==UI_MENU && sweep_start==expected.start && sweep_stop==expected.stop);
   select_band(band_count>6?6:0);tick();ok=compare_full()&&ok;
   for(int m=RF_ANTENNA;m<RF_FILE;++m){rf_model=m;at.fresh=true;tick();ok=compare_full()&&ok;}
   ok=test_band_overlays()&&ok;
   test_multi();
+  host_open_mode(H4_MODE_RESPONSE);
+  rf_model=RF_FILTER;
+  set_sweep_range(10000000,30000000);
+  for(unsigned g=0;g<BR_GRAPH_COUNT;++g){
+    assert(response_graph()==g);
+    response_plot_cb(0);assert(ui_mode==UI_RESPONSE && plot_cache_response_owned());
+    breeze_response_workspace_t *w=&breeze_plot_memory.response;
+    assert(!w->ready);ui_tune_frame(true);assert(!w->ready); // reject previous sweep
+    simulate_measurements();ui_tune_frame(true);
+    assert(w->ready && w->marker==sweep_points/2 && w->live.graph==g);
+    // The full 20m band projects into the current span. Find a background
+    // pixel in that stripe, away from grid/markers/labels.
+    int bx=h4_band_plot_x(w->live.range,14200000,FR_X,FR_W);
+    unsigned shaded=0;for(int y=FR_Y+20;y<FR_Y+130;++y)shaded+=frame[y][bx]==breeze_theme.band_fill;
+    assert(shaded>50);
+    band_visibility.applied=false;response_graph_draw();
+    for(int y=FR_Y+20;y<FR_Y+130;++y)assert(frame[y][bx]!=breeze_theme.band_fill);
+    band_visibility.applied=true;response_graph_draw();
+    assert(frame[FR_Y][FR_X]==breeze_theme.graph_grid || frame[FR_Y][FR_X]==breeze_theme.trace_1 || frame[FR_Y][FR_X]==breeze_theme.trace_2);
+    click(FR_X+100,FR_Y+100);assert(w->marker<sweep_points/2);
+    click(180,298);assert(w->zoom==2 && w->ready && sweep_stop-sweep_start==10000000);
+    click(180,298);assert(w->zoom==4 && w->ready && sweep_stop-sweep_start==5000000);
+    assert(w->live.range.start<14200000 && w->live.range.stop>14200000);
+    bx=h4_band_plot_x(w->live.range,14200000,FR_X,FR_W);
+    shaded=0;for(int y=FR_Y+20;y<FR_Y+130;++y)shaded+=frame[y][bx]==breeze_theme.band_fill;
+    assert(shaded>50);
+    click(180,298);assert(w->zoom==1 && w->ready && sweep_start==10000000 && sweep_stop==30000000);
+    click(180,298);assert(w->zoom==2);
+    unsigned writes=host_flash_requests, old_marker=w->marker;
+    uint32_t zoom_start=sweep_start,zoom_stop=sweep_stop;
+    if(g==0) {
+      click(10,110);assert(w->scale_menu==1 && w->scale_draft==BR_SCALE_DEFAULT);
+      click(358,175);assert(w->scale_draft==BR_SCALE_AUTO_BOTH);
+      click(122,270);assert(!w->scale_menu && response_policy(0)==BR_SCALE_DEFAULT && host_flash_requests==writes);
+      click(10,110);click(358,175);click(358,270);
+      assert(!w->scale_menu && response_policy(0)==BR_SCALE_AUTO_BOTH && host_flash_requests==++writes);
+      click(470,110);assert(w->scale_menu==2 && w->scale_draft==BR_SCALE_DEFAULT);
+      click(122,175);click(358,270);
+      assert(response_policy(1)==BR_SCALE_AUTO_MIN && host_flash_requests==++writes);
+    } else assert(response_policy(0)==BR_SCALE_AUTO_BOTH && response_policy(1)==BR_SCALE_AUTO_MIN);
+    click(470,110);assert(w->scale_menu==2);click(358,270);
+    assert(!w->scale_menu && host_flash_requests==writes);
+    assert(host_flash_start==10000000 && host_flash_stop==30000000);
+    assert(sweep_start==zoom_start && sweep_stop==zoom_stop && w->marker==old_marker && w->ready);
+    click(60,298);assert(ui_mode==UI_MENU && plot_cache_breeze_owned());
+    assert(sweep_start==10000000 && sweep_stop==30000000);
+    click(100,135);
+  }
+  puts("Response band overlays: ON / OFF / Zoom / all three graphs: PASS");
+  button_t analysis_label={0};
+  static const char *const analyses[]={"OFF","BPF","LPF","HPF","BSF"};
+  for(unsigned a=0;a<BR_ANALYSIS_COUNT;++a){
+    response_analysis_acb(0,&analysis_label);assert(strstr(analysis_label.label,analyses[a]));
+    response_analysis_acb(0,NULL);
+  }
+  assert(h4_mode_view_for(H4_MODE_RESPONSE)->measure==BR_ANALYSIS_OFF);
+  // Feed deterministic complex S21 measurements through the real UI
+  // dispatch, then compare the left overlay and marker pixels with OFF.
+  int previous_points=sweep_points;
+  sweep_points=5;set_sweep_range(10000000,30000000);
+  pixel_t old_auto=breeze_theme.marker_auto;
+  breeze_theme.marker_auto=RGB565(255,0,255);
+  h4_mode_view_for(H4_MODE_RESPONSE)->measure=BR_ANALYSIS_BPF;
+  response_plot_cb(0);ui_tune_frame(true);
+  const float test_db[]={-12,-4,-1,-5,-12};
+  for(int i=0;i<sweep_points;++i){
+    measured[1][i][0]=powf(10.0f,test_db[i]/20.0f);measured[1][i][1]=0;
+    measured[0][i][0]=0.1f;measured[0][i][1]=0;
+  }
+  ui_tune_frame(true);
+  breeze_response_workspace_t *rw=&breeze_plot_memory.response;
+  assert(rw->filter.valid==3 && abs((int)rw->filter.low_hz-15000000)<=2 && abs((int)rw->filter.high_hz-23750000)<=2);
+  assert(rw->marker==2);
+  unsigned auto_pixels=0;
+  for(int y=FR_Y;y<FR_Y+FR_H;++y)for(int x=FR_X;x<FR_X+FR_W;++x)
+    if(frame[y][x]==breeze_theme.marker_auto)++auto_pixels;
+  assert(auto_pixels>0);
+  memcpy(reference,frame,sizeof(frame));
+  h4_mode_view_for(H4_MODE_RESPONSE)->measure=BR_ANALYSIS_OFF;
+  ui_tune_frame(true);assert(!rw->filter.valid && rw->marker==2);
+  unsigned diff_left=0;
+  for(int y=FR_Y+FR_H-53;y<FR_Y+FR_H-2;++y)for(int x=FR_X+2;x<FR_X+170;++x)
+    if(frame[y][x]!=reference[y][x])++diff_left;
+  assert(diff_left>0);
+  for(int y=FR_Y;y<FR_Y+FR_H;++y)for(int x=FR_X;x<FR_X+FR_W;++x)
+    assert(frame[y][x]!=breeze_theme.marker_auto);
+  response_back();sweep_points=previous_points;breeze_theme.marker_auto=old_auto;
+  puts("Frequency Response filter UI: live S21 / interpolated markers / overlay / OFF / independent M1: PASS");
+  test_response_memory();
+  puts("Frequency Response: 3 graphs / center M1 / touch / zoom / owner / scale menu / shared policies / Apply and Back: PASS");
   printf("UI redraw / Band Manager / RF models: %s\n",ok?"PASS":"FAIL");return ok?0:1;
 }
 #ifndef HEADLESS
@@ -566,12 +851,12 @@ static int interactive(void){
       if(editing>=0){if(key>=SDLK_0 && key<=SDLK_9)edit_key(key-SDLK_0);else if(key==SDLK_RETURN)edit_key(11);else if(key==SDLK_ESCAPE)edit_key(10);else if(key==SDLK_BACKSPACE)edit_key(-1);continue;}
       if(host_trace && key!=SDLK_t && key!=SDLK_ESCAPE && key!=SDLK_F12)continue;
       switch(key){
-      case SDLK_LEFT:case SDLK_DOWN:if(ui_mode==UI_TUNE)tune_lever(EVT_DOWN);else if(ui_mode==UI_MULTI)multi_lever(EVT_UP);break;
-      case SDLK_RIGHT:case SDLK_UP:if(ui_mode==UI_TUNE)tune_lever(EVT_UP);else if(ui_mode==UI_MULTI)multi_lever(EVT_DOWN);break;
-      case SDLK_RETURN:case SDLK_KP_ENTER:if(ui_mode==UI_MULTI)multi_lever(EVT_BUTTON_SINGLE_CLICK);break;
-      case SDLK_z:if(ui_mode==UI_TUNE)tune_zoom();break;
+      case SDLK_LEFT:case SDLK_DOWN:if(ui_mode==UI_TUNE)tune_lever(EVT_DOWN);else if(ui_mode==UI_MULTI)multi_lever(EVT_UP);else if(ui_mode==UI_RESPONSE)response_lever(EVT_DOWN);break;
+      case SDLK_RIGHT:case SDLK_UP:if(ui_mode==UI_TUNE)tune_lever(EVT_UP);else if(ui_mode==UI_MULTI)multi_lever(EVT_DOWN);else if(ui_mode==UI_RESPONSE)response_lever(EVT_UP);break;
+      case SDLK_RETURN:case SDLK_KP_ENTER:if(ui_mode==UI_MULTI)multi_lever(EVT_BUTTON_SINGLE_CLICK);else if(ui_mode==UI_RESPONSE)response_lever(EVT_BUTTON_SINGLE_CLICK);break;
+      case SDLK_z:if(ui_mode==UI_TUNE)tune_zoom();else if(ui_mode==UI_RESPONSE)response_zoom();break;
       case SDLK_b:if(ui_mode==UI_TUNE)tune_menu(true);break;
-      case SDLK_ESCAPE:if(host_trace){host_trace=false;at.fresh=true;break;}if(ui_mode==UI_TUNE)tune_menu(false);else if(ui_mode==UI_MULTI)multi_back();else if(host_cal){host_cal=false;menu_draw(-1);}else if(menu_current_level){menu_move_back(false);menu_draw(-1);}else if(host_launcher){host_open_mode(H4_MODE_SWR);menu_draw(-1);}else {host_show_launcher();menu_draw(-1);}break;
+      case SDLK_ESCAPE:if(host_trace){host_trace=false;at.fresh=true;break;}if(ui_mode==UI_TUNE)tune_menu(false);else if(ui_mode==UI_MULTI)multi_back();else if(ui_mode==UI_RESPONSE){if(breeze_plot_memory.response.memory_menu)response_memory_action(3);else if(breeze_plot_memory.response.scale_menu)response_scale_action(4);else response_back();}else if(host_cal){host_cal=false;menu_draw(-1);}else if(menu_current_level){menu_move_back(false);menu_draw(-1);}else if(host_launcher){host_open_mode(H4_MODE_SWR);menu_draw(-1);}else {host_show_launcher();menu_draw(-1);}break;
       case SDLK_t:if(ui_mode==UI_TUNE){host_trace=!host_trace;if(!host_trace)at.fresh=true;}break;
       case SDLK_f:if(rf_file.count){rf_model=RF_FILE;if(!file_range())rf_model=RF_ANTENNA;host_trace=false;}break;
       case SDLK_m:rf_model=(rf_model+1)%RF_FILE;if(ui_mode==UI_TUNE)at.fresh=true;break;

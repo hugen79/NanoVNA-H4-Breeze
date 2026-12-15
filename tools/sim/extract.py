@@ -11,7 +11,7 @@ def part(s, a, b):
     return s[start:s.index(b, start)]
 chunks = [part(ui, '#define H4_TILE_CACHE_MAX', '\n#endif\nstatic int8_t'),
           part(ui, 'static const uint8_t tune_scales[]', '\nstatic UI_FUNCTION'),
-          part(ui, '#define GRID_BG ', '\nstatic bool menu_is_grid'),
+          part(ui, '#include "breeze_theme.h"', '\nstatic bool menu_is_grid'),
           part(ui, 'static void grid_fill(', '// Shared H4 status header:'),
           fmt[fmt.index('// Enable [flags]'):],
           part(plot, 'static float linear(', '\n//***'),
@@ -23,6 +23,7 @@ band = [part(ui, 'static H4_UI_CCM_ZERO h4_band_t band_sd', '// Use the original
         part(ui, 'static const menuitem_t menu_band_range[]={', '\n#endif'),
         part(ui, 'static void input_band_range(', '\n#endif'),
         part(ui, 'static UI_FUNCTION_ADV_CALLBACK(tune_setting)', 'static const menuitem_t menu_mode_actions[]='),
+        part(ui, 'static unsigned response_graph(void)', 'static const menuitem_t menu_mode_cable_actions[]='),
         part(ui, 'static int get_lines_count(', 'static void ensure_selection'),
         part(ui, '#define SUB_X 7', 'static const char *sub_title'),
         part(ui, 'static void sub_label(', 'static void sub_draw')]

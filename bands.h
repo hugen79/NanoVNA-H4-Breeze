@@ -24,6 +24,15 @@ bool h4_band_range(const h4_band_t *table, unsigned count, uint32_t mask,
                    h4_range_t *out);
 /* Strict decimal integer, bounded without overflow. */
 bool h4_band_uint(const char *s, uint32_t max, uint32_t *out);
+/* Automatic amateur-band graph overlays, independent of the selected mask. */
+uint32_t h4_band_visible_mask(const h4_band_t *table, unsigned count, h4_range_t range, bool show);
+/* Inclusive, rounded pixel coordinate, clipped to the visible span. */
+static inline int h4_band_plot_x(h4_range_t range, uint32_t hz, int x, int width) {
+  if (range.stop<=range.start) return x+width/2;
+  if (hz<=range.start) return x;
+  if (hz>=range.stop) return x+width-1;
+  return x+(int)(((uint64_t)(hz-range.start)*(width-1)+(range.stop-range.start)/2)/(range.stop-range.start));
+}
 extern const h4_band_t h4_default_bands[];
 extern const unsigned h4_default_band_count;
 #endif

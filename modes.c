@@ -11,7 +11,7 @@ static H4_MODE_CCM h4_mode_view views[H4_MODE_COUNT];
 
 void h4_mode_defaults(h4_mode_range *r) {
   *r=(h4_mode_range){.power=H4_PROFILE_POWER_AUTO,.cal_slot=H4_PROFILE_NO_CAL,
-    .vf=70,.manual=true,.per_band=true,.running=true,.portz=50.0f,
+    .vf=70,.manual=true,.show_bands=true,.running=true,.portz=50.0f,
     .load_r=50.0f,.measure_r=50.0f};
 }
 h4_mode_group h4_mode_group_for(h4_mode_id id) {

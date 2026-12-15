@@ -17,8 +17,9 @@ typedef struct {
   uint16_t points, bandwidth, expansion;
   uint8_t vf;
   uint8_t valid, manual;
-  uint8_t per_band; // Reserved field; not an algorithm selector.
+  uint8_t show_bands; // Display amateur-band overlays; same on-disk byte as former reserved field.
   uint8_t power, cal_slot, cal_options, smooth, swr_scale, swr_limit, lever;
+  // Response alone reuses swr_scale/swr_limit as left/right axis policy (0..3).
   uint8_t running;
   uint16_t display_options;
   uint32_t step;
@@ -38,7 +39,7 @@ typedef struct {
   h4_mode_marker mk[8];
   uint16_t flags;
   int8_t active_trace, marker_active_idx, marker_previous_idx;
-  uint8_t measure;
+  uint8_t measure; // Native measure selector; Response uses its own filter-analysis selector.
   uint8_t valid;
 } h4_mode_view;
 // Only a slot reference is saved, never calibration coefficients.

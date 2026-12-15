@@ -13,7 +13,7 @@ int main(void) {
   r->delay[0]=1e-9f;r->offset=3.0f;
   *v=(h4_mode_view){.valid=true,.marker_previous_idx=-1};
   v->tr[0]=(h4_mode_trace){1,6,0,3,0.25f,1.0f};v->mk[0]=(h4_mode_marker){7100000,200,1};
-  *multi=*r;multi->range=(h4_range_t){14000000,14350000};multi->points=101;
+  *multi=*r;multi->show_bands=false;multi->range=(h4_range_t){14000000,14350000};multi->points=101;
   *h4_mode_view_for(H4_MODE_MULTI)=*v;
   *profi=*r;profi->range.start=profi->range.stop=433000000;
   h4_store_pack(&a,1,bands,H4_MODE_SWR);assert(h4_store_valid(&a,&limits));
@@ -27,6 +27,7 @@ int main(void) {
   assert(h4_store_latest(&a,&b,&limits)==&b);
   assert(h4_store_install(&a,bands)==H4_MODE_SWR);
   assert(r->range.stop==7200000&&r->mask==64&&v->mk[0].index==200&&r->cal_slot==1&&r->swr_scale==4);
+  assert(r->show_bands && !multi->show_bands);
   assert(multi->range.start==14000000&&multi->points==101&&profi->range.start==12345678);
   h4_store_install(&a,bands^1);assert(!r->mask&&r->manual&&r->range.stop==7200000);
   // Every interrupted halfword write into an erased page leaves the prior page usable.

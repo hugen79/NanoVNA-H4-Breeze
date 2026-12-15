@@ -41,6 +41,12 @@ int main(int argc, char **argv) {
   assert(h4_band_parse("\"unterminated,100,200,true",&r)==-1);
   assert(h4_band_parse("0123456789012345,100,200,true",&r)==-1);
   assert(h4_band_parse("",&r)==0);
+  h4_range_t span={6000000,16000000};
+  assert(h4_band_visible_mask(rows,n,span,true)==((1u<<4)|(1u<<5)|(1u<<6)));
+  assert(!h4_band_visible_mask(rows,n,span,false));
+  assert(h4_band_plot_x(span,5000000,29,422)==29);
+  assert(h4_band_plot_x(span,16000000,29,422)==450);
+  assert(h4_band_plot_x(span,17000000,29,422)==450);
   uint32_t v;
   assert(h4_band_uint("1000",1000,&v) && v==1000);
   assert(!h4_band_uint("1001",1000,&v));

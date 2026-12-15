@@ -118,3 +118,29 @@ bool h4_band_range(const h4_band_t *table, unsigned count, uint32_t mask,
   if (l>=h) return false;
   out->start=l; out->stop=(uint32_t)h; return true;
 }
+
+// Band Manager also contains broadcast bands and broad sweep presets.
+// Only wavelength-labelled amateur bands are automatic graph overlays.
+// Optional text after the wavelength (e.g. "20m EU") is allowed.
+static bool h4_amateur_band(const char *s) {
+  if (*s<'0' || *s>'9') return false;
+  do {++s;} while (*s>='0' && *s<='9');
+  if (*s=='.') {
+    ++s;
+    if (*s<'0' || *s>'9') return false;
+    do {++s;} while (*s>='0' && *s<='9');
+  }
+  if ((*s|32)=='c') ++s;
+  if ((*s|32)!='m') return false;
+  ++s;
+  if ((*s|32)=='m') ++s;
+  return !*s || *s==' ';
+}
+uint32_t h4_band_visible_mask(const h4_band_t *table, unsigned count, h4_range_t range, bool show) {
+  uint32_t mask=0;
+  if (!show || range.stop<=range.start) return 0;
+  for (unsigned i=0;i<count && i<H4_BAND_MAX;++i)
+    if (table[i].start<=range.stop && table[i].stop>=range.start && h4_amateur_band(table[i].name))
+      mask|=UINT32_C(1)<<i;
+  return mask;
+}

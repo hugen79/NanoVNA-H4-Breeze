@@ -29,13 +29,14 @@ typedef struct { const struct mock_vmt *vmt; } BaseSequentialStream;
 #define streamPut(s,c) ((s)->vmt->put((s),(c)))
 #define S_LARROW "<"
 enum{MT_ADV_CALLBACK,MT_CALLBACK,MT_NEXT};
-enum{BUTTON_ICON_CHECK,BUTTON_ICON_NOCHECK};
+enum{BUTTON_ICON_NONE=-1,BUTTON_ICON_CHECK,BUTTON_ICON_NOCHECK};
 enum{KM_BAND_EXPANSION,KM_BAND_START,KM_BAND_STOP};
 typedef struct{char label[64];int icon;}button_t;
 typedef struct{uint8_t type,data;const char *label;const void *reference;}menuitem_t;
 static const h4_band_t *band_table;
 static unsigned band_count,band_page,band_expansion=30;
 static bool band_manual=true,band_quick=true,band_input_error;
+static struct { bool draft, applied; } band_visibility={true,true};
 static uint32_t band_mask;
 static h4_range_t band_draft;
 static menuitem_t band_picker[13];
@@ -68,6 +69,22 @@ static void expect(uint32_t a,uint32_t b){
 int main(void){
  band_table=h4_default_bands;band_count=h4_default_band_count;
  band_build_picker();assert(has("Clean")&&!has("All bands")&&has("Next page"));
+ // The first visible band is selectable, but never draws a checkbox.
+ menuitem_t first=band_picker[0];button_t tile={0};
+ assert(band_tile_state(&first)==1);
+ menu_band_item_acb(first.data,&tile);assert(tile.icon==BUTTON_ICON_NONE);
+ assert(!strcmp(tile.label,band_table[first.data].name));
+ menu_band_item_acb(first.data,NULL);assert(band_tile_state(&first)==2);
+ menu_band_item_acb(first.data,&tile);assert(tile.icon==BUTTON_ICON_NONE);
+ menu_band_item_acb(first.data,NULL);assert(band_tile_state(&first)==1);
+ menuitem_t control={MT_CALLBACK,3,"Clean",menu_band_page_cb};
+ assert(band_tile_state(&control)==0);
+ first.data=band_count;assert(band_tile_state(&first)==0);
+ menuitem_t show={MT_CALLBACK,0,"Show bands",menu_show_bands_cb};
+ assert(band_tile_state(&show)==2);
+ menu_show_bands_cb(0);assert(band_tile_state(&show)==1 && band_visibility.applied);
+ menu_show_bands_cb(0);assert(band_tile_state(&show)==2);
+ puts("Band tile states / no checkbox / Show bands draft: PASS");
  menu_band_item_acb(4,NULL);menu_band_item_acb(5,NULL);menu_band_item_acb(6,NULL);assert(band_selected_count()>0);
  expect(4900000,18655000);assert(!band_manual);
  button_t start={0},stop={0};

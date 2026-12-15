@@ -1,6 +1,6 @@
-# Breeze host simulator (Multi Band SWR)
+# Breeze host simulator (0.6.0)
 
-Independent PC build. It uses the firmware's `antenna_tune.inc`, marker
+Independent PC build. It uses the firmware's `antenna_tune.inc` and `frequency_response.inc`, marker
 bitmaps, fonts and extracted UI/format/SWR functions from the working tree.
 The Band Manager state machine, range validation, input callbacks, menu tables,
 tile geometry and label drawing are extracted directly from `ui.c`.
@@ -25,6 +25,10 @@ make -C tools/sim test
 ./tools/sim/build/breeze_headless --screenshot /tmp/breeze.ppm
 ```
 
+The tests cover all three Frequency Response graph combinations, axis policies,
+filter analysis, Memory Trace, zoom and ownership transitions. The band
+fixture in `tests/fixtures/bands-v1.ini` is used if `doc/bands.ini` is absent.
+A missing standalone band storage test is explicitly reported as SKIP.
 The tests compare incremental and full Antenna Tune renders pixel by pixel,
 exercise marker moves, all zoom levels, Band Manager multi-selection and Apply,
 synthetic RF models, Touchstone parsing and interpolation, Multi Band SWR cyclic scanning and redraw, and the shared
@@ -75,13 +79,13 @@ file, it cannot create additional measured frequency resolution. Touchstone v2,
 noise data and other reference impedances are not supported.
 
 `bands.ini` uses the real firmware parser and requires `# Breeze bands v1`
-as the first line (see `doc/bands.ini`). An invalid file falls back to built-in
+as the first line (see `tests/fixtures/bands-v1.ini`). An invalid file falls back to built-in
 bands. The simulator never rewrites the supplied host file; firmware storage
 replacement is tested separately with mocked FatFs.
 
 ## Scope and limits
 
-The complete Antenna Tune and Multi Band SWR screens are firmware code. The Antenna SWR and Band
+The complete Antenna Tune, Multi Band SWR and Frequency Response screens use firmware code. The Antenna SWR and Band
 Manager screens reuse real callbacks, tables and tile geometry; their host
 menu drawing, numeric keypad and calibration-status toggle are adapters.
 Other firmware menus and the original standard plot UI are not yet integrated.
@@ -105,7 +109,6 @@ The profile tests exercise the production UI adapter with mocked acquisition
 and two emulated Flash pages plus mocked FatFs calls (independent SWR/Multi/Profi settings, calibration
 references, CW, changed-only Apply/Plot saves, interrupted writes and A/B recovery). The real
 Flash codec rejects unknown versions, corrupted CRC and invalid fields, and
-handles sequence wrap. The interactive SDL renderer remains a limited SWR
-display simulator; it does not emulate physical Flash or microSD persistence.
+handles sequence wrap. The interactive SDL renderer is a limited UI/RF simulator; it does not emulate physical Flash or microSD persistence.
 The UI adapter additionally verifies SD priority, changed-only saves, invalid-file
 recovery, Flash fallback, USB MSC exclusion and profile resets.

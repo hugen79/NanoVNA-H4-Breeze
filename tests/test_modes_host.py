@@ -13,6 +13,7 @@ head=r'''
 #include <stdbool.h>
 #include <string.h>
 #include "modes.h"
+#include "breeze_response.h"
 #define H4_UI_CCM_ZERO
 #define H4_UI_CCM_INIT
 #define TRACES_MAX 4
@@ -60,13 +61,14 @@ enum {VNA_MODE_AUTO_NAME,VNA_MODE_SMOOTH,VNA_MODE_SEARCH,VNA_MODE_SHOW_GRID,VNA_
 #define TD_WINDOW_NORMAL 0
 #define MS_LOG 1
 #define MS_RX 3
+#define MEASURE_NONE 0
 #define MEASURE_FILTER 4
 #define MEASURE_S11_CABLE 5
 #define MEASURE_S11_RESONANCE 6
 #define UI_FUNCTION_CALLBACK(n) void n(uint16_t data)
 typedef uint32_t freq_t;
 typedef int menuitem_t;
-static const menuitem_t menu_swr[]={7},menu_mode_actions[]={1},menu_mode_cable_actions[]={2},menu_mode_tdr_actions[]={3},menu_profi[]={4},menu_config[]={5};
+static const menuitem_t menu_swr[]={7},menu_response[]={8},menu_mode_actions[]={1},menu_mode_cable_actions[]={2},menu_mode_tdr_actions[]={3},menu_profi[]={4},menu_config[]={5};
 const menuitem_t menu_top[]={6};
 static int menu_current_level;
 static const menuitem_t *menu_now=menu_top;
@@ -110,6 +112,7 @@ static void breeze_show_launcher(void){menu_now=menu_top;menu_current_level=0;}
 static void menu_invalidate_display(void){}
 static void plot_cache_set_native(bool native){(void)native;}
 static void mode_disk_save(bool force);
+static void mode_disk_write(bool force);
 static void set_power(uint8_t p){current_props._power=p;}
 static uint8_t get_smooth_factor(void){return smooth_factor;}
 static void set_smooth_factor(uint8_t n){smooth_factor=n;}
@@ -120,6 +123,7 @@ static int8_t current_trace=0,active_marker=0,previous_marker=-1;
 static struct {uint8_t enabled,type,channel,smith_format;float scale,refpos;} trace[4];
 static struct {uint32_t frequency;uint16_t index;uint8_t enabled;} markers[8];
 static bool band_applied,band_last_manual=true;
+static struct { bool draft, applied; } band_visibility={true,true};
 static h4_range_t band_last;
 static unsigned band_last_expansion=30,band_count;
 static uint32_t band_last_mask;
@@ -148,7 +152,7 @@ head+=part(native,'// backup_0 bitfield','void update_backup_data(void)')
 head+=part(native,'void update_backup_global_data(uint16_t measurement_mask)', '\n#endif')
 # Exclude menu definitions (the test provides stand-ins), but compile the actual callbacks.
 adapter=part(s,'static H4_UI_CCM_INIT h4_mode_id mode_active','// UI-only limits')
-adapter=adapter.replace('static const menuitem_t menu_swr[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_profi[];','')
+adapter=adapter.replace('static const menuitem_t menu_swr[], menu_response[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_profi[];','')
 # Fake two Flash pages; run the production adapter and codec.
 head+=r'''
 #include "mode_store.h"
@@ -225,6 +229,11 @@ static void attach_cal(unsigned id){
  current_props._cal_load_r=p->_cal_load_r;memcpy(cal_data,p->_cal_data,sizeof(cal_data));
 }
 static void profiles_check(void){
+ h4_mode_view response;
+ mode_default_view(H4_MODE_RESPONSE,&response);
+ assert(response.valid && response.tr[0].enabled && response.tr[0].type==TRC_LOGMAG && response.tr[0].channel==1);
+ assert(response.tr[1].enabled && response.tr[1].type==TRC_SWR && response.tr[1].channel==0);
+ assert(!response.tr[2].enabled && !response.tr[3].enabled && response.measure==MEASURE_NONE);
  // The existing native boot setup is captured independently of Breeze.
  start=100000;stop=900000000;current_props._power=3;config._bandwidth=255;
  sweep_points=201;trace[0].enabled=1;trace[0].type=TRC_LOGMAG;trace[0].scale=10;current_trace=0;
@@ -307,16 +316,18 @@ static void storage_check(void){
  menu_mode_open_cb(H4_MODE_SWR);
  band_last_mask=1u<<3;band_last_manual=false;band_applied=true;
  band_last=(h4_range_t){7000000,7200000};band_last_expansion=0;
+ band_visibility.applied=false;
  set_sweep_range(band_last.start,band_last.stop);mode_disk_save(true);
  menu_mode_open_cb(H4_MODE_MULTI);
  band_last_mask=(1u<<1)|(1u<<5);band_last_manual=false;band_applied=true;
  band_last=(h4_range_t){1810000,14350000};band_last_expansion=0;
+ assert(band_visibility.applied);
  set_sweep_range(band_last.start,band_last.stop);mode_disk_save(true);
  memset(h4_mode_range_for(H4_MODE_SWR),0,sizeof(h4_mode_range));
  memset(h4_mode_range_for(H4_MODE_MULTI),0,sizeof(h4_mode_range));
  mode_active=H4_MODE_NONE;mode_disk_load();
- assert(mode_active==H4_MODE_MULTI&&band_last_mask==((1u<<1)|(1u<<5)));
- menu_mode_open_cb(H4_MODE_SWR);assert(band_last_mask==(1u<<3)&&start==7000000&&stop==7200000);
+ assert(mode_active==H4_MODE_MULTI&&band_last_mask==((1u<<1)|(1u<<5))&&band_visibility.applied);
+ menu_mode_open_cb(H4_MODE_SWR);assert(band_last_mask==(1u<<3)&&start==7000000&&stop==7200000&&!band_visibility.applied);
  puts("Profile Flash adapter: changed-only Apply/Plot saves, A/B, independent band masks, interrupted write, independent Profi: PASS");
 }
 static void hybrid_check(void){
@@ -357,12 +368,47 @@ static void hybrid_check(void){
  assert(write_count==w&&!sd_mounted&&!sd_open);
  puts("Hybrid SD/Flash profiles: SD priority, changed-only writes, Flash seeding, invalid files, I/O fallback, MSC isolation, reset: PASS");
 }
+static void response_profile_check(void){
+ // The previously disabled Response profile uses existing descriptors and
+ // its own filter selector; native analysis always remains disabled.
+ menu_mode_open_cb(H4_MODE_RESPONSE);
+ assert(mode_active==H4_MODE_RESPONSE && menu_now==menu_response && current_props._measure==MEASURE_NONE);
+ assert(trace[0].type==TRC_LOGMAG && trace[0].channel==1 && trace[1].type==TRC_SWR && trace[1].channel==0);
+ set_trace_type(1,TRC_PHASE,1);set_trace_enable(1,true);
+ h4_mode_view_for(H4_MODE_RESPONSE)->measure=BR_ANALYSIS_BSF;
+ band_visibility.applied=false;
+ set_sweep_points(301);set_bandwidth(11);set_power(3);
+ set_sweep_range(10000000,30000000);mode_disk_save(true);
+ assert(sd_exists && h4_store_valid(&sd_file.record,&mode_disk_limits));
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].view.measure==BR_ANALYSIS_BSF);
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].range.points==301);
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].range.bandwidth==11);
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].range.power==3);
+ // Apply scale policies while zoomed: write only the captured base profile.
+ h4_mode_range *rr=h4_mode_range_for(H4_MODE_RESPONSE);
+ rr->swr_scale=BR_SCALE_AUTO_BOTH;rr->swr_limit=BR_SCALE_AUTO_MIN;
+ set_sweep_range(15000000,20000000);mode_disk_write(true);
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].range.range.start==10000000);
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].range.range.stop==30000000);
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].range.swr_scale==BR_SCALE_AUTO_BOTH);
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].range.swr_limit==BR_SCALE_AUTO_MIN);
+ set_sweep_range(10000000,30000000);mode_disk_save(true);
+ assert(rr->swr_scale==BR_SCALE_AUTO_BOTH && rr->swr_limit==BR_SCALE_AUTO_MIN);
+ menu_mode_open_cb(H4_MODE_SWR);mode_active=H4_MODE_NONE;mode_disk_load();
+ assert(mode_active==H4_MODE_RESPONSE && start==10000000 && stop==30000000 && !band_visibility.applied);
+ assert(sweep_points==301&&config._bandwidth==11&&current_props._power==3);
+ assert(trace[1].type==TRC_PHASE && trace[1].channel==1 && current_props._measure==MEASURE_NONE);
+ assert(h4_mode_view_for(H4_MODE_RESPONSE)->measure==BR_ANALYSIS_BSF);
+ assert(rr->swr_scale==BR_SCALE_AUTO_BOTH && rr->swr_limit==BR_SCALE_AUTO_MIN);
+ puts("Response profile: graph, analysis and both scales persist; Zoom excluded; native measure OFF: PASS");
+}
+
 int main(void){
  band_table=h4_default_bands;band_count=h4_default_band_count;
  assert(h4_mode_range_for(H4_MODE_NONE)==NULL);
  for(unsigned i=0;i<H4_MODE_COUNT;++i) for(unsigned j=i+1;j<H4_MODE_COUNT;++j)
    assert(h4_mode_range_for(i)!=h4_mode_range_for(j)&&h4_mode_view_for(i)!=h4_mode_view_for(j));
- profiles_check();storage_check();hybrid_check();
+ profiles_check();storage_check();hybrid_check();response_profile_check();
  printf("Profiles: range=%zu B, view=%zu B, live plus Flash staging=%zu B\n",sizeof(h4_mode_range),sizeof(h4_mode_view),H4_MODE_COUNT*(sizeof(h4_mode_range)+sizeof(h4_mode_view))+sizeof(h4_store_record));
  return 0;
 }

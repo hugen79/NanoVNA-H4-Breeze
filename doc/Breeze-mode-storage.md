@@ -1,5 +1,11 @@
 # Breeze 0.5.2 — independent measurement profiles (0028)
 
+The 0.5.2 baseline below is historical. In 0.6.0, Frequency Response
+also has an independent profile; graph, filter analysis and both axis
+policies are persisted in the existing 1720-byte record. Axis Apply saves
+only the policies, not temporary Zoom or Memory Trace. See the
+[0.6.0 audit](Breeze-0.6.0-audit.md).
+
 ## Use
 
 - Measurements always opens on boot. A valid `profiles.bin` on microSD is

@@ -101,6 +101,15 @@ int main(void){
   plot_cache_set_native(false);
   assert(breeze_plot_memory.swr.tune.value[200]==1.25f);
   assert(breeze_plot_memory.swr.multi.result[31].swr==125);
+  plot_cache_set_response();assert(plot_cache_response_owned() && !plot_cache_breeze_owned());
+  for(size_t i=0;i<sizeof(breeze_plot_memory);++i)
+    assert(((const unsigned char *)&breeze_plot_memory)[i]==0);
+  breeze_plot_memory.response.memory[0]=42.0f;
+  plot_cache_set_response();assert(breeze_plot_memory.response.memory[0]==42.0f);
+  memset(trace_index,0xa5,sizeof(trace_index));test_blocked();
+  plot_cache_set_native(false);assert(plot_cache_breeze_owned() && !plot_cache_response_owned());
+  for(size_t i=0;i<sizeof(breeze_plot_memory);++i)
+    assert(((const unsigned char *)&breeze_plot_memory)[i]==0);
   memset(trace_index,0xa5,sizeof(trace_index));plot_cache_set_native(false);
   unsigned old_backups=backups;
   test_blocked();assert(backups==old_backups);plot_cache_set_native(true);draw_all();

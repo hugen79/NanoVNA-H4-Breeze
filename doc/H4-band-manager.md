@@ -173,7 +173,12 @@ lists abbreviate the names with a remaining count rather than losing the
 frequency line. The final sweep endpoints remain in the START/STOP tiles.
 Stored profiles retain their actual endpoints until the next preset/Expansion
 edit. As of 0028, profiles use profiles.bin on SD or internal Flash A/B, not modes.ini.
-The per_band field is reserved and ignored by the calculation.
+The former reserved per_band byte is now show_bands (0041). It controls only
+automatic amateur-band graph overlays, independently per mode, and is saved
+with Apply/Plot. Existing profile layout is unchanged. The Band range editor
+has Expansion on the left and a green/grey Show bands tile on the right.
+Cancel discards the draft, while Back retains the existing implicit-apply
+behavior. Zoom uses the visible span; the overlay never changes acquisition.
 
 Breeze 0.4.1.7: Band range (raw Bands endpoints and draft Start/Stop) and
 Select bands (header draft range) use the native integer-Hz `%q` formatter,
