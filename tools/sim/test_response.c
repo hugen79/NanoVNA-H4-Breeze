@@ -57,6 +57,61 @@ static void filter_tests(breeze_response_workspace_t *w) {
   assert(w->filter.low_hz==200 && w->filter.high_hz==376);
   puts("Filter analysis: BPF / LPF / HPF / BSF / relative -3 dB / interpolation / truncated sweeps / invalid samples / OFF: PASS");
 }
+static void antenna_tests(breeze_response_workspace_t *w) {
+  // Two crossings: a high-resistance one and one close to 50 ohm.
+  float v[][2]={{0.7f,-0.1f},{0.7f,0.1f},{0.1f,0.1f},{0.1f,-0.1f},{0.05f,-0.02f}};
+  for(unsigned g=BR_GRAPH_RX;g<BR_GRAPH_TOTAL;++g) {
+    assert(breeze_response_begin(w,(h4_range_t){100,500},5,g));
+    breeze_response_commit(w);w->marker=2;
+    breeze_response_analyze_antenna(w,v,50);
+    assert(w->antenna.res.hz==350 && w->antenna.min.hz==500);
+    eq(w->antenna.res.x,0);eq(w->antenna.res.r,50*.98f/.82f);
+    eq(w->antenna.min.swr,(1+sqrtf(.0029f))/(1-sqrtf(.0029f)));
+    assert(w->marker==2 && !w->filter.valid);
+  }
+  // Invalid points break adjacency; do not bridge a missing sample.
+  uint32_t nan=0x7fc00000u;
+  float gap[][2]={{0,-.2f},{0,0},{0,.2f}};
+  memcpy(&gap[1][0],&nan,4);
+  assert(breeze_response_begin(w,(h4_range_t){100,300},3,BR_GRAPH_RX));
+  breeze_response_commit(w);breeze_response_analyze_antenna(w,gap,50);
+  assert(!w->antenna.res.hz && w->antenna.min.hz==100);
+  // Singular and non-passive S11 values cannot be MIN or RES.
+  gap[0][0]=1;gap[0][1]=0;gap[1][0]=1.01f;gap[1][1]=0;gap[2][0]=0;gap[2][1]=.2f;
+  breeze_response_analyze_antenna(w,gap,50);assert(!w->antenna.res.hz && w->antenna.min.hz==300);
+  gap[2][0]=2;breeze_response_analyze_antenna(w,gap,50);assert(!w->antenna.res.hz && !w->antenna.min.hz);
+  // Exact zero point; port reference scaling must not change SWR.
+  float zero[][2]={{.1f,-.2f},{.1f,0},{.1f,.2f}};
+  breeze_response_analyze_antenna(w,zero,75);assert(w->antenna.res.hz==200 && w->antenna.min.hz==200);
+  eq(w->antenna.res.r,75*1.1f/.9f);eq(w->antenna.res.swr,1.1f/.9f);
+  // Flat matched load: minimum exists, but no unique zero crossing.
+  memset(zero,0,sizeof(zero));breeze_response_analyze_antenna(w,zero,50);
+  assert(!w->antenna.res.hz && w->antenna.min.hz==100);eq(w->antenna.min.swr,1);
+  assert(breeze_response_begin(w,(h4_range_t){100,300},3,BR_GRAPH_RX));
+  assert(!w->antenna.res.hz && !w->antenna.min.hz);
+  puts("Antenna analysis: common S11 / multiple crossings / exact zero / invalid gap / passive guard / port reference / flat load / stale result: PASS");
+}
+static void detail_tests(void) {
+  breeze_antenna_detail_t d;
+  float v[2]={.2f,.1f};
+  assert(breeze_response_antenna_detail(v,50,14200000,&d));
+  eq(d.r,73.076923f);eq(d.x,15.384615f);eq(d.z,hypotf(d.r,d.x));
+  eq(d.swr,(1+sqrtf(.05f))/(1-sqrtf(.05f)));
+  assert(!d.matched && fabsf(d.equivalent*1e9f-172.432f)<.01f);
+  v[1]=-.1f;
+  assert(breeze_response_antenna_detail(v,50,14200000,&d));
+  eq(d.x,-15.384615f);assert(fabsf(d.equivalent*1e12f-728.526f)<.02f);
+  assert(breeze_response_antenna_detail(v,75,14200000,&d));eq(d.r,109.615385f);
+  v[0]=v[1]=0;assert(breeze_response_antenna_detail(v,50,14200000,&d));
+  assert(d.matched && d.equivalent==0);eq(d.swr,1);eq(d.r,50);
+  v[0]=1;assert(!breeze_response_antenna_detail(v,50,14200000,&d));
+  v[0]=1.01f;assert(!breeze_response_antenna_detail(v,50,14200000,&d));
+  uint32_t nan=0x7fc00000u;memcpy(v,&nan,4);
+  assert(!breeze_response_antenna_detail(v,50,14200000,&d));
+  v[0]=0;assert(!breeze_response_antenna_detail(v,0,14200000,&d));
+  assert(!breeze_response_antenna_detail(v,50,0,&d));
+  puts("Antenna details: passive S11 / series L and C / matched / reference Z / invalid: PASS");
+}
 int main(void) {
   breeze_response_workspace_t *w=&scratch.response;
   assert(sizeof(scratch)==8020);
@@ -139,6 +194,38 @@ int main(void) {
   eq(xa,10.0f/6);eq(xb,20.0f/3);eq(ya,0);eq(yb,-60);
   puts("Y scales: independent policies / limits / hysteresis / invalid samples / segment clipping: PASS");
   filter_tests(w);
+  for(unsigned g=BR_GRAPH_RX;g<BR_GRAPH_SMITH;++g){
+    assert(breeze_response_begin(w,base,4,g));
+    for(unsigned i=0;i<4;++i){w->value[0][i]=g==BR_GRAPH_SWR_X?1.5f:75;w->value[1][i]=i*20.0f-40;}
+    breeze_response_commit(w);
+    for(unsigned c=0;c<2;++c){
+      breeze_response_scale_reset(w,c);assert(breeze_response_scale_update(w,c,BR_SCALE_AUTO_BOTH));
+      for(unsigned i=0;i<4;++i)assert(w->axis[c].lo<=w->value[c][i] && w->axis[c].hi>=w->value[c][i]);
+    }
+    assert(breeze_response_store(w,0));assert(breeze_response_memory_at(w,base.start,&v));
+    eq(v,w->value[0][0]);
+    breeze_response_analyze(w,BR_ANALYSIS_BPF);assert(!w->filter.valid);
+  }
+  assert(breeze_response_begin(w,base,4,BR_GRAPH_RX));assert(!breeze_response_memory_at(w,base.start,&v));
+  puts("Antenna axes, capture, memory compatibility and filter isolation: PASS");
+  antenna_tests(w);
+  detail_tests();
+  int sx,sy;
+  assert(breeze_smith_xy(0,0,100,100,90,&sx,&sy)&&sx==100&&sy==100);
+  assert(breeze_smith_xy(-1,0,100,100,90,&sx,&sy)&&sx==10&&sy==100);
+  assert(breeze_smith_xy(1,0,100,100,90,&sx,&sy)&&sx==190&&sy==100);
+  assert(breeze_smith_xy(0,.5f,100,100,90,&sx,&sy)&&sx==100&&sy==55);
+  assert(breeze_smith_xy(0,-.5f,100,100,90,&sx,&sy)&&sx==100&&sy==145);
+  assert(!breeze_smith_xy(.9f,.9f,100,100,90,&sx,&sy));
+  uint32_t smith_nan_bits=0x7fc00000u;float smith_nan;memcpy(&smith_nan,&smith_nan_bits,4);
+  assert(!breeze_smith_xy(smith_nan,0,100,100,90,&sx,&sy));
+  assert(breeze_response_begin(w,base,4,BR_GRAPH_SMITH));
+  w->value[0][0]=.2f;w->value[1][0]=-.3f;breeze_response_commit(w);
+  assert(!breeze_response_store(w,1));assert(breeze_response_store(w,0));
+  assert(w->memory[0]==.2f && w->smith_memory_im[0]==-.3f);
+  assert(!breeze_response_memory_at(w,base.start,&v));
+  assert(!breeze_response_memory_compatible(BR_GRAPH_SMITH,BR_GRAPH_RX,0));
+  puts("Smith coordinates, passive bounds, invalid samples and complex memory: PASS");
   printf("Response workspace: %zu / %zu bytes; capture, frequency mapping, memory, phase, zoom: PASS\n",sizeof(*w),sizeof(scratch));
   return 0;
 }

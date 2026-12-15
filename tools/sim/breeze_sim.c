@@ -31,16 +31,27 @@ typedef uint16_t pixel_t;
 static pixel_t frame[LCD_HEIGHT][LCD_WIDTH], reference[LCD_HEIGHT][LCD_WIDTH];
 static pixel_t spi_buffer[SPI_BUFFER_SIZE],background_color;
 static unsigned bulk_calls, pixels_written;
+// Instrument LCD traffic in the Smith text margins, excluding header and
+// temporary controls. A completed sweep must not erase these regions.
+static unsigned smith_side_bulk,smith_side_fill,smith_static_bulk;
+static bool smith_text_margin(int x,int y,int w,int h) {
+  return (x+w<=100 || x>=380) && y<282 && y+h>36;
+}
 static void lcd_bulk_finish(void) {}
 static void lcd_bulk(int x,int y,int w,int h) {
   assert(x>=0 && y>=0 && w>0 && h>0 && x+w<=LCD_WIDTH && y+h<=LCD_HEIGHT && w*h<=SPI_BUFFER_SIZE);
   for(int j=0;j<h;++j) memcpy(&frame[y+j][x],spi_buffer+j*w,w*sizeof(pixel_t));
   ++bulk_calls; pixels_written+=w*h;
+  if(smith_text_margin(x,y,w,h)) {
+    ++smith_side_bulk;
+    if(x<100 && y!=79)++smith_static_bulk;
+  }
 }
 static void lcd_fill(int x,int y,int w,int h) {
   assert(x>=0 && y>=0 && w>=0 && h>=0 && x+w<=LCD_WIDTH && y+h<=LCD_HEIGHT);
   for(int j=y;j<y+h;++j) for(int i=x;i<x+w;++i) frame[j][i]=background_color;
   if(w && h) {++bulk_calls; pixels_written+=w*h;}
+  if(smith_text_margin(x,y,w,h))++smith_side_fill;
 }
 #define LCD_LINK_COLOR 0
 #define LCD_TXT_SHADOW_COLOR 0
@@ -51,7 +62,7 @@ static void lcd_set_colors(int f,int b){(void)f;(void)b;}
 #define ARM_MATH_CM4 1
 #define CHPRINTF_USE_FLOAT 1
 #define S_MICRO "\x1d"
-#define S_INFINITY "\x1e"
+#define S_INFINITY "\x19"
 #define DIGIT_SEPARATOR '.'
 #define _base_sequential_stream_methods void *write; void *read; int (*put)(void *,uint8_t); void *get;
 typedef int msg_t;
@@ -83,6 +94,29 @@ enum { UI_MENU, UI_TUNE, UI_MULTI, UI_RESPONSE };
 #define SIM_FULL_CAL (CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_EX)
 #define SWEEP_ENABLE 1
 #define SWEEP_ONCE 2
+#define MS2ST(ms) ((uint32_t)(ms))
+static uint32_t host_ticks;
+static bool host_manual_clock;
+static uint32_t chVTGetSystemTimeX(void) {
+#ifdef HEADLESS
+  return host_ticks;
+#else
+  return host_manual_clock?host_ticks:SDL_GetTicks();
+#endif
+}
+// Simulate the RTOS one-shot timer independently of the sweep/UI dispatch.
+#define OP_UI_TIMER 8
+static uint8_t operation_requested;
+typedef struct {uint32_t start, delay;void (*fn)(void *);void *arg;} virtual_timer_t;
+static void chVTSet(virtual_timer_t *v,uint32_t delay,void (*fn)(void *),void *arg){
+  *v=(virtual_timer_t){chVTGetSystemTimeX(),delay,fn,arg};
+}
+static void chVTReset(virtual_timer_t *v){v->fn=NULL;}
+static void host_timer_poll(virtual_timer_t *v){
+  if(v->fn && (uint32_t)(chVTGetSystemTimeX()-v->start)>=v->delay){
+    void (*fn)(void *)=v->fn;v->fn=NULL;fn(v->arg);
+  }
+}
 static int ui_mode, selection, props_mode, active_marker, sweep_mode;
 static int cal_status=SIM_FULL_CAL, cal_power;
 static struct {int _power;} current_props;
@@ -92,11 +126,16 @@ static uint32_t sweep_start,sweep_stop;
 static float measured[2][SWEEP_POINTS_MAX][2];
 static float host_logmag(int i,const float *v){(void)i;return 20.0f*log10f(hypotf(v[0],v[1]));}
 static float host_phase(int i,const float *v){(void)i;return atan2f(v[1],v[0])*180.0f/3.14159265358979323846f;}
-enum {TRC_SWR,TRC_LOGMAG,TRC_PHASE};
-static const struct {float (*get_value_cb)(int,const float *);} trace_info_list[]={{swr},{host_logmag},{host_phase}};
-static struct {unsigned type,channel;bool enabled;} trace[2];
+enum {TRC_SWR,TRC_LOGMAG,TRC_PHASE,TRC_R,TRC_X,TRC_Z,TRC_ZPHASE,TRC_SMITH};
+static float host_r(int i,const float *v){(void)i;float d=(1-v[0])*(1-v[0])+v[1]*v[1];return fabsf(100*(1-v[0])/d-50);}
+static float host_x(int i,const float *v){(void)i;return 100*v[1]/((1-v[0])*(1-v[0])+v[1]*v[1]);}
+static float host_z(int i,const float *v){return hypotf(host_r(i,v),host_x(i,v));}
+static float host_zphase(int i,const float *v){(void)i;return atan2f(2*v[1],1-v[0]*v[0]-v[1]*v[1])*180.0f/3.14159265358979323846f;}
+static const struct {float (*get_value_cb)(int,const float *);} trace_info_list[]={{swr},{host_logmag},{host_phase},{host_r},{host_x},{host_z},{host_zphase}};
+static struct {unsigned type,channel;uint8_t smith_format;bool enabled;} trace[4];
 static void set_trace_type(int t,int type,int ch){trace[t].type=type;trace[t].channel=ch;}
 static void set_trace_enable(int t,bool enabled){trace[t].enabled=enabled;}
+static void set_active_trace(int t){(void)t;}
 
 static int band_index=6;
 static double detune=0.035, resistance=55.0;
@@ -155,13 +194,15 @@ static void set_sweep_range(uint32_t a,uint32_t b){assert(a<b);sweep_start=a;swe
 static void set_area_size(int w,int h){(void)w;(void)h;}
 #include "breeze_plot_memory.h"
 breeze_plot_memory_t breeze_plot_memory;
-static bool host_native_owned,host_response_owned;
+static bool host_native_owned,host_response_owned,host_antenna_owned;
 static bool plot_cache_response_owned(void){return host_response_owned;}
-static bool plot_cache_breeze_owned(void){return !host_native_owned && !host_response_owned;}
-static void plot_cache_set_response(void){if(!host_response_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_response_owned=true;host_native_owned=false;}}
+static bool plot_cache_antenna_owned(void){return host_antenna_owned;}
+static bool plot_cache_breeze_owned(void){return !host_native_owned && !host_response_owned && !host_antenna_owned;}
+static void plot_cache_set_response(void){if(!host_response_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_response_owned=true;host_native_owned=false;host_antenna_owned=false;}}
+static void plot_cache_set_antenna(void){if(!host_antenna_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_antenna_owned=true;host_native_owned=host_response_owned=false;}}
 static void plot_cache_set_native(bool native){
-  if(host_native_owned==native && !host_response_owned)return;
-  host_response_owned=false;host_native_owned=native;
+  if(host_native_owned==native && !host_response_owned && !host_antenna_owned)return;
+  host_response_owned=host_antenna_owned=false;host_native_owned=native;
   memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));
 }
 static unsigned host_flash_requests;
@@ -174,7 +215,7 @@ static void mode_disk_save(bool force){
 }
 static uint32_t get_sweep_frequency(int type){return type==ST_START?sweep_start:sweep_stop;}
 static void menu_move_back(bool draw){(void)draw;if(menu_current_level)--menu_current_level;menu_invalidate_display();}
-static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(false);menu_stack[0]=mode_active==H4_MODE_RESPONSE?menu_response:menu_swr;host_cal=false;host_launcher=false;editing=-1;}
+static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(false);menu_stack[0]=(mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS)?menu_response:menu_swr;host_cal=false;host_launcher=false;editing=-1;}
 static void menu_draw(int mask);
 static void touch_wait_release(void){}
 static uint16_t btn_wait_release(void){return 0;}
@@ -191,9 +232,11 @@ static bool save_ppm(const char *path){
   }
   return fclose(fp)==0;
 }
-static void h4_capture_screen(void){if(save_ppm("breeze-screenshot.ppm"))puts("Saved breeze-screenshot.ppm");}
+static unsigned host_screen_captures;
+static void h4_capture_screen(void){if(save_ppm("breeze-screenshot.ppm")){++host_screen_captures;puts("Saved breeze-screenshot.ppm");}}
 #include "band_shared.inc"
 #define BREEZE_RESPONSE_UI 1
+#include "breeze_graph.inc"
 #include "antenna_tune.inc"
 #include "frequency_response.inc"
 /* Host storage and input adapters. Band logic and tile geometry above come from ui.c. */
@@ -248,7 +291,7 @@ static void menu_draw(int mask){
     for(int i=0;i<12;++i){int x=7+(i%3)*157,y=83+(i/3)*58;grid_fill(x,y,152,53,GRID_TILE);grid_text(x+76,y+26,keys[i],&aa_font_22,148,GRID_TEXT,GRID_TILE);}return;
   }
   if(host_cal){breeze_header_begin("Calibration (simulated)",36);grid_text(240,95,(cal_status&CALSTAT_APPLY)?"Correction enabled":"Correction disabled",&aa_font_22,460,GRID_TEXT,GRID_BG);grid_text(240,145,"Click to toggle simulated CAL",&aa_font_17,460,GRID_TEXT,GRID_BG);grid_text(240,280,"Back",&aa_font_22,460,GRID_TEXT,GRID_BG);return;}
-  const char *title=m==menu_response?"Frequency response":m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
+  const char *title=m==menu_response?(mode_active==H4_MODE_ANTENNA_ANALYSIS?"Antenna analysis":"Frequency response"):m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
   if(m==band_picker){
     breeze_header_begin("",36);breeze_header_title(title,10,320);
     char range[48];plot_printf(range,sizeof(range),"%qHz - %qHz",band_draft.start,band_draft.stop);
@@ -258,12 +301,13 @@ static void menu_draw(int mask){
   int count=menu_count(m);
   for(int i=0;i<count;++i){sub_rect_t r=sub_rect(i,count);button_t b={.icon=BUTTON_ICON_NONE};
     const menuitem_t *item=m+i;
+    bool disabled=m==menu_response && i==2 && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3;
     if(item->type==MT_ADV_CALLBACK)((void(*)(uint16_t,button_t*))item->reference)(item->data,&b);
     else snprintf(b.label,sizeof(b.label),"%s",item->type==MT_NEXT?"Back":item->label);
     if((m==menu_swr || m==menu_response) && i==0)sub_sweep_label(b.label,sizeof(b.label),r.w-16);
     if((m==menu_swr || m==menu_response) && i==5)strcpy(b.label,"Calibration\nSimulated");
     bool back=item->type==MT_NEXT || item->reference==(const void*)menu_back_cb || (item->reference==(const void*)menu_band_page_cb && item->data==0);
-    pixel_t bg=back?GRID_EXIT:GRID_TILE,fg=GRID_TEXT;
+    pixel_t bg=back?GRID_EXIT:GRID_TILE,fg=disabled?GRID_SECONDARY:GRID_TEXT;
     unsigned band_state=band_tile_state(item);
     if(band_state){
       bg=band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
@@ -323,6 +367,7 @@ static void click(int x,int y){
   if(editing>=0){if(x>=7 && x<478 && y>=83 && y<315){const int keys[]={7,8,9,4,5,6,1,2,3,10,0,11};edit_key(keys[(y-83)/58*3+(x-7)/157]);}return;}
   if(host_cal){if(y>240)host_cal=false;else cal_status^=CALSTAT_APPLY;menu_draw(-1);return;}
   const menuitem_t *m=menu_stack[menu_current_level];int i=sub_hit_test(x,y,menu_count(m));if(i<0)return;
+  if(m==menu_response && i==2 && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3)return;
   const menuitem_t *item=m+i;
   if(item->type==MT_ADV_CALLBACK)((void(*)(uint16_t,button_t*))item->reference)(item->data,NULL);
   else if(item->type==MT_CALLBACK)((void(*)(uint16_t))item->reference)(item->data);
@@ -664,7 +709,314 @@ static void test_response_memory(void) {
   response_back();sweep_points=previous_points;breeze_theme.trace_memory=old_mem;
   puts("Memory Trace UI: 3 graphs / saved sample positions / Zoom / menu / Hide / Clear / joystick / no persistence: PASS");
 }
+/* Exercise the shared raster primitives independently of menu/plot state.
+ * Tile clipping, SWR thickness and marker bitmaps are part of the UI ABI. */
+static void test_graph_primitives(void) {
+  const pixel_t bg=RGB565(8,16,24),fg=RGB565(240,200,40);
+  const int left=10,w=8,h=6;
+  for (int thick=0;thick<=1;++thick) {
+    for (int i=0;i<SPI_BUFFER_SIZE;++i) spi_buffer[i]=bg;
+    breeze_graph_line(8,0,15,7,left,w,h,fg,thick);
+    for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+      int d=left+x-8;
+      bool on=y==d || (thick && y==d+1);
+      assert(spi_buffer[y*w+x]==(on?fg:bg));
+    }
+    for (int i=w*h;i<SPI_BUFFER_SIZE;++i) assert(spi_buffer[i]==bg);
+    for (int i=0;i<w*h;++i) spi_buffer[i]=bg;
+    breeze_graph_line(12,5,12,1,left,w,h,fg,thick);
+    for (int y=0;y<h;++y) for (int x=0;x<w;++x)
+      assert(spi_buffer[y*w+x]==(x==2 && y>=1?fg:bg));
+    breeze_graph_line(17,5,17,5,left,w,h,fg,thick);
+    assert(spi_buffer[5*w+7]==fg && spi_buffer[w*h]==bg);
+  }
+  /* Partial marker clipping at both tile edges and at the top/bottom.
+   * Compare the actual raster to original marker plate/symbol bitmaps. */
+  for (int reverse=0;reverse<=1;++reverse) for (int number=1;number<=2;++number) {
+    const int mw=MARKER_WIDTH-2,mh=MARKER_HEIGHT-2;
+    const int mx=left-1,my=reverse?-2:0;
+    int top=my+(reverse?1:-Y_MARKER_OFFSET);
+    const uint8_t *plate=reverse?MARKER_RBITMAP(0):MARKER_BITMAP(0);
+    const uint8_t *symbol=reverse?MARKER_RBITMAP(number):MARKER_BITMAP(number);
+    const pixel_t ink=breeze_theme_marker_ink(fg);
+    for (int i=0;i<SPI_BUFFER_SIZE;++i) spi_buffer[i]=bg;
+    breeze_graph_marker(left,mw,mh,mx,my,number,fg,reverse);
+    for (int y=0;y<mh;++y) for (int x=0;x<mw;++x) {
+      int c=left+x-mx,r=y-top;
+      pixel_t expected=bg;
+      if (c>=0 && c<MARKER_WIDTH && r>=0 && r<MARKER_HEIGHT) {
+        unsigned k=r*((MARKER_WIDTH+7)/8)+c/8,mask=0x80u>>(c%8);
+        if (plate[k]&mask) expected=fg;
+        if (symbol[k]&mask) expected=ink;
+      }
+      assert(spi_buffer[y*mw+x]==expected);
+    }
+    for (int i=mw*mh;i<SPI_BUFFER_SIZE;++i) assert(spi_buffer[i]==bg);
+  }
+  puts("Shared raster: line thickness / clipping / single point / vertical line / marker orientation / buffer guard: PASS");
+}
+/* Exercise the shared setup, antenna plots and the deferred Smith selection. */
+static void test_antenna_setup(void){
+  unsigned response_saved=h4_mode_view_for(H4_MODE_RESPONSE)->measure;
+  host_open_mode(H4_MODE_ANTENNA_ANALYSIS);
+  antenna_set_graph(0);
+  h4_mode_view_for(H4_MODE_ANTENNA_ANALYSIS)->measure=H4_ANT_ANALYSIS_BOTH;
+  assert(menu_stack[menu_current_level]==menu_response);
+  menu_draw(-1);
+  assert(sub_rect(0,6).w==468 && sub_rect(3,6).w==468);
+  assert(sub_rect(4,6).x==6 && sub_rect(4,6).y==247);
+  unsigned level=menu_current_level;
+  for(unsigned a=0;a<H4_ANT_ANALYSIS_COUNT;++a){
+    click(350,140);
+    assert(antenna_analysis()==a);
+    assert(menu_stack[menu_current_level]==menu_response && menu_current_level==level);
+    button_t b={.icon=BUTTON_ICON_NONE};
+    response_analysis_acb(0,&b);
+    assert(strstr(b.label,antenna_analysis_names[a]));
+    assert(antenna_analysis()==a);
+  }
+  assert(antenna_analysis()==H4_ANT_ANALYSIS_BOTH);
+  for(unsigned g=0;g<4;++g){
+    assert(antenna_graph()==g && antenna_analysis()==H4_ANT_ANALYSIS_BOTH);
+    click(100,140);
+  }
+  unsigned writes=host_flash_requests;
+  for(unsigned g=0;g<3;++g){
+    antenna_set_graph(g);set_sweep_range(10000000,20000000);
+    click(240,205);assert(ui_mode==UI_RESPONSE && plot_cache_antenna_owned());
+    breeze_response_workspace_t *w=&breeze_plot_memory.response;
+    assert(w->ready && w->live.graph==BR_GRAPH_RX+g && w->marker==sweep_points/2);
+    // Gamma=0.2+j0.1 -> Z=73.076923+j15.384615 Ohm; S21 is deliberately unrelated.
+    for(int i=0;i<sweep_points;++i){measured[0][i][0]=0.2f;measured[0][i][1]=0.1f;measured[1][i][0]=0.001f;measured[1][i][1]=0;}
+    response_frame(true);
+    float r=73.076923f,x=15.384615f;
+    float a=g==0?r:g==1?(1+hypotf(.2f,.1f))/(1-hypotf(.2f,.1f)):hypotf(r,x);
+    float b=g==2?atan2f(x,r)*180/3.14159265358979323846f:x;
+    assert(fabsf(w->value[0][w->marker]-a)<0.001f && fabsf(w->value[1][w->marker]-b)<0.001f);
+    assert(!w->filter.valid);
+    // M1 overlay opens details. Only completed samples can update the screen.
+    unsigned detail_marker=w->marker,detail_writes=host_flash_requests;
+    int old_sweep=sweep_mode;sweep_mode&=~(SWEEP_ENABLE|SWEEP_ONCE);
+    response_touch(400,244);assert(w->detail_menu && w->marker==detail_marker && (sweep_mode&SWEEP_ONCE));
+    sweep_mode=old_sweep;
+    response_frame(true);
+    uint16_t detail_pixel=frame[80][7];assert(detail_pixel==GRID_TILE || detail_pixel==GRID_BORDER);
+    static uint16_t detail_frame[LCD_HEIGHT][LCD_WIDTH];
+    memcpy(detail_frame,frame,sizeof(frame));
+    measured[0][detail_marker][1]=-.1f;
+    response_frame(false);assert(!memcmp(detail_frame,frame,sizeof(frame)));
+    response_frame(true);assert(memcmp(detail_frame,frame,sizeof(frame)));
+    response_touch(350,298);assert(w->detail_menu);
+    response_lever(EVT_UP);assert(w->detail_menu && w->marker==detail_marker);
+    response_touch(122,298);assert(!w->detail_menu && w->ready && w->marker==detail_marker);
+    assert(host_flash_requests==detail_writes);
+    measured[0][detail_marker][1]=.1f;response_frame(true);
+    response_touch(414,298);response_touch(122,81);assert(w->memory_valid);response_touch(122,270);
+    assert(w->antenna.min.hz==10000000 && !w->antenna.res.hz);
+    response_touch(400,244);assert(w->detail_menu && w->memory_valid);
+    response_frame(true);response_lever(EVT_BUTTON_SINGLE_CLICK);
+    assert(!w->detail_menu && w->memory_valid && w->marker==detail_marker);
+    // Two samples straddle X=0; all other points have worse SWR.
+    for(int i=0;i<sweep_points;++i){measured[0][i][0]=0.5f;measured[0][i][1]=0.2f;}
+    measured[0][0][0]=0.1f;measured[0][0][1]=-0.1f;
+    measured[0][1][0]=0.1f;measured[0][1][1]=0.1f;
+    response_frame(true);
+    assert(w->antenna.res.hz>10000000 && w->antenna.min.hz==10000000);
+    uint32_t res_hz=w->antenna.res.hz;
+    unsigned marker=w->marker, old_writes=host_flash_requests;
+    for(unsigned a=0;a<H4_ANT_ANALYSIS_COUNT;++a){
+      response_touch(180,298);
+      assert(antenna_analysis()==a && w->zoom==1 && w->ready && w->memory_valid);
+      assert(w->marker==marker && w->antenna.res.hz==res_hz && host_flash_requests==old_writes);
+      assert(sweep_start==10000000 && sweep_stop==20000000);
+    }
+    // Changing Analysis on the plot persists once on Back, not per click.
+    response_touch(180,298);assert(antenna_analysis()==H4_ANT_ANALYSIS_OFF);
+    response_touch(6,140);assert(w->scale_menu==1);response_scale_action(BR_SCALE_AUTO_BOTH);response_scale_action(5);
+    assert(h4_mode_range_for(H4_MODE_ANTENNA_ANALYSIS)->swr_scale==BR_SCALE_AUTO_BOTH);
+    old_writes=host_flash_requests;
+    response_back();assert(ui_mode==UI_MENU && plot_cache_breeze_owned() && sweep_start==10000000 && sweep_stop==20000000);
+    assert(host_flash_requests==old_writes+1);
+    h4_mode_view_for(H4_MODE_ANTENNA_ANALYSIS)->measure=H4_ANT_ANALYSIS_BOTH;
+  }
+  antenna_set_graph(3);menu_draw(-1);
+  unsigned saved_smith_analysis=antenna_analysis();
+  // The disabled Analysis tile is visible in the themed secondary color.
+  assert(frame[110][250]==GRID_TILE);
+  unsigned disabled_ink=0;
+  for(int y=110;y<170;++y)for(int x=250;x<470;++x)
+    if(frame[y][x]==GRID_SECONDARY)++disabled_ink;
+  assert(disabled_ink);click(350,140);
+  assert(antenna_analysis()==saved_smith_analysis && antenna_graph()==3);
+  writes=host_flash_requests;
+  click(240,205);assert(ui_mode==UI_RESPONSE && plot_cache_antenna_owned() && host_flash_requests==writes+1);
+  breeze_response_workspace_t *w=&breeze_plot_memory.response;
+  assert(w->ready && w->live.graph==BR_GRAPH_SMITH);
+  for(int i=0;i<sweep_points;++i){measured[0][i][0]=.5f;measured[0][i][1]=.2f;}
+  measured[0][0][0]=.2f;measured[0][0][1]=-.1f;
+  measured[0][1][0]=.1f;measured[0][1][1]=0;
+  measured[0][2][0]=.2f;measured[0][2][1]=.1f;
+  response_frame(true);assert(!w->antenna.res.hz && !w->antenna.min.hz);
+  assert(!w->s11_controls && w->smith_labels_valid);
+  // The trace travels leftward, then rightward; inspect the actual raster.
+  assert(response_smith_grid(0,0) && response_smith_grid(SMITH_R,0));
+  assert(!response_smith_grid(SMITH_R+2,0));
+  assert(S11_TOP==36 && SMITH_CX==240 && SMITH_R==139);
+  assert(S11_SIDE==100 && aa_font_17.height==18);
+  assert(aa_width(&aa_font_17,"Z0: 50 Ohm")<=S11_SIDE);
+  assert(aa_width(&aa_font_17,"433.123456")<=S11_SIDE);
+  assert(aa_width(&aa_font_17,"1500.000000")>S11_SIDE);
+  assert(S11_SIDE*aa_font_17.height<=SPI_BUFFER_SIZE);
+  assert(frame[S11_TOP][SMITH_CX]==breeze_theme.graph_grid);
+  assert(frame[S11_TOP+2*SMITH_R][SMITH_CX]==breeze_theme.graph_grid);
+  assert(frame[S11_TOP][S11_SIDE+2]==breeze_theme.background);
+  // The SWR=2 guide has a one-pixel radius of 46 (139/3 rounded),
+  // gaps, no fill, and the theme's softened limit color. No extra LCD pass.
+  const int sr=SMITH_SWR2_R;
+  const pixel_t guide=aa_mix(breeze_theme.limit_line,breeze_theme.graph_grid,8);
+  assert(sr==46 && guide!=breeze_theme.graph_grid && guide!=breeze_theme.trace_1);
+  assert(frame[S11_TOP+SMITH_CY][SMITH_CX-sr]==guide);
+  assert(frame[S11_TOP+SMITH_CY][SMITH_CX+sr]==guide);
+  assert(frame[S11_TOP+SMITH_CY-sr][SMITH_CX]==guide);
+  assert(frame[S11_TOP+SMITH_CY+sr][SMITH_CX]==guide);
+  assert(frame[S11_TOP+SMITH_CY+4][SMITH_CX-sr]!=guide);
+  assert(frame[S11_TOP+SMITH_CY+10][SMITH_CX]!=guide);
+  unsigned guide_pixels=0;
+  for(int y=SMITH_CY-sr;y<=SMITH_CY+sr;++y)for(int x=SMITH_CX-sr;x<=SMITH_CX+sr;++x) {
+    if(frame[S11_TOP+y][x]!=guide)continue;
+    int dx=x-SMITH_CX,dy=y-SMITH_CY,d=dx*dx+dy*dy;
+    assert(d>=(sr-1)*(sr-1) && d<=(sr+1)*(sr+1));
+    ++guide_pixels;
+  }
+  assert(guide_pixels>100 && guide_pixels<220);
+  // Verify a different theme limit color is used immediately on redraw.
+  pixel_t old_limit=breeze_theme.limit_line;
+  breeze_theme.limit_line=RGB565(200,40,120);
+  response_s11_draw();
+  assert(frame[S11_TOP+SMITH_CY][SMITH_CX-sr]==aa_mix(breeze_theme.limit_line,breeze_theme.graph_grid,8));
+  breeze_theme.limit_line=old_limit;response_s11_draw();
+  // Endpoint symbols use the active grid color. Frequencies occupy the
+  // bottom corners, including the portions inside the central tile area.
+  unsigned short_ink=0,open_ink=0,start_ink=0,stop_ink=0;
+  for(int y=S11_TOP+SMITH_CY-7;y<=S11_TOP+SMITH_CY+7;++y) {
+    for(int x=3;x<S11_SIDE;++x)if(frame[y][x]==breeze_theme.graph_grid)++short_ink;
+    for(int x=LCD_WIDTH-S11_SIDE;x<LCD_WIDTH;++x)if(frame[y][x]==breeze_theme.graph_grid)++open_ink;
+  }
+  for(int y=SMITH_FREQ_Y-7;y<=SMITH_FREQ_Y+7;++y) {
+    for(int x=10;x<160;++x)if(frame[y][x]!=breeze_theme.background)++start_ink;
+    for(int x=320;x<LCD_WIDTH-10;++x)if(frame[y][x]!=breeze_theme.background)++stop_ink;
+  }
+  assert(short_ink && open_ink && start_ink && stop_ink);
+  // Check exact alignment against independently composed margin rows.
+  assert(SMITH_FREQ_MARGIN==10);
+  char range_label[28];
+  for(int side=0;side<2;++side) {
+    int left=side?LCD_WIDTH-S11_SIDE:0;
+    plot_printf(range_label,sizeof(range_label),"%qHz",side?w->live.range.stop:w->live.range.start);
+    int x=side?LCD_WIDTH-10-aa_width(&aa_font_17,range_label):10;
+    for(int i=0;i<S11_SIDE*18;++i)spi_buffer[i]=breeze_theme.background;
+    response_overlay_font(left,S11_SIDE,18,x,9,range_label,GRID_SECONDARY,&aa_font_17);
+    for(int j=0;j<18;++j)
+      assert(!memcmp(&frame[SMITH_FREQ_Y-9+j][left],&spi_buffer[j*S11_SIDE],S11_SIDE*sizeof(pixel_t)));
+  }
+
+  // Both the normal font and the compact fallback use an identical row
+  // extent: switching size must never leave the old larger glyphs behind.
+  memcpy(reference,frame,sizeof(frame));
+  response_smith_label(LCD_WIDTH-S11_SIDE,68,"1500.000000",breeze_theme.marker_manual);
+  pixel_t compact[18][100];
+  for(int j=0;j<18;++j)memcpy(compact[j],&frame[59+j][LCD_WIDTH-S11_SIDE],sizeof(compact[j]));
+  response_smith_label(LCD_WIDTH-S11_SIDE,68,"433.123456",breeze_theme.marker_manual);
+  response_smith_label(LCD_WIDTH-S11_SIDE,68,"1500.000000",breeze_theme.marker_manual);
+  for(int j=0;j<18;++j)assert(!memcmp(compact[j],&frame[59+j][LCD_WIDTH-S11_SIDE],sizeof(compact[j])));
+  w->smith_labels_valid=false;response_smith_labels();
+  assert(!memcmp(reference,frame,sizeof(frame)));
+  float re[]={.5f,-.5f},im[]={0,0};
+  for(int i=0;i<SPI_BUFFER_SIZE;++i)spi_buffer[i]=GRID_BG;
+  response_smith_trace(SMITH_CX-3,7,re,im,2,breeze_theme.trace_1);
+  for(int i=0;i<7;++i)assert(spi_buffer[SMITH_CY*7+i]==breeze_theme.trace_1);
+  assert(w->value[0][1]==.1f && w->value[1][0]==-.1f);
+  host_manual_clock=true;host_ticks=1000;
+  int sx,sy;assert(breeze_smith_xy(.1f,0,SMITH_CX,SMITH_CY,SMITH_R,&sx,&sy));
+  response_touch(sx,S11_TOP+sy);assert(w->marker==1 && w->s11_controls);
+  // No visible text erasure, nor even a text write, on unchanged scans.
+  smith_side_bulk=smith_side_fill=smith_static_bulk=0;
+  memcpy(reference,frame,sizeof(frame));
+  response_frame(true);
+  assert(!smith_side_bulk && !smith_side_fill && !memcmp(reference,frame,sizeof(frame)));
+  // A changed complex sample may update R/X but must not repaint the range
+  // labels or blank a margin. Frequency stays at the same marker index.
+  measured[0][1][0]=.25f;measured[0][1][1]=.05f;
+  response_frame(true);
+  assert(smith_side_bulk==2 && !smith_static_bulk && !smith_side_fill);
+  assert(!memcmp(reference[282],frame[282],(LCD_HEIGHT-282)*sizeof(frame[0])));
+  measured[0][1][0]=.1f;measured[0][1][1]=0;response_frame(true);
+  assert(!memcmp(reference,frame,sizeof(frame)));
+  // Tap refreshes the deadline; expiry redraws the plot even without a sweep.
+  assert(!memcmp(reference[282],frame[282],(LCD_HEIGHT-282)*sizeof(frame[0])));
+  host_ticks=5999;host_timer_poll(&s11_timer);assert(!operation_requested);
+  response_frame(false);assert(w->s11_controls);
+  host_ticks=6000;host_timer_poll(&s11_timer);assert(operation_requested==OP_UI_TIMER);
+  operation_requested=0;response_frame(false);assert(!w->s11_controls && !s11_timer.fn);
+  // Expiry restores the exact frequency pixels from the unoccluded view.
+  memcpy(reference,frame,sizeof(frame));
+  response_touch(60,298);assert(ui_mode==UI_RESPONSE && w->s11_controls && w->marker==1);
+  host_ticks=10999;response_touch(6,250);assert(w->s11_controls && s11_timer.fn);
+  host_ticks=11000;response_frame(false);assert(w->s11_controls);
+  host_ticks=15999;response_frame(false);assert(!w->s11_controls);
+  assert(!memcmp(reference,frame,sizeof(frame)));
+  // Millisecond counter rollover must not hide the controls prematurely.
+  host_ticks=UINT32_MAX-2000;response_touch(6,250);assert(w->s11_controls);
+  host_ticks=2998;response_frame(false);assert(w->s11_controls);
+  host_ticks=2999;response_frame(false);assert(!w->s11_controls);
+  // First hidden tap reveals controls; second tap activates Memory.
+  response_touch(414,298);assert(!w->memory_menu && w->s11_controls);
+  response_touch(414,298);assert(w->memory_menu && !s11_timer.fn);response_touch(350,81);
+  assert(w->memory_valid && w->memory[1]==.1f && w->smith_memory_im[0]==-.1f);
+  response_touch(122,270);assert(!w->memory_menu && !w->s11_controls);
+  response_touch(430,65);assert(w->detail_menu && w->marker==1);
+  response_frame(true);response_lever(EVT_BUTTON_SINGLE_CLICK);assert(!w->detail_menu);
+  unsigned saved_analysis=antenna_analysis(),old_writes=host_flash_requests;
+  uint16_t old_marker=w->marker;
+  // Save must capture the full unoccluded Smith chart, including the
+  // bottom frequency labels, and must leave the temporary controls hidden.
+  assert(!w->s11_controls && !s11_timer.fn);
+  memcpy(reference,frame,sizeof(frame));
+  unsigned captures=host_screen_captures;
+  response_touch(240,298);assert(w->s11_controls && !w->memory_menu);
+  assert(host_screen_captures==captures && memcmp(reference,frame,sizeof(frame)));
+  response_touch(240,298);
+  assert(host_screen_captures==captures+1 && !w->s11_controls && !s11_timer.fn);
+  assert(w->live.graph==BR_GRAPH_SMITH && !w->smith_restore_bottom);
+  assert(!memcmp(reference,frame,sizeof(frame)));
+  // Read the actual screenshot file and verify every RGB pixel, rather
+  // than only comparing the final framebuffer after Save has returned.
+  FILE *shot=fopen("breeze-screenshot.ppm","rb");assert(shot);
+  static const char ppm_header[]="P6\n480 320\n255\n";
+  char hdr[sizeof(ppm_header)-1];
+  assert(fread(hdr,1,sizeof(hdr),shot)==sizeof(hdr) && !memcmp(hdr,ppm_header,sizeof(hdr)));
+  for(int y=0;y<LCD_HEIGHT;++y)for(int x=0;x<LCD_WIDTH;++x) {
+    unsigned v=reference[y][x];v=((v&255)<<8)|(v>>8);
+    assert(fgetc(shot)==(int)(((v>>11)&31)*255/31));
+    assert(fgetc(shot)==(int)(((v>>5)&63)*255/63));
+    assert(fgetc(shot)==(int)((v&31)*255/31));
+  }
+  assert(fgetc(shot)==EOF);assert(!fclose(shot));
+  assert(w->ready && response_memory_matches() && w->marker==old_marker);
+  assert(antenna_analysis()==saved_analysis && !w->antenna.res.hz && !w->antenna.min.hz);
+  assert(host_flash_requests==old_writes);
+  operation_requested=0;host_ticks+=S11_TIMEOUT;host_timer_poll(&s11_timer);response_frame(false);
+  assert(!operation_requested && !w->s11_controls && !memcmp(reference,frame,sizeof(frame)));
+  // The next hidden tap only reveals buttons; Back is a second tap.
+  response_touch(80,298);assert(ui_mode==UI_RESPONSE && w->s11_controls);
+  response_touch(80,298);assert(ui_mode==UI_MENU && host_flash_requests==old_writes && !s11_timer.fn);
+  assert(antenna_graph()==3);
+  host_manual_clock=false;
+  assert(h4_mode_view_for(H4_MODE_RESPONSE)->measure==response_saved);
+  puts("Shared antenna setup: touch, direct four-state analysis cycle, unchanged menu, graph independence, S11 plots, M1, Memory, RES/MIN, Analysis cycle, M1 details, scale, Smith-only full-size chart, timed controls, atomic cached labels, complex memory, details and clean Smith screenshot: PASS");
+}
 static int selftest(void){
+  test_graph_primitives();
   test_theme_marker_ink();
   test_shared_workspace();
   test_header();
@@ -760,6 +1112,7 @@ static int selftest(void){
     for(int y=FR_Y+20;y<FR_Y+130;++y)assert(frame[y][bx]!=breeze_theme.band_fill);
     band_visibility.applied=true;response_graph_draw();
     assert(frame[FR_Y][FR_X]==breeze_theme.graph_grid || frame[FR_Y][FR_X]==breeze_theme.trace_1 || frame[FR_Y][FR_X]==breeze_theme.trace_2);
+    click(400,244);assert(!w->detail_menu && w->marker>sweep_points/2);
     click(FR_X+100,FR_Y+100);assert(w->marker<sweep_points/2);
     click(180,298);assert(w->zoom==2 && w->ready && sweep_stop-sweep_start==10000000);
     click(180,298);assert(w->zoom==4 && w->ready && sweep_stop-sweep_start==5000000);
@@ -831,6 +1184,7 @@ static int selftest(void){
   puts("Frequency Response filter UI: live S21 / interpolated markers / overlay / OFF / independent M1: PASS");
   test_response_memory();
   puts("Frequency Response: 3 graphs / center M1 / touch / zoom / owner / scale menu / shared policies / Apply and Back: PASS");
+  test_antenna_setup();
   printf("UI redraw / Band Manager / RF models: %s\n",ok?"PASS":"FAIL");return ok?0:1;
 }
 #ifndef HEADLESS
@@ -854,9 +1208,9 @@ static int interactive(void){
       case SDLK_LEFT:case SDLK_DOWN:if(ui_mode==UI_TUNE)tune_lever(EVT_DOWN);else if(ui_mode==UI_MULTI)multi_lever(EVT_UP);else if(ui_mode==UI_RESPONSE)response_lever(EVT_DOWN);break;
       case SDLK_RIGHT:case SDLK_UP:if(ui_mode==UI_TUNE)tune_lever(EVT_UP);else if(ui_mode==UI_MULTI)multi_lever(EVT_DOWN);else if(ui_mode==UI_RESPONSE)response_lever(EVT_UP);break;
       case SDLK_RETURN:case SDLK_KP_ENTER:if(ui_mode==UI_MULTI)multi_lever(EVT_BUTTON_SINGLE_CLICK);else if(ui_mode==UI_RESPONSE)response_lever(EVT_BUTTON_SINGLE_CLICK);break;
-      case SDLK_z:if(ui_mode==UI_TUNE)tune_zoom();else if(ui_mode==UI_RESPONSE)response_zoom();break;
+      case SDLK_z:if(ui_mode==UI_TUNE)tune_zoom();else if(ui_mode==UI_RESPONSE)response_analysis_or_zoom();break;
       case SDLK_b:if(ui_mode==UI_TUNE)tune_menu(true);break;
-      case SDLK_ESCAPE:if(host_trace){host_trace=false;at.fresh=true;break;}if(ui_mode==UI_TUNE)tune_menu(false);else if(ui_mode==UI_MULTI)multi_back();else if(ui_mode==UI_RESPONSE){if(breeze_plot_memory.response.memory_menu)response_memory_action(3);else if(breeze_plot_memory.response.scale_menu)response_scale_action(4);else response_back();}else if(host_cal){host_cal=false;menu_draw(-1);}else if(menu_current_level){menu_move_back(false);menu_draw(-1);}else if(host_launcher){host_open_mode(H4_MODE_SWR);menu_draw(-1);}else {host_show_launcher();menu_draw(-1);}break;
+      case SDLK_ESCAPE:if(host_trace){host_trace=false;at.fresh=true;break;}if(ui_mode==UI_TUNE)tune_menu(false);else if(ui_mode==UI_MULTI)multi_back();else if(ui_mode==UI_RESPONSE){if(breeze_plot_memory.response.detail_menu)response_detail_back();else if(breeze_plot_memory.response.memory_menu)response_memory_action(3);else if(breeze_plot_memory.response.scale_menu)response_scale_action(4);else response_back();}else if(host_cal){host_cal=false;menu_draw(-1);}else if(menu_current_level){menu_move_back(false);menu_draw(-1);}else if(host_launcher){host_open_mode(H4_MODE_SWR);menu_draw(-1);}else {host_show_launcher();menu_draw(-1);}break;
       case SDLK_t:if(ui_mode==UI_TUNE){host_trace=!host_trace;if(!host_trace)at.fresh=true;}break;
       case SDLK_f:if(rf_file.count){rf_model=RF_FILE;if(!file_range())rf_model=RF_ANTENNA;host_trace=false;}break;
       case SDLK_m:rf_model=(rf_model+1)%RF_FILE;if(ui_mode==UI_TUNE)at.fresh=true;break;
@@ -874,9 +1228,19 @@ static int interactive(void){
 }
 #endif
 int main(int argc,char **argv){
-  bool test=false;const char *shot=NULL;
+  bool test=false,details=false,controls=false;const char *shot=NULL;int antenna_plot=-1;
   for(int i=1;i<argc;++i){
     if(!strcmp(argv[i],"--selftest"))test=true;
+    else if(!strcmp(argv[i],"--antenna-details"))details=true;
+    else if(!strcmp(argv[i],"--s11-controls"))controls=true;
+    else if(!strcmp(argv[i],"--s11-view") && i+1<argc){
+      if(strcmp(argv[++i],"smith")){fprintf(stderr,"Only Smith is available in this view\n");return 2;}
+      antenna_plot=3;
+    }
+    else if(!strcmp(argv[i],"--antenna-analysis") && i+1<argc){
+      const char *g=argv[++i];antenna_plot=!strcmp(g,"rx")?0:!strcmp(g,"swr-x")?1:!strcmp(g,"z-phase")?2:!strcmp(g,"smith")?3:-1;
+      if(antenna_plot<0){fprintf(stderr,"Use rx, swr-x, z-phase or smith\n");return 2;}
+    }
     else if(!strcmp(argv[i],"--screenshot") && i+1<argc)shot=argv[++i];
     else if(!strcmp(argv[i],"--bands") && i+1<argc)bands_path=argv[++i];
     else if(!strcmp(argv[i],"--touchstone") && i+1<argc){if(!rf_load(&rf_file,argv[++i]))return 2;rf_model=RF_FILE;}
@@ -884,6 +1248,8 @@ int main(int argc,char **argv){
   }
   if(!init())return 2;
   if(test)return selftest();
+  if(antenna_plot>=0){host_open_mode(H4_MODE_ANTENNA_ANALYSIS);antenna_set_graph(antenna_plot);response_plot_cb(0);tick();if(controls && antenna_plot==3)response_touch(6,250);}
+  if(details){if(antenna_plot<0)return 2;response_detail_open();tick();}
   if(shot)return save_ppm(shot)?0:1;
 #ifdef HEADLESS
   fprintf(stderr,"Use --selftest or --screenshot FILE.ppm\n");return 2;

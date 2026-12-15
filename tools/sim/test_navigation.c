@@ -28,10 +28,12 @@ typedef void (*menuaction_acb_t)(uint16_t, void *);
 STUB_MENU(menu_config); STUB_MENU(menu_calop); STUB_MENU(menu_save);
 STUB_MENU(menu_recall); STUB_MENU(menu_display); STUB_MENU(menu_marker);
 STUB_MENU(menu_stimulus); STUB_MENU(menu_sdcard); STUB_MENU(menu_back);
-STUB_MENU(menu_mode_analysis); STUB_MENU(menu_mode_cable);
+STUB_MENU(menu_mode_cable);
 #define STUB_CB(n) static void n(uint16_t d){(void)d;}
 #define STUB_ACB(n) static void n(uint16_t d,void *b){(void)d;(void)b;}
-STUB_CB(menu_mode_open_cb) STUB_CB(menu_measure_cb) STUB_CB(menu_cal_reset_cb)
+static int opened_mode=-1;
+static void menu_mode_open_cb(uint16_t d){opened_mode=d;}
+STUB_CB(menu_measure_cb) STUB_CB(menu_cal_reset_cb)
 STUB_ACB(menu_power_sel_acb) STUB_ACB(menu_cal_range_acb) STUB_ACB(menu_cal_apply_acb)
 STUB_ACB(menu_cal_enh_acb) STUB_ACB(menu_pause_acb)
 static bool profi_active,settings_session,band_applied,grid_menu_visible;
@@ -66,10 +68,11 @@ int main(void){
   breeze_show_launcher();
   assert(ui_mode==UI_MENU && !profi_active && menu_stack[0]==menu_top && area_w==0);
   assert(current_menu_get_count()==8 && !native_owned && selection==1);
-  for(int i=0;i<6;i++) if(i!=0 && i!=1 && i!=3) {
+  for(int i=0;i<6;i++) if(i!=0 && i!=1 && i!=2 && i!=3) {
     int old=draws;menu_invoke(i);
     assert(!native_owned && menu_current_level==0 && draws==old);
   }
+  menu_invoke(2);assert(opened_mode==H4_MODE_ANTENNA_ANALYSIS && menu_current_level==0);
   assert(!strcmp(menu_top[6].label,"Settings") && !strcmp(menu_top[7].label,"Profi"));
   for(int i=0;i<8;i++){
     grid_rect_t r=grid_rect(i);

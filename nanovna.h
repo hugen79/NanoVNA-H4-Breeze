@@ -1087,6 +1087,8 @@ void plot_init(void);
 void plot_cache_set_native(bool native);
 bool plot_cache_breeze_owned(void); // SWR family only
 void plot_cache_set_response(void);
+void plot_cache_set_antenna(void);
+bool plot_cache_antenna_owned(void);
 bool plot_cache_response_owned(void);
 #endif
 void update_grid(freq_t fstart, freq_t fstop);
@@ -1465,6 +1467,7 @@ void ui_message_box(const char *header, const char *text, uint32_t delay);
 #define OP_LEVER      0x01
 #define OP_TOUCH      0x02
 #define OP_CONSOLE    0x04
+#define OP_UI_TIMER   0x08 // wake the sweep/UI thread at the next measured point
 extern uint8_t operation_requested;
 
 #define TOUCH_THRESHOLD 2000

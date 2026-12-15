@@ -101,7 +101,7 @@ int main(void){
 # The production stimulus menu must be identical to its original item list.
 menu=part(ui,'const menuitem_t menu_stimulus[] = {','const menuitem_t menu_marker_sel[]')
 assert 'Bands / range' not in menu and menu.count('MT_ADV_CALLBACK')==8
-assert 'menu_band_open_cb' in part(ui,'static const menuitem_t menu_mode_actions[]={','static const menuitem_t menu_mode_analysis[]')
+assert 'menu_band_open_cb' in part(ui,'static const menuitem_t menu_mode_actions[]={','static const menuitem_t menu_mode_cable[]')
 with tempfile.TemporaryDirectory(prefix='breeze-sub-labels-') as td:
     source=Path(td)/'test.c';binary=Path(td)/'test'
     source.write_text(head+formatter+metrics+stub+layout+main)

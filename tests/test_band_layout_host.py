@@ -142,6 +142,17 @@ static void sweep_geometry_check(void){
  assert(sub_hit_test(100,210,4)==-1&&sub_hit_test(350,210,4)==-1);
  menu_stack[0]=menu_cal;
  for(int n=9;n<=10;++n){sub_rect_t r=sub_rect(n-1,n);assert(r.x==7&&r.y>240&&sub_hit_test(r.x+r.w/2,r.y+r.h/2,n)==n-1);}
+ menu_stack[0]=menu_response;
+ for(int i=0;i<6;++i){
+  sub_rect_t r=sub_rect(i,6);
+  assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=315);
+  assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,6)==i);
+  for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,6);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
+ }
+ assert(sub_rect(0,6).x==6&&sub_rect(0,6).y==37&&sub_rect(0,6).w==468);
+ assert(sub_rect(3,6).x==6&&sub_rect(3,6).y==177&&sub_rect(3,6).w==468);
+ assert(sub_rect(4,6).x==6&&sub_rect(4,6).y==247&&sub_rect(5,6).x==241);
+ puts("Shared response/antenna setup: wide Bands/Plot, direct Analysis tile and bottom-left Back: PASS");
  menu_stack[0]=menu_band_range;
  puts("Sweep tiles and option lists: order / gaps / touch targets / bottom-left Back: PASS");
 }

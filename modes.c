@@ -17,7 +17,7 @@ void h4_mode_defaults(h4_mode_range *r) {
 h4_mode_group h4_mode_group_for(h4_mode_id id) {
   switch (id) {
     case H4_MODE_RESPONSE: return H4_GROUP_RESPONSE;
-    case H4_MODE_SWR: case H4_MODE_BODE: case H4_MODE_SMITH: case H4_MODE_RX:
+    case H4_MODE_SWR: case H4_MODE_BODE: case H4_MODE_SMITH: case H4_MODE_ANTENNA_ANALYSIS:
       return H4_GROUP_ANTENNA;
     case H4_MODE_MULTI: return H4_GROUP_MULTI;
     case H4_MODE_CABLE: case H4_MODE_TDR: return H4_GROUP_CABLE;

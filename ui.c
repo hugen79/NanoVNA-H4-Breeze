@@ -29,7 +29,7 @@
 #include "modes.h"
 #include "mode_store.h"
 
-#define BREEZE_VERSION "0.6.0"
+#define BREEZE_VERSION "0.7.0"
 
 // Use size optimization (UI not need fast speed, better have smallest size)
 #pragma GCC optimize ("Os")
@@ -3206,7 +3206,7 @@ static H4_UI_CCM_INIT h4_mode_id mode_last_breeze=H4_MODE_NONE;
 static const menuitem_t menu_swr[], menu_response[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_profi[];
 extern const menuitem_t menu_top[];
 static const char * const mode_names[H4_MODE_COUNT]={
-  "Frequency response", "Antenna SWR", "Antenna Bode", "Antenna Smith", "Antenna R/X",
+  "Frequency response", "Antenna SWR", "Antenna Bode", "Antenna Smith", "Antenna analysis",
   "Multi Band SWR", "Cable length", "Cable TDR", "Components", "Profi"
 };
 #define H4_VIEW_FLAGS (DOMAIN_MODE|TD_FUNC|TD_WINDOW|TD_MARKER_TRACK|TD_MARKER_DELTA|TD_CENTER_SPAN)
@@ -3253,7 +3253,7 @@ static h4_mode_range mode_current_range(h4_mode_id id) {
 #endif
   if (id==H4_MODE_SWR || id==H4_MODE_MULTI) {
     r.swr_scale=h4_swr_settings[0];r.swr_limit=h4_swr_settings[1];
-  } else if (id==H4_MODE_RESPONSE) {
+  } else if (id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS) {
     const h4_mode_range *saved=h4_mode_range_for(id);
     r.swr_scale=saved->swr_scale; r.swr_limit=saved->swr_limit;
   }
@@ -3278,8 +3278,8 @@ static void mode_save(void) {
     v->mk[i]=(h4_mode_marker){markers[i].frequency,markers[i].index,markers[i].enabled};
   v->flags=props_mode&H4_VIEW_FLAGS;
   v->active_trace=current_trace; v->marker_active_idx=active_marker; v->marker_previous_idx=previous_marker;
-  // Response owns this otherwise-unused measurement selector; never run native analysis.
-  if (mode_active!=H4_MODE_RESPONSE) v->measure=current_props._measure;
+  // Dedicated modes own this otherwise-unused selector; never run native analysis.
+  if (mode_active!=H4_MODE_RESPONSE && mode_active!=H4_MODE_ANTENNA_ANALYSIS) v->measure=current_props._measure;
   v->valid=true;
 }
 static h4_mode_range mode_target_range(h4_mode_id id) {
@@ -3395,9 +3395,9 @@ static void mode_default_view(h4_mode_id id, h4_mode_view *v) {
       mode_trace_default(v,0,TRC_LOGMAG,0); mode_trace_default(v,1,TRC_PHASE,0); break;
     case H4_MODE_SMITH:
       mode_trace_default(v,0,TRC_SMITH,0); break;
-    case H4_MODE_RX:
+    case H4_MODE_ANTENNA_ANALYSIS:
       mode_trace_default(v,0,TRC_R,0); mode_trace_default(v,1,TRC_X,0);
-      v->measure=MEASURE_S11_RESONANCE; break;
+      v->measure=H4_ANT_ANALYSIS_BOTH; break; // dedicated analysis; never native resonance search
     case H4_MODE_CABLE:
       mode_trace_default(v,0,TRC_LOGMAG,0); v->measure=MEASURE_S11_CABLE; break;
     case H4_MODE_TDR:
@@ -3409,6 +3409,26 @@ static void mode_default_view(h4_mode_id id, h4_mode_view *v) {
     default: break;
   }
   v->valid=true;
+}
+// Antenna Analysis uses the existing trace descriptors, not extra profile bytes.
+// TRC_ZPHASE is impedance phase, not the phase of the reflection coefficient.
+static unsigned antenna_graph(void) {
+  switch (trace[0].type) {
+    case TRC_SWR: return 1;
+    case TRC_Z: return 2;
+    case TRC_SMITH: return 3;
+    default: return 0;
+  }
+}
+static void antenna_set_graph(unsigned graph) {
+  static const uint8_t first[]={TRC_R,TRC_SWR,TRC_Z,TRC_SMITH};
+  static const uint8_t second[]={TRC_X,TRC_X,TRC_ZPHASE,TRC_X};
+  if (graph>=sizeof(first)) graph=0;
+  set_trace_type(0,first[graph],0);
+  set_trace_type(1,second[graph],0);
+  set_trace_enable(2,false); set_trace_enable(3,false);
+  set_trace_enable(0,true); set_trace_enable(1,graph!=3);
+  set_active_trace(0);
 }
 static unsigned mode_marker_index(const h4_mode_marker *m, bool time) {
   if (time || !m->frequency) return m->index<sweep_points?(unsigned)m->index:(unsigned)sweep_points-1;
@@ -3442,13 +3462,14 @@ static void mode_restore_view(h4_mode_id id) {
     set_marker_index(i,mode_marker_index(&v->mk[i],(v->flags&DOMAIN_TIME)!=0));
   }
   active_marker=v->marker_active_idx; previous_marker=v->marker_previous_idx;
-  plot_set_measure_mode(id==H4_MODE_RESPONSE?MEASURE_NONE:v->measure);
+  if (id==H4_MODE_ANTENNA_ANALYSIS) antenna_set_graph(antenna_graph());
+  plot_set_measure_mode(id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS?MEASURE_NONE:v->measure);
   select_lever_mode(h4_mode_range_for(id)->lever);
   request_to_redraw(REDRAW_ALL|REDRAW_PLOT|REDRAW_MARKER|REDRAW_BACKUP);
 }
-// Only modes with a dedicated Breeze renderer are enabled for now.
+// Dedicated renderers and the Antenna Analysis setup (0046).
 static bool mode_available(h4_mode_id id) {
-  return id==H4_MODE_SWR || id==H4_MODE_MULTI || id==H4_MODE_RESPONSE;
+  return id==H4_MODE_SWR || id==H4_MODE_MULTI || id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS;
 }
 static bool mode_apply(h4_mode_id id) {
   if (!mode_available(id) && id!=H4_MODE_PROFI) return false;
@@ -3468,7 +3489,7 @@ static bool mode_apply(h4_mode_id id) {
     h4_swr_settings[0]=r.swr_scale; h4_swr_settings[1]=r.swr_limit;
   }
   mode_restore_view(id); mode_active=id;
-  if (id==H4_MODE_SWR || id==H4_MODE_MULTI || id==H4_MODE_RESPONSE) props_mode&=~(TD_MARKER_TRACK|DOMAIN_MODE);
+  if (mode_available(id)) props_mode&=~(TD_MARKER_TRACK|DOMAIN_MODE);
   sweep_mode|=SWEEP_ONCE;
   return true;
 }
@@ -3480,7 +3501,7 @@ static void mode_open_actions(void) {
   menu_current_level=0;
   menu_set_submenu(menu_top);
   menu_push_submenu((mode_active==H4_MODE_SWR || mode_active==H4_MODE_MULTI)?menu_swr:
-                    mode_active==H4_MODE_RESPONSE?menu_response:
+                    (mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS)?menu_response:
                     mode_active==H4_MODE_CABLE?menu_mode_cable_actions:
                     mode_active==H4_MODE_TDR?menu_mode_tdr_actions:menu_mode_actions);
 }
@@ -3571,8 +3592,21 @@ static unsigned response_graph(void) {
          trace[1].type==TRC_LOGMAG && trace[1].channel==0?BR_GRAPH_S21_S11:BR_GRAPH_S21_SWR;
 }
 static const char *const response_second_names[]={"S11 SWR","S11 LogMag","S21 Phase"};
+// A single geometry and table for both dedicated two-trace setups.
+static const char *const antenna_graph_names[]={"R + X","SWR + X","|Z| + Phase","Smith chart"};
+static const char *const antenna_analysis_names[]={"OFF","Resonance","Min SWR","RES + MIN"};
+static unsigned antenna_analysis(void) {
+  unsigned a=h4_mode_view_for(H4_MODE_ANTENNA_ANALYSIS)->measure;
+  return a<H4_ANT_ANALYSIS_COUNT?a:H4_ANT_ANALYSIS_OFF;
+}
 static UI_FUNCTION_ADV_CALLBACK(response_graph_acb) {
   (void)data;
+  if (mode_active==H4_MODE_ANTENNA_ANALYSIS) {
+    unsigned g=antenna_graph();
+    if (b) plot_printf(b->label,sizeof(b->label),"Graph\n%s",antenna_graph_names[g]);
+    else antenna_set_graph((g+1)%4);
+    return;
+  }
   unsigned g=response_graph();
   if (b) {plot_printf(b->label,sizeof(b->label),"Graph\nS21 LogMag +\n%s",response_second_names[g]);return;}
   g=(g+1)%BR_GRAPH_COUNT;
@@ -3581,6 +3615,16 @@ static UI_FUNCTION_ADV_CALLBACK(response_graph_acb) {
 }
 static UI_FUNCTION_ADV_CALLBACK(response_analysis_acb) {
   (void)data;
+  if (mode_active==H4_MODE_ANTENNA_ANALYSIS) {
+    if (antenna_graph()==3) {
+      if(b) strcpy(b->label,"Analysis"); // visible, disabled in Smith
+      return;
+    }
+    unsigned a=antenna_analysis();
+    if (b) plot_printf(b->label,sizeof(b->label),"Analysis\n%s",antenna_analysis_names[a]);
+    else h4_mode_view_for(H4_MODE_ANTENNA_ANALYSIS)->measure=(a+1)%H4_ANT_ANALYSIS_COUNT;
+    return;
+  }
   static const char *const names[]={"OFF","BPF","LPF","HPF","BSF"};
   h4_mode_view *v=h4_mode_view_for(H4_MODE_RESPONSE);
   unsigned a=v->measure<BR_ANALYSIS_COUNT?v->measure:BR_ANALYSIS_OFF;
@@ -3590,7 +3634,7 @@ static UI_FUNCTION_ADV_CALLBACK(response_analysis_acb) {
 static UI_FUNCTION_CALLBACK(response_plot_cb) {
   (void)data;
   mode_disk_save(true);
-  response_open();
+  if (mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS) response_open();
 }
 static const menuitem_t menu_response[]={
   {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
@@ -3619,12 +3663,6 @@ static const menuitem_t menu_mode_tdr_actions[]={
   {MT_SUBMENU,0,"Markers",menu_marker},
   {MT_SUBMENU,0,"Calibration",menu_cal},
   {MT_CALLBACK,0,"Plot",menu_grid_exit_cb},
-  {MT_NEXT,0,NULL,menu_back}
-};
-static const menuitem_t menu_mode_analysis[]={
-  {MT_CALLBACK,H4_MODE_BODE,"Bode\nS11 amplitude / phase",menu_mode_open_cb},
-  {MT_CALLBACK,H4_MODE_SMITH,"Smith chart",menu_mode_open_cb},
-  {MT_CALLBACK,H4_MODE_RX,"R / X\nResistance / reactance",menu_mode_open_cb},
   {MT_NEXT,0,NULL,menu_back}
 };
 static const menuitem_t menu_mode_cable[]={
@@ -3786,7 +3824,7 @@ const menuitem_t menu_top[] = {
 #ifdef H4_GRID_MENU
   {MT_CALLBACK,H4_MODE_RESPONSE,"Frequency response",menu_mode_open_cb},
   {MT_CALLBACK,H4_MODE_SWR,"Antenna SWR",menu_mode_open_cb},
-  {MT_SUBMENU,0,"Antenna analysis",menu_mode_analysis},
+  {MT_CALLBACK,H4_MODE_ANTENNA_ANALYSIS,"Antenna analysis",menu_mode_open_cb},
   {MT_CALLBACK,H4_MODE_MULTI,"Multi Band SWR",menu_mode_open_cb},
   {MT_SUBMENU,0,"Cable tools",menu_mode_cable},
   {MT_CALLBACK,H4_MODE_COMPONENTS,"Components",menu_mode_open_cb},
@@ -3900,7 +3938,7 @@ menu_move_top(void)
 
 #ifdef H4_GRID_MENU
 static bool launcher_available(int i) {
-  return i==0 || i==1 || i==3 || i==6 || i==7;
+  return i==0 || i==1 || i==2 || i==3 || i==6 || i==7;
 }
 #endif
 static void menu_invoke(int item) {
@@ -4273,7 +4311,7 @@ static const char * const launcher_titles[8]={
   "Multi Band SWR", "Cable tools", "Components", "Settings", "Profi"
 };
 static const char * const launcher_subtitles[6]={
-  "S21 / S11 / Filters", "SWR / Tuning", "Bode / Smith / R-X",
+  "S21 / S11 / Filters", "SWR / Tuning", "R / X / Smith",
   "Continuous overview", "Length / TDR / VF", "L / C / Q"
 };
 // One geometry routine for draw and hit testing.
@@ -4286,7 +4324,7 @@ static bool launcher_active(int i) {
   switch (i) {
     case 0: return mode_active==H4_MODE_RESPONSE;
     case 1: return mode_active==H4_MODE_SWR;
-    case 2: return mode_active==H4_MODE_BODE || mode_active==H4_MODE_SMITH || mode_active==H4_MODE_RX;
+    case 2: return mode_active==H4_MODE_ANTENNA_ANALYSIS;
     case 3: return mode_active==H4_MODE_MULTI;
     case 4: return mode_active==H4_MODE_CABLE || mode_active==H4_MODE_TDR;
     case 5: return mode_active==H4_MODE_COMPONENTS;
@@ -4354,7 +4392,7 @@ static sub_rect_t sub_rect(int index, int count) {
   // Theme at lower right rather than leaving a third of that row empty.
   if (menu==menu_config && count==11 && index>=9)
     return (sub_rect_t){index==10?7:242,249,231,61};
-  // Sweep and its native option lists share the Breeze full-screen grid.
+  // Sweep option lists share the Breeze full-screen grid.
   // Keep the real Back item at bottom left; empty cells are not selectable.
   if (menu==menu_grid_sweep || menu==menu_sweep_points + 1 ||
       menu==menu_bandwidth || menu==menu_power) {
@@ -4400,7 +4438,7 @@ static const char *sub_title(void) {
   if (m==menu_swr || m==menu_response || m==menu_mode_actions || m==menu_mode_cable_actions || m==menu_mode_tdr_actions)
     return mode_names[mode_active];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
-    {menu_mode_analysis,"Antenna analysis"}, {menu_mode_cable,"Cable tools"},
+    {menu_mode_cable,"Cable tools"},
     {menu_stimulus,"Frequency"}, {menu_display,"Display"},
     {menu_band_range,"Band range"}, {band_picker,"Select bands"},
     {menu_marker,"Markers"}, {menu_cal,"Calibration"},
@@ -4579,9 +4617,11 @@ static void sub_draw(uint32_t mask) {
   for (int i=0; i<count && m; ++i, m=menu_next_item(m)) {
     if (!(mask & menu_selection_mask(i))) continue;
     sub_rect_t r=sub_rect(i,count);
+    bool disabled=m==&menu_response[2] && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3;
+    bool focused=i==selection && !disabled;
     button_t b={0};
     b.fg=LCD_MENU_TEXT_COLOR;
-    b.bg=i==selection ? LCD_MENU_ACTIVE_COLOR : LCD_MENU_COLOR;
+    b.bg=focused ? LCD_MENU_ACTIVE_COLOR : LCD_MENU_COLOR;
     b.icon=BUTTON_ICON_NONE;
     const char *text=m->label;
     if (m->type==MT_ADV_CALLBACK) {
@@ -4621,7 +4661,7 @@ static void sub_draw(uint32_t mask) {
       if (plain && aa_width(&aa_font_17,pretty)>right-left)
         sub_pretty_label(pretty,sizeof(pretty),text,plain,false);
     }
-    // Frequency response: show the applied sweep, not the selected band names.
+    // Dedicated modes: show the applied sweep, not the selected band names.
     // Use the full display/cache label buffer to fit two exact Hz values.
     if (m==&menu_swr[5] || m==&menu_response[5]) {
       if (lastsaveid<SAVEAREA_MAX) plot_printf(pretty,sizeof(pretty),"Calibration\nC%u",(unsigned)lastsaveid);
@@ -4659,18 +4699,18 @@ static void sub_draw(uint32_t mask) {
     }
     // Compare the final rendered label (including calibration overrides),
     // focus, icon, arrow and actual palette color. No LCD writes on a match.
-    uint32_t state=(i==selection?1u:0u)|(back?2u:0u)|(custom?4u:0u)|(arrow?8u:0u)|
+    uint32_t state=(focused?1u:0u)|(back?2u:0u)|(custom?4u:0u)|(arrow?8u:0u)|(disabled?128u:0u)|
                    ((uint32_t)band_state<<4)|
                    ((uint32_t)(uint8_t)b.icon<<8)|((uint32_t)stripe<<16);
     if (!menu_tile_changed(i,state,pretty)) continue;
-    pixel_t bg=i==selection ? GRID_SELECTED : (back ? GRID_EXIT : GRID_TILE);
-    pixel_t fg=GRID_TEXT;
+    pixel_t bg=focused ? GRID_SELECTED : (back ? GRID_EXIT : GRID_TILE);
+    pixel_t fg=disabled?GRID_SECONDARY:GRID_TEXT;
     if (band_state) {
       bg=band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
       fg=band_state==2?GRID_BAND_SELECTED_TEXT:GRID_BAND_UNSELECTED_TEXT;
     }
-    pixel_t edge=i==selection ? GRID_HIGHLIGHT : GRID_BORDER;
-    int border=i==selection ? 2 : 1;
+    pixel_t edge=focused ? GRID_HIGHLIGHT : GRID_BORDER;
+    int border=focused ? 2 : 1;
     grid_fill(r.x,r.y,r.w,r.h,edge);
     grid_fill(r.x+border,r.y+border,r.w-2*border,r.h-2*border,bg);
     if (custom) grid_fill(r.x+2,r.y+2,4,r.h-4,stripe);
@@ -4681,7 +4721,7 @@ static void sub_draw(uint32_t mask) {
       foreground_color=GRID_HIGHLIGHT; background_color=bg;
       lcd_drawchar(S_RARROW[0],right+4,r.y+(r.h-FONT_GET_HEIGHT)/2);
     }
-    if (m==&menu_swr[3] || m==&menu_response[3]) grid_text(240,r.y+r.h/2,"Plot",&aa_font_22,440,GRID_TEXT,bg);
+    if (m==&menu_swr[3] || m==&menu_response[3]) grid_text(240,r.y+r.h/2,pretty,&aa_font_22,440,GRID_TEXT,bg);
     else if (band_state)
       grid_text((left+right)/2,r.y+r.h/2,pretty,band_tile_font(pretty,right-left,r.h-4),right-left,fg,bg);
     else sub_label(r,pretty,left,right,bg,fg);
@@ -4803,7 +4843,9 @@ static void ui_menu_lever(uint16_t status) {
         if (status & EVT_UP) selection = (selection < 0 || selection >= count-1) ? 0 : selection+1;
         else if (status & EVT_DOWN) selection = selection <= 0 ? count-1 : selection-1;
         else break;
-      } while (menu_is_grid() && !launcher_available(selection));
+      } while ((menu_is_grid() && !launcher_available(selection)) ||
+               (selection==2 && menu_stack[menu_current_level]==menu_response &&
+                mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3));
       if (!(status & (EVT_UP|EVT_DOWN))) break;
       menu_draw(menu_selection_mask(old) | menu_selection_mask(selection));
       chThdSleepMilliseconds(100);
@@ -4837,7 +4879,9 @@ static void ui_menu_touch(int touch_x, int touch_y) {
 #ifdef H4_GRID_MENU
   if (!profi_active) {
     int i = menu_is_grid() ? grid_hit_test(touch_x,touch_y) : sub_hit_test(touch_x,touch_y,current_menu_get_count());
-    if (i >= 0 && (!menu_is_grid() || launcher_available(i))) {
+    if (i >= 0 && (!menu_is_grid() || launcher_available(i)) &&
+        !(i==2 && menu_stack[menu_current_level]==menu_response &&
+          mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3)) {
       int old = selection;
       selection = i;
       menu_draw(menu_selection_mask(old) | menu_selection_mask(i));
@@ -5979,6 +6023,7 @@ bool ui_tune_active(void) {return ui_mode==UI_TUNE || ui_mode==UI_MULTI || ui_mo
 #ifdef H4_GRID_MENU
 #define BREEZE_RESPONSE_UI 1
 static bool response_frame(bool completed);
+#include "breeze_graph.inc"
 #include "antenna_tune.inc"
 #include "frequency_response.inc"
 #elif defined(NANOVNA_F303)

@@ -9,7 +9,31 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 ![](doc/NanoVNA-H-2.jpg)
 
 
-## Breeze 0.6.0 (NanoVNA-H4 only)
+## Breeze 0.7.0 (NanoVNA-H4 only)
+
+- Antenna Analysis with four views: R + X, SWR + X, impedance magnitude +
+  impedance phase, and fullscreen S11 Smith Chart. The three rectangular
+  views reuse the Frequency Response renderer and independent axis policies.
+- Optional automatic RES / MIN analysis on the rectangular plots, independent
+  of M1 and Memory Trace. Cycle OFF, Resonance, Min SWR and RES + MIN directly
+  in setup or on the plot; this replaces Zoom only in Antenna Analysis.
+- Tap M1 information to open detailed impedance, SWR, return loss and series
+  equivalent L/C at the measurement reference plane.
+- Fullscreen Smith: 139 px radius, fixed dashed SWR=2 circle using existing
+  theme colors, cached information labels, complex S11 Memory Trace, and
+  temporary Back / Save / Memory controls (5 s). Save captures the chart
+  without controls. Analysis remains visible but disabled in Smith setup.
+- Independent Antenna Analysis profile, shared Bands / range and Calibration /
+  Sweep settings, existing 1720-byte profile format and 8020-byte plot union.
+  Cable Tools and Components remain disabled; Profi is preserved.
+- [0.7.0 release audit and validation status](doc/Breeze-0.7.0-audit.md).
+
+Build for H4 with `make TARGET=F303 -j$(nproc)`. Breeze About shows 0.7.0;
+console `version` remains 1.2.50 for client compatibility. Final reported target
+checkpoint (0051a): H4.bin 188476 B, remaining firmware Flash 18372 B, Heap
+reservation 1556 B, CCM 6428 B used. See the audit for stack validation limits.
+
+## Breeze 0.6.0 (historical)
 
 - Dedicated Frequency Response screen: S21 LogMag + S11 SWR (default),
   S21 LogMag + S11 LogMag, or S21 LogMag + S21 Phase.

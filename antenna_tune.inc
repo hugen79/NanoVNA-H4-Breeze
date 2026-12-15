@@ -8,7 +8,6 @@
 #define AT_INFO (breeze_theme.advice_background)
 #define AT_RULE (breeze_theme.rule)
 
-#include "icons_marker.c"
 #include <stdlib.h>
 
 #include "breeze_plot_memory.h"
@@ -405,22 +404,11 @@ static uint32_t tune_marker_tiles(int i) {
   int x=tune_x(getFrequency(i))-X_MARKER_OFFSET;
   return tune_tiles(x,x+MARKER_WIDTH-1);
 }
-static void tune_pixel(int x,int y,int left,int w,pixel_t color) {
-  if ((unsigned)(x-left)<(unsigned)w && (unsigned)y<AT_GH)
-    spi_buffer[y*w+x-left]=color;
+static inline void tune_pixel(int x,int y,int left,int w,pixel_t color) {
+  breeze_graph_pixel(x,y,left,w,AT_GH,color);
 }
-static void tune_segment(int x0,int y0,int x1,int y1,int left,int w) {
-  int dx=x1-x0,dy=y1-y0,sy=1;
-  if (dy<0) {dy=-dy;sy=-1;}
-  int err=dx-dy;
-  for (;;) {
-    tune_pixel(x0,y0,left,w,AT_YELLOW);
-    tune_pixel(x0,y0+1,left,w,AT_YELLOW);
-    if (x0==x1 && y0==y1) break;
-    int e=2*err;
-    if (e>-dy) {err-=dy;++x0;}
-    if (e<dx) {err+=dx;y0+=sy;}
-  }
+static inline void tune_segment(int x0,int y0,int x1,int y1,int left,int w) {
+  breeze_graph_line(x0,y0,x1,y1,left,w,AT_GH,AT_YELLOW,true);
 }
 // Compose existing Atkinson glyphs in the tile rather than writing to LCD.
 static void tune_graph_text(int left,int w,int x,int cy,const char *s,
@@ -457,17 +445,7 @@ static void tune_graph_marker(int left,int w,int i,int number,pixel_t color,bool
   if (i<0 || at.y[i]==255) return;
   int x=tune_x(getFrequency(i))-X_MARKER_OFFSET;
   if (x>=left+w || x+MARKER_WIDTH<=left) return;
-  int y=at.y[i]+(reverse?1:-Y_MARKER_OFFSET);
-  const uint8_t *plate=reverse?MARKER_RBITMAP(0):MARKER_BITMAP(0);
-  const uint8_t *symbol=reverse?MARKER_RBITMAP(number):MARKER_BITMAP(number);
-  const int stride=(MARKER_WIDTH+7)/8;
-  const pixel_t ink=breeze_theme_marker_ink(color);
-  for (int r=0;r<MARKER_HEIGHT;++r) for (int c=0;c<MARKER_WIDTH;++c) {
-    int k=r*stride+c/8;
-    unsigned mask=0x80u>>(c%8);
-    if (plate[k]&mask) tune_pixel(x+c,y+r,left,w,color);
-    if (symbol[k]&mask) tune_pixel(x+c,y+r,left,w,ink);
-  }
+  breeze_graph_marker(left,w,AT_GH,x,at.y[i],number,color,reverse);
 }
 static void tune_graph(int target,float limit) {
   float top=tune_scales[tune_scale]*0.1f;
@@ -529,16 +507,8 @@ static void tune_graph(int target,float limit) {
     if (!(dirty&(UINT32_C(1)<<tile))) continue;
     int left=AT_GX+tile*AT_TILE_W,w=AT_GX+AT_GW-left;
     if (w>AT_TILE_W) w=AT_TILE_W;
-    for (int x=0;x<w;++x) spi_buffer[x]=AT_GRAPH;
-    for (unsigned i=0;i<band_count;++i) {
-      if (!(visible&(UINT32_C(1)<<i))) continue;
-      int lo=tune_x(band_table[i].start)-left,hi=tune_x(band_table[i].stop)-left;
-      if (lo<0) lo=0;
-      if (hi>=w) hi=w-1;
-      for (int x=lo;x<=hi;++x) spi_buffer[x]=AT_BAND;
-    }
-    for (int y=1;y<AT_GH;++y)
-      memcpy(spi_buffer+y*w,spi_buffer,w*sizeof(pixel_t));
+    breeze_graph_background(left,w,AT_GH,AT_GX,AT_GW,
+                            (h4_range_t){at.start,at.stop},visible);
     for (unsigned i=0;i<band_count;++i) {
       if (!(visible&(UINT32_C(1)<<i))) continue;
       const h4_band_t *b=&band_table[i];

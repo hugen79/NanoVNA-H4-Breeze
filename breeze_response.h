@@ -8,8 +8,12 @@
 #define BR_POINTS_MAX 401u
 
 typedef enum {
-  BR_GRAPH_S21_SWR, BR_GRAPH_S21_S11, BR_GRAPH_S21_PHASE, BR_GRAPH_COUNT
+  BR_GRAPH_S21_SWR, BR_GRAPH_S21_S11, BR_GRAPH_S21_PHASE, BR_GRAPH_COUNT,
+  BR_GRAPH_RX=BR_GRAPH_COUNT, BR_GRAPH_SWR_X, BR_GRAPH_Z_PHASE, BR_GRAPH_SMITH, BR_GRAPH_TOTAL
 } breeze_response_graph_t;
+typedef enum {BR_VALUE_DB, BR_VALUE_SWR, BR_VALUE_PHASE, BR_VALUE_R, BR_VALUE_X, BR_VALUE_Z} breeze_value_kind_t;
+breeze_value_kind_t breeze_response_kind(unsigned graph,unsigned channel);
+bool breeze_response_memory_compatible(unsigned stored,unsigned live,unsigned channel);
 typedef enum {
   BR_ANALYSIS_OFF, BR_ANALYSIS_BPF, BR_ANALYSIS_LPF, BR_ANALYSIS_HPF,
   BR_ANALYSIS_BSF, BR_ANALYSIS_COUNT
@@ -35,9 +39,23 @@ typedef struct {
   uint8_t valid;
 } breeze_response_filter_t;
 
+/* Derived from a single completed S11 sweep, regardless of graph. */
+typedef struct {
+  uint32_t hz; // zero denotes no valid result (RF sweep starts above zero)
+  float r, x, swr;
+  uint16_t index; // sample index for MIN, lower endpoint for RES
+} breeze_antenna_point_t;
+typedef struct { breeze_antenna_point_t res, min; } breeze_antenna_result_t;
+/* Details of one completed passive S11 sample. Equivalent L/C is series,
+ * in H/F respectively, and is absent when X is zero. */
+typedef struct { float r, x, swr, z, equivalent; bool matched; } breeze_antenna_detail_t;
+bool breeze_response_antenna_detail(const float s11[2], float z0, uint32_t hz,
+                                    breeze_antenna_detail_t *out);
+
 typedef struct {
   float value[2][BR_POINTS_MAX];
   float memory[BR_POINTS_MAX];
+  float smith_memory_im[BR_POINTS_MAX]; /* second component of stored S11 */
   breeze_response_sweep_t live, stored;
   h4_range_t base;
   uint16_t marker;
@@ -46,8 +64,15 @@ typedef struct {
   breeze_response_axis_t axis[2];
   uint8_t scale_menu, scale_draft, scale_focus;
   breeze_response_filter_t filter;
+  breeze_antenna_result_t antenna;
+  uint8_t antenna_saved_analysis;
   bool memory_menu;
   uint8_t memory_focus;
+  bool detail_menu;
+  bool s11_controls;
+  bool smith_restore_bottom, smith_labels_valid, smith_label_memory;
+  char smith_label[3][32];
+  uint32_t s11_touch_ticks;
 } breeze_response_workspace_t;
 
 /* Start with an empty workspace on entry, not on internal menu changes. */
@@ -61,6 +86,13 @@ void breeze_response_commit(breeze_response_workspace_t *w);
 /* Analyze the completed live S21 LogMag curve only, at peak - 3 dB.
  * BPF uses the peak, BSF the deepest notch; LPF/HPF use one peak-side edge. */
 void breeze_response_analyze(breeze_response_workspace_t *w, unsigned analysis);
+/* Analyze finite passive S11 samples. RES uses linear interpolation of X
+ * and R; MIN is the lowest measured SWR, not an extrapolated minimum. */
+void breeze_response_analyze_antenna(breeze_response_workspace_t *w,
+                                     const float (*s11)[2], float z0);
+/* Map a finite passive reflection coefficient to a circular display.
+ * Positive imaginary part is above the horizontal axis. */
+bool breeze_smith_xy(float re,float im,int cx,int cy,int radius,int *x,int *y);
 bool breeze_response_store(breeze_response_workspace_t *w, unsigned trace_id);
 void breeze_response_clear(breeze_response_workspace_t *w);
 /* Reconstruct the same rounded linear frequencies as main.c getFrequency(). */

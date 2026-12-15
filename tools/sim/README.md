@@ -1,4 +1,4 @@
-# Breeze host simulator (0.6.0)
+# Breeze host simulator (0.7.0)
 
 Independent PC build. It uses the firmware's `antenna_tune.inc` and `frequency_response.inc`, marker
 bitmaps, fonts and extracted UI/format/SWR functions from the working tree.
@@ -25,7 +25,23 @@ make -C tools/sim test
 ./tools/sim/build/breeze_headless --screenshot /tmp/breeze.ppm
 ```
 
-The tests cover all three Frequency Response graph combinations, axis policies,
+Preview the four Antenna Analysis views (headless or interactive):
+
+```sh
+./tools/sim/build/breeze_headless --antenna-analysis rx --screenshot /tmp/rx.ppm
+./tools/sim/build/breeze_headless --antenna-analysis swr-x --screenshot /tmp/swr-x.ppm
+./tools/sim/build/breeze_headless --antenna-analysis z-phase --screenshot /tmp/z-phase.ppm
+./tools/sim/build/breeze_headless --antenna-analysis smith --screenshot /tmp/smith.ppm
+```
+
+Add `--s11-controls` to preview the Smith button strip. The Smith-only view
+has no separate S11 LogMag or VSWR graph. Smith Save hides the controls before
+capturing the simulated screen. In Antenna Analysis, the rectangular views
+cycle Analysis instead of Zoom.
+
+The tests cover Antenna Analysis graph combinations, resonance and minimum SWR,
+M1 details, Smith geometry, complex Memory Trace, stable label redraw, themed
+SWR=2 guide, control timeout and clean capture, plus all three Frequency Response graph combinations, axis policies,
 filter analysis, Memory Trace, zoom and ownership transitions. The band
 fixture in `tests/fixtures/bands-v1.ini` is used if `doc/bands.ini` is absent.
 A missing standalone band storage test is explicitly reported as SKIP.

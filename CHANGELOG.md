@@ -1,5 +1,26 @@
 # Breeze changelog
 
+## 0.7.0
+
+- 0045: shared graph pixel, segment, background and marker primitives.
+- 0046/0046a/0046b: independent Antenna Analysis profile; reuse Frequency
+  Response setup geometry; cycle Graph and Analysis without submenus.
+- 0047: R + X, SWR + X and impedance magnitude + impedance phase; independent
+  axes; reuse the rectangular renderer and temporary Memory Trace.
+- 0048: RES/MIN analysis, interpolated reactance zero crossings and minimum
+  measured SWR; replace Zoom with live Analysis selector in Antenna Analysis.
+- 0049: M1 details including equivalent series L/C and impedance phase.
+- 0050–0050b: fullscreen Smith Chart, complex Memory Trace, five-second
+  temporary controls, remove duplicate LogMag/VSWR views; cache changed
+  information rows to avoid clearing and visible text flicker.
+- 0050c–0050g: disabled themed Analysis tile, impedance-axis annotations,
+  bottom range labels, dashed SWR=2 guide, clean BMP capture, larger
+  Atkinson 17 information labels with fit fallback, 10 px edge alignment.
+- 0051: release audit, About version 0.7.0 and documentation; no measurement,
+  rendering, calibration, storage-format or Flash-layout changes.
+  See [audit](doc/Breeze-0.7.0-audit.md) for the measured checkpoint and
+  outstanding target validation.
+
 ## 0.6.0
 
 - 0029–0030: replace band checkboxes with selected/unselected color tiles;

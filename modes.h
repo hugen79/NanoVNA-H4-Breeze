@@ -5,12 +5,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 typedef enum {
-  H4_MODE_RESPONSE, H4_MODE_SWR, H4_MODE_BODE, H4_MODE_SMITH, H4_MODE_RX,
+  H4_MODE_RESPONSE, H4_MODE_SWR, H4_MODE_BODE, H4_MODE_SMITH, H4_MODE_ANTENNA_ANALYSIS, // reuse dormant R/X slot; keep persisted IDs
   H4_MODE_MULTI, H4_MODE_CABLE, H4_MODE_TDR, H4_MODE_COMPONENTS,
   H4_MODE_PROFI, H4_MODE_COUNT, H4_MODE_NONE=255
 } h4_mode_id;
 typedef enum { H4_GROUP_RESPONSE, H4_GROUP_ANTENNA, H4_GROUP_MULTI,
                H4_GROUP_CABLE, H4_GROUP_COMPONENTS, H4_GROUP_COUNT } h4_mode_group;
+typedef enum { H4_ANT_ANALYSIS_OFF, H4_ANT_ANALYSIS_RES, H4_ANT_ANALYSIS_MIN,
+               H4_ANT_ANALYSIS_BOTH, H4_ANT_ANALYSIS_COUNT } h4_antenna_analysis_t;
 typedef struct {
   h4_range_t range;
   uint32_t mask;
@@ -19,7 +21,7 @@ typedef struct {
   uint8_t valid, manual;
   uint8_t show_bands; // Display amateur-band overlays; same on-disk byte as former reserved field.
   uint8_t power, cal_slot, cal_options, smooth, swr_scale, swr_limit, lever;
-  // Response alone reuses swr_scale/swr_limit as left/right axis policy (0..3).
+  // Response and Antenna Analysis reuse these as left/right axis policy (0..3).
   uint8_t running;
   uint16_t display_options;
   uint32_t step;
@@ -39,7 +41,7 @@ typedef struct {
   h4_mode_marker mk[8];
   uint16_t flags;
   int8_t active_trace, marker_active_idx, marker_previous_idx;
-  uint8_t measure; // Native measure selector; Response uses its own filter-analysis selector.
+  uint8_t measure; // Native measure selector; Response and Antenna Analysis use independent analysis selectors.
   uint8_t valid;
 } h4_mode_view;
 // Only a slot reference is saved, never calibration coefficients.

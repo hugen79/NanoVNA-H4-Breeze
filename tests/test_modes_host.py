@@ -134,7 +134,7 @@ static void set_sweep_range(freq_t a,freq_t b){assert(a<b);start=a;stop=b;props_
 static void set_sweep_frequency(int mode,freq_t f){assert(mode==ST_CW);start=stop=f;props_mode|=TD_CENTER_SPAN;}
 static void set_sweep_points(uint16_t n){assert(n>=21&&n<=401);sweep_points=n;}
 static void set_bandwidth(uint16_t b){config._bandwidth=b;}
-static void set_trace_type(int i,int t,int c){trace[i].type=t;trace[i].channel=c;}
+static void set_trace_type(int i,int t,int c){if(trace[i].type!=t){trace[i].scale=1;trace[i].refpos=0;}trace[i].type=t;trace[i].channel=c;}
 static void set_trace_scale(int i,float v){trace[i].scale=v;}
 static void set_trace_refpos(int i,float v){trace[i].refpos=v;}
 static void set_trace_enable(int i,bool v){trace[i].enabled=v;current_trace=v?i:-1;}
@@ -145,7 +145,7 @@ static void select_lever_mode(int m){config._lever_mode=m;}
 static void request_to_redraw(unsigned f){(void)f;}
 '''
 enums=part(h,'enum trace_type {','// Mask for define rectangular plot')
-head+=enums+'\nstatic const struct {float scale_unit,refpos;} trace_info_list[30]={[TRC_LOGMAG]={10,7},[TRC_SWR]={0.25,0},[TRC_PHASE]={90,4},[TRC_LINEAR]={0.125,0},[TRC_SMITH]={1,0},[TRC_R]={100,0},[TRC_X]={100,4},[TRC_Ls]={1e-8,4},[TRC_Cs]={1e-8,4},[TRC_Q]={10,0}};\n'
+head+=enums+'\nstatic const struct {float scale_unit,refpos;} trace_info_list[30]={[TRC_LOGMAG]={10,7},[TRC_SWR]={0.25,0},[TRC_PHASE]={90,4},[TRC_LINEAR]={0.125,0},[TRC_SMITH]={1,0},[TRC_R]={100,0},[TRC_X]={100,4},[TRC_Z]={100,0},[TRC_ZPHASE]={90,4},[TRC_Ls]={1e-8,4},[TRC_Cs]={1e-8,4},[TRC_Q]={10,0}};\n'
 # Real RTC global-only update; native update is mocked to verify its call order.
 native=(root/'main.c').read_text()
 head+=part(native,'// backup_0 bitfield','void update_backup_data(void)')
@@ -215,6 +215,24 @@ static void flash_program_half_word_buffer(uint16_t *dst,uint16_t *src,uint16_t 
 }
 '''
 storage=part(s,'// Flash profiles are written only by explicit Apply or Plot','// The native root')
+# Test actual graph-button and Apply callbacks; the LCD is not emulated.
+setup_callbacks=r'''
+typedef struct {char label[32];} button_t;
+#define UI_FUNCTION_ADV_CALLBACK(n) void n(uint16_t data,button_t *b)
+#define plot_printf snprintf
+// Compile the actual shared menu callbacks; only drawing/native launch are stubbed.
+#undef UI_FUNCTION_CALLBACK
+#define UI_FUNCTION_CALLBACK(n) void n(uint16_t data)
+static unsigned response_open_calls;
+static void response_open(void){++response_open_calls;}
+'''+part(s,'static unsigned response_graph(void)', 'static const menuitem_t menu_response[]={')
+setup_menu=part(s,'static const menuitem_t menu_response[]={','\n};')
+assert setup_menu.count('{MT_')==7
+items=('menu_band_open_cb','response_graph_acb','response_analysis_acb','response_plot_cb','menu_back_cb','menu_cal')
+assert [setup_menu.index(x) for x in items]==sorted(setup_menu.index(x) for x in items)
+assert 'menu_mode_analysis' not in s
+assert 'menu_antenna_analysis' not in s
+assert 'antenna_analysis_select_cb' not in s
 main=r'''
 static void save_cal(unsigned id,uint32_t lo,uint32_t hi,uint8_t power,float sentinel){
  properties_t *p=&slots[id];memset(p,0,sizeof(*p));
@@ -403,18 +421,84 @@ static void response_profile_check(void){
  puts("Response profile: graph, analysis and both scales persist; Zoom excluded; native measure OFF: PASS");
 }
 
+static void antenna_profile_check(void){
+ // The former R/X slot is reused in place. No record or native-profile growth.
+ assert(H4_MODE_ANTENNA_ANALYSIS==4 && sizeof(h4_store_record)==1720);
+ menu_mode_open_cb(H4_MODE_ANTENNA_ANALYSIS);
+ assert(mode_active==H4_MODE_ANTENNA_ANALYSIS && menu_now==menu_response);
+ assert(antenna_graph()==0 && trace[0].type==TRC_R && trace[1].type==TRC_X);
+ assert(current_props._measure==MEASURE_NONE && !(props_mode&DOMAIN_MODE));
+ static const unsigned first[]={TRC_R,TRC_SWR,TRC_Z,TRC_SMITH};
+ static const unsigned second[]={TRC_X,TRC_X,TRC_ZPHASE,TRC_X};
+ static const char *names[]={"R + X","SWR + X","|Z| + Phase","Smith chart"};
+ button_t b={0};
+ assert(antenna_analysis()==H4_ANT_ANALYSIS_BOTH);
+ response_analysis_acb(0,&b);assert(!strcmp(b.label,"Analysis\nRES + MIN"));
+ int level=menu_current_level;
+ static const char *an[]={"OFF","Resonance","Min SWR","RES + MIN"};
+ for(unsigned a=0;a<H4_ANT_ANALYSIS_COUNT;++a){
+   response_analysis_acb(0,NULL);assert(antenna_analysis()==a);
+   assert(menu_now==menu_response && menu_current_level==level);
+   response_analysis_acb(0,&b);assert(strstr(b.label,an[a]));
+   assert(antenna_analysis()==a); // drawing must not cycle
+ }
+ response_analysis_acb(0,NULL);response_analysis_acb(0,NULL);
+ assert(antenna_analysis()==H4_ANT_ANALYSIS_RES);
+ for(unsigned g=0;g<4;++g){
+   response_graph_acb(0,&b);assert(strstr(b.label,names[g]));
+   assert(antenna_analysis()==H4_ANT_ANALYSIS_RES);
+   assert(antenna_graph()==g && trace[0].type==first[g] && trace[1].type==second[g]);
+   assert(trace[0].enabled && trace[1].enabled==(g!=3) && !trace[2].enabled && !trace[3].enabled);
+   assert(trace[0].channel==0 && trace[1].channel==0);
+   response_graph_acb(0,NULL);
+ }
+ assert(antenna_graph()==0);
+ antenna_set_graph(3);
+ // The former 0050a preference byte may still exist in a valid profile.
+ // It is now ignored; no migration or change to the profile layout.
+ trace[3].smith_format=1;
+ response_analysis_acb(0,&b);assert(!strcmp(b.label,"Analysis"));
+ response_analysis_acb(0,NULL);assert(antenna_graph()==3 && !trace[1].enabled && antenna_analysis()==H4_ANT_ANALYSIS_RES);
+ mode_save();mode_restore_view(H4_MODE_ANTENNA_ANALYSIS);
+ assert(antenna_graph()==3 && !trace[1].enabled);
+ antenna_set_graph(2);antenna_set_graph(3);assert(antenna_graph()==3);
+ antenna_set_graph(2);set_sweep_range(7000000,7300000);set_sweep_points(201);set_bandwidth(19);set_power(2);
+ band_visibility.applied=false;
+ h4_mode_range *r=h4_mode_range_for(H4_MODE_ANTENNA_ANALYSIS);r->swr_scale=3;r->swr_limit=2;
+ response_plot_cb(0);assert(response_open_calls==1);assert(h4_store_valid(&sd_file.record,&mode_disk_limits));
+ assert(sd_file.record.active==H4_MODE_ANTENNA_ANALYSIS);
+ assert(sd_file.record.profile[H4_MODE_ANTENNA_ANALYSIS].view.measure==H4_ANT_ANALYSIS_RES);
+ assert(sd_file.record.profile[H4_MODE_ANTENNA_ANALYSIS].view.tr[1].type==TRC_ZPHASE);
+ assert(sd_file.record.profile[H4_MODE_ANTENNA_ANALYSIS].view.tr[3].smith==1);
+ assert(sd_file.record.profile[H4_MODE_ANTENNA_ANALYSIS].range.points==201);
+ // Switching to Response or Profi cannot overwrite the new mode's profile.
+ menu_mode_open_cb(H4_MODE_RESPONSE);assert(h4_mode_view_for(H4_MODE_RESPONSE)->measure==BR_ANALYSIS_BSF);
+ response_analysis_acb(0,&b);assert(!strcmp(b.label,"Filter analysis\nBSF"));
+ response_analysis_acb(0,NULL);assert(h4_mode_view_for(H4_MODE_RESPONSE)->measure==BR_ANALYSIS_OFF);
+ assert(antenna_analysis()==H4_ANT_ANALYSIS_RES);
+ assert(sweep_points==301 && config._bandwidth==11 && current_props._power==3);
+ menu_profi_open_cb(0);assert(profi_active && mode_active==H4_MODE_PROFI);
+ set_sweep_points(101);set_bandwidth(7);set_power(0);menu_profi_back_cb(0);
+ mode_active=H4_MODE_NONE;mode_disk_load();
+ assert(mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==2 && current_props._measure==MEASURE_NONE);
+ assert(antenna_analysis()==H4_ANT_ANALYSIS_RES);
+ assert(sweep_points==201 && config._bandwidth==19 && current_props._power==2 && !band_visibility.applied);
+ assert(start==7000000 && stop==7300000 && r->swr_scale==3 && r->swr_limit==2);
+ menu_profi_open_cb(0);assert(sweep_points==101 && config._bandwidth==7 && current_props._power==0);menu_profi_back_cb(0);
+ puts("Antenna Analysis: shared menu, four graphs and analysis settings, SD reload, Profi isolation: PASS");
+}
 int main(void){
  band_table=h4_default_bands;band_count=h4_default_band_count;
  assert(h4_mode_range_for(H4_MODE_NONE)==NULL);
  for(unsigned i=0;i<H4_MODE_COUNT;++i) for(unsigned j=i+1;j<H4_MODE_COUNT;++j)
    assert(h4_mode_range_for(i)!=h4_mode_range_for(j)&&h4_mode_view_for(i)!=h4_mode_view_for(j));
- profiles_check();storage_check();hybrid_check();response_profile_check();
+ profiles_check();storage_check();hybrid_check();response_profile_check();antenna_profile_check();
  printf("Profiles: range=%zu B, view=%zu B, live plus Flash staging=%zu B\n",sizeof(h4_mode_range),sizeof(h4_mode_view),H4_MODE_COUNT*(sizeof(h4_mode_range)+sizeof(h4_mode_view))+sizeof(h4_store_record));
  return 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='h4-modes-') as tmp:
  c=Path(tmp)/'test.c'; exe=Path(tmp)/'test'
- c.write_text(head+adapter+storage+main)
+ c.write_text(head+adapter+storage+setup_callbacks+main)
  subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-const-variable','-Wno-unused-function','-fsanitize=address,undefined','-fno-pie','-no-pie','-g','-I',str(root),str(c),str(root/'modes.c'),str(root/'bands.c'),str(root/'mode_store.c'),'-o',str(exe)],check=True)
  subprocess.run([str(exe)],check=True)

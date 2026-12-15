@@ -6,6 +6,12 @@ policies are persisted in the existing 1720-byte record. Axis Apply saves
 only the policies, not temporary Zoom or Memory Trace. See the
 [0.6.0 audit](Breeze-0.6.0-audit.md).
 
+In 0.7.0 Antenna Analysis reuses the reserved R/X profile ID without changing
+record size or version. Graph, axis policies and RES/MIN setting are independent
+of other modes. In Smith setup Analysis is disabled, not reset. Changes to
+Analysis on a rectangular plot are saved on Back when changed. M1, Memory Trace
+and the Smith control timer are temporary. See the [0.7.0 audit](Breeze-0.7.0-audit.md).
+
 ## Use
 
 - Measurements always opens on boot. A valid `profiles.bin` on microSD is
