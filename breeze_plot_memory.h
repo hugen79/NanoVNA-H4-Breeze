@@ -39,9 +39,9 @@ typedef struct {
   breeze_cable_result_t result;
   h4_range_t range;
   float known,reference;
-  uint16_t points;
+  uint16_t points, termination_x;
   uint8_t cal, focus;
-  bool measure_vf,shorted,details,fresh,ready,discard;
+  bool measure_vf,details,fresh,ready,discard;
 } breeze_cable_workspace_t;
 
 typedef union {

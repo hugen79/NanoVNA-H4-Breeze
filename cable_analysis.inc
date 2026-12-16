@@ -17,37 +17,21 @@ static float cable_reference(void) {
 }
 static void cable_field(unsigned slot,int x,int y,int w,const char *s,const aa_font_t *font,pixel_t fg,pixel_t bg) {
   if (!menu_tile_changed(slot,fg,s)) return;
-  grid_fill(x,y,w,font->height+2,bg);
-  grid_text(x+w/2,y+(font->height+2)/2,s,font,w-2,fg,bg);
-}
-// Numeric tiles follow Antenna Details: secondary caption, primary value,
-// themed button background and a one-pixel border. Keep the hero digits bare.
-static sub_rect_t cable_value_rect(unsigned i) {
-  return (sub_rect_t){6+(i%2)*236,ca.details?39+(i/2)*43:166+(i/2)*44,
-                      ca.details && i==8?468:232,40};
-}
-static void cable_value_label(unsigned i,const char *label) {
-  sub_rect_t r=cable_value_rect(i);
-  grid_tile_frame(r.x,r.y,r.w,r.h,GRID_TILE,false);
-  grid_text(r.x+r.w/2,r.y+9,label,&aa_font_13,r.w-16,GRID_SECONDARY,GRID_TILE);
-}
-static void cable_value_draw(unsigned slot,unsigned i,const char *value) {
-  sub_rect_t r=cable_value_rect(i);
-  const aa_font_t *font=band_tile_font(value,r.w-16,22);
-  if (!menu_tile_changed(slot,GRID_TEXT,value)) return;
-  grid_fill(r.x+1,r.y+17,r.w-2,22,GRID_TILE);
-  grid_text(r.x+r.w/2,r.y+28,value,font,r.w-16,GRID_TEXT,GRID_TILE);
+  int h=slot==10?font->height+2:24;
+  grid_fill(x,y,w,h,bg);
+  grid_text(x+w/2,y+h/2,s,font,w-2,fg,bg);
 }
 static void cable_buttons(void) {
   static const char *const keys[]={"Back","Details","Save"};
-  unsigned n=ca.details?1:3;
+  unsigned n=ca.details?2:3;
   for (unsigned i=0;i<n;++i) {
-    unsigned w=ca.details?232:154,x=6+i*157;
+    unsigned w=ca.details?232:154,x=6+i*(ca.details?236:157);
+    const char *key=keys[ca.details && i==1?2:i];
     bool focused=i==ca.focus;
-    if (!menu_tile_changed(12+i,focused,keys[i])) continue;
+    if (!menu_tile_changed(12+i,focused,key)) continue;
     pixel_t bg=focused?GRID_SELECTED:i?GRID_TILE:GRID_EXIT;
     grid_tile_frame(x,282,w,32,bg,focused);
-    grid_text(x+w/2,298,keys[i],band_tile_font(keys[i],w-16,28),w-16,GRID_TEXT,bg);
+    grid_text(x+w/2,298,key,band_tile_font(key,w-16,28),w-16,GRID_TEXT,bg);
   }
 }
 static const char *cable_status(void) {
@@ -62,9 +46,44 @@ static const char *cable_status(void) {
     default: return ca.cal==CABLE_CAL_INT?"S11 OSL interpolated":"S11 OSL calibrated";
   }
 }
+// Keep the footer between the actual range and point-count labels. The
+// full diagnostic remains available in Details if it does not fit here.
+static void cable_footer_status(const char *status,pixel_t fg) {
+  if (!menu_tile_changed(10,fg,status)) return;
+  char s[48];
+  plot_printf(s,sizeof(s),"%qHz - %qHz",ca.range.start,ca.range.stop);
+  int left=8+aa_width(&aa_font_13,s)+6;
+  plot_printf(s,sizeof(s),"%u pts",ca.points);
+  int right=472-aa_width(&aa_font_13,s)-6;
+  int width=right-left;
+  if (width<=0) return;
+  if (aa_width(&aa_font_13,status)>width) {
+    if (ca.cal==CABLE_CAL_BAD) status="Calibrate S11";
+    else if (ca.cal==CABLE_CAL_POWER) status="Power mismatch";
+    else if (!ca.ready) status="Waiting...";
+    else switch(ca.result.status) {
+      case BR_CABLE_BAD_INPUT: status="Check VF / length";break;
+      case BR_CABLE_CHECK_RANGE: status="Check range";break;
+      case BR_CABLE_CHECK_REFLECTION: status="Check cable";break;
+      case BR_CABLE_CHECK_VF: status="Check VF";break;
+      default: status=ca.cal==CABLE_CAL_INT?"S11 OSL INT":"S11 OSL OK";break;
+    }
+  }
+  grid_fill(left,266,width,16,AT_BG);
+  if (aa_width(&aa_font_13,status)>width) status="...";
+  if (aa_width(&aa_font_13,status)<=width)
+    grid_text(left+width/2,274,status,&aa_font_13,width,fg,AT_BG);
+}
 static const char *const cable_detail_names[]={"Physical length","Velocity factor","Electrical length",
   "Characteristic impedance (est.)","Propagation delay","Round-trip delay","Quarter-wave frequency",
   "Eighth-wave frequency","Termination"};
+static const char *cable_termination(void) {
+  if (ca.ready) {
+    if (ca.result.termination==BR_CABLE_TERM_OPEN) return "OPEN";
+    if (ca.result.termination==BR_CABLE_TERM_SHORT) return "SHORT";
+  }
+  return "Unknown";
+}
 // All values have explicit validity; input values are labelled as such on main.
 static void cable_format(char *s,unsigned i) {
   const breeze_cable_result_t *r=&ca.result;
@@ -77,7 +96,7 @@ static void cable_format(char *s,unsigned i) {
     case 3: if(valid&BR_CABLE_Z0)plot_printf(s,32,r->z0_ohm<10000.0f?"%.2f Ohm":"%.4FOhm",r->z0_ohm);break;
     case 4: case 5: if(valid&BR_CABLE_QUARTER)plot_printf(s,32,"%.2f ns",r->delay_ns*(i==5?2.0f:1.0f));break;
     case 6: case 7: if(valid&BR_CABLE_QUARTER)plot_printf(s,32,"%.4FHz",r->quarter_hz*(i==7?0.5f:1.0f));break;
-    case 8: strcpy(s,ca.shorted?"SHORT":"OPEN");break;
+    case 8: strcpy(s,cable_termination());break;
   }
 }
 static void cable_update(void) {
@@ -85,7 +104,7 @@ static void cable_update(void) {
   if (ca.details) {
     for (unsigned i=0;i<9;++i) {
       cable_format(s,i);
-      cable_value_draw(i,i,s);
+      cable_field(i,267,37+i*27,207,s,&aa_font_17,GRID_TEXT,GRID_BG);
     }
   } else {
     unsigned flag=ca.measure_vf?BR_CABLE_VF:BR_CABLE_LENGTH;
@@ -104,39 +123,57 @@ static void cable_update(void) {
     // of its digit encoding. Cache the number AND unit (m/mm may change).
     for (char *p=s;*p;++p) if (*p==',') *p='.';
     char key[12];plot_printf(key,sizeof(key),"%s%s",s,unit);
-    if (menu_tile_changed(0,fg,key)) {
+    bool number_changed=menu_tile_changed(0,fg,key);
+    if (number_changed) {
+      // The end label follows the actual unit, not the reserved digit box.
+      // Erase its old position before drawing a wider number.
+      if (ca.termination_x) grid_fill(ca.termination_x,100,100,28,AT_BG);
       int uw=aa_width(&aa_font_22,unit)+12;
-      int right=at_digits_rect(s,fg,8,64,464-uw,100);
-      grid_fill(472-uw,64,uw,100,AT_BG);
+      int right=at_digits_rect(s,fg,8,64,360-uw,100);
+      grid_fill(368-uw,64,uw,100,AT_BG);
       at_text(right+8,137,unit,&aa_font_22,fg,AT_BG);
+      int x=right+uw+14; // 18 px after the unit
+      ca.termination_x=x<320?320:x>374?374:x;
     }
     if (ca.measure_vf) {
       if (response_finite(ca.known) && ca.known>0.0f)plot_printf(s,sizeof(s),"%.4Fm",ca.known);
       else strcpy(s,"---");
     } else plot_printf(s,sizeof(s),"%.1f %%",ca.known);
-    cable_value_draw(2,0,s);
-    cable_format(s,3);cable_value_draw(3,1,s);
-    cable_format(s,4);cable_value_draw(4,2,s);
-    cable_format(s,5);cable_value_draw(5,3,s);
+    cable_field(2,8,194,224,s,&aa_font_22,GRID_TEXT,AT_BG);
+    cable_format(s,3);cable_field(3,248,194,224,s,&aa_font_22,GRID_TEXT,AT_BG);
+    cable_format(s,4);cable_field(4,8,235,224,s,&aa_font_22,GRID_TEXT,AT_BG);
+    cable_format(s,5);cable_field(5,248,235,224,s,&aa_font_22,GRID_TEXT,AT_BG);
+    const char *end=cable_termination();
+    // Use a muted mix of the theme trace accent and secondary text.
+    // Unknown is neutral, and neither termination is a warning.
+    pixel_t end_fg=ca.ready && ca.result.termination!=BR_CABLE_TERM_UNKNOWN
+      ?aa_mix(AT_YELLOW,GRID_SECONDARY,7):GRID_SECONDARY;
+    bool end_changed=menu_tile_changed(11,end_fg,end);
+    if (number_changed || end_changed) {
+      grid_fill(ca.termination_x,100,100,28,AT_BG);
+      at_text(ca.termination_x,114,end,band_tile_font(end,96,26),end_fg,AT_BG);
+    }
   }
-  cable_field(10,4,ca.details?258:250,472,cable_status(),&aa_font_13,
-              ca.ready && ca.result.status==BR_CABLE_OK?GRID_SECONDARY:AT_YELLOW,ca.details?GRID_BG:AT_BG);
+  if (!ca.details) {
+    pixel_t status_color=ca.ready && ca.result.status==BR_CABLE_OK?GRID_SECONDARY:AT_YELLOW;
+    cable_footer_status(cable_status(),status_color);
+  }
 }
 static void cable_background(void) {
   menu_invalidate_display();
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,ca.details?GRID_BG:AT_BG);
   breeze_header_begin(ca.details?"Cable Details":"Cable Analysis",35);
   if (ca.details) {
-    for (unsigned i=0;i<9;++i) cable_value_label(i,cable_detail_names[i]);
+    for (unsigned i=0;i<9;++i) at_text(12,49+i*27,cable_detail_names[i],&aa_font_17,GRID_SECONDARY,GRID_BG);
   } else {
-    grid_text(240,51,ca.measure_vf?"Velocity factor":"Cable length",&aa_font_22,468,GRID_TEXT,AT_BG);
-    cable_value_label(0,ca.measure_vf?"Known length":"Velocity factor");
-    cable_value_label(1,"Impedance Z0 (est.)");
-    cable_value_label(2,"Propagation delay");
-    cable_value_label(3,"Round-trip delay");
+    grid_text(188,51,ca.measure_vf?"Velocity factor":"Cable length",&aa_font_22,360,GRID_TEXT,AT_BG);
+    grid_text(120,183,ca.measure_vf?"Known length":"Velocity factor",&aa_font_17,224,GRID_SECONDARY,AT_BG);
+    grid_text(360,183,"Impedance Z0 (est.)",&aa_font_17,224,GRID_SECONDARY,AT_BG);
+    grid_text(120,225,"Propagation delay",&aa_font_17,224,GRID_SECONDARY,AT_BG);
+    grid_text(360,225,"Round-trip delay",&aa_font_17,224,GRID_SECONDARY,AT_BG);
     char s[48];plot_printf(s,sizeof(s),"%qHz - %qHz",ca.range.start,ca.range.stop);
     at_text(8,274,s,&aa_font_13,GRID_SECONDARY,AT_BG);
-    plot_printf(s,sizeof(s),"%s / %u pts",ca.shorted?"SHORT":"OPEN",ca.points);
+    plot_printf(s,sizeof(s),"%u pts",ca.points);
     at_text(472-aa_width(&aa_font_13,s),274,s,&aa_font_13,GRID_SECONDARY,AT_BG);
   }
   cable_buttons();cable_update();
@@ -151,35 +188,36 @@ static void cable_open(void) {
 }
 static void cable_action(unsigned i) {
   if (i==0) {
-    if (ca.details) {ca.details=false;cable_background();return;}
+    if (ca.details) {ca.details=false;ca.focus=0;cable_background();return;}
     ui_mode=UI_MENU;selection=-1;menu_invalidate_display();mode_open_actions();menu_draw(-1);
   } else if (i==1 && !ca.details) {ca.details=true;ca.focus=0;cable_background();}
-  else if (i==2 && !ca.details) h4_capture_screen();
+  else if (i==(ca.details?1:2)) h4_capture_screen();
 }
 static void cable_touch(int x,int y) {
   if (!plot_cache_cable_owned() || ca.fresh) return;
   if (y<282 || y>=314 || x<6 || x>=474) return;
-  if (ca.details && x>=238) return;
-  if (!ca.details && (x-6)%157>=154) return;
-  touch_wait_release();cable_action(ca.details?0:(x-6)/157);
+  unsigned pitch=ca.details?236:157;
+  if ((x-6)%pitch>=(ca.details?232:154)) return;
+  touch_wait_release();cable_action((x-6)/pitch);
 }
 static void cable_lever(uint16_t status) {
   if (!plot_cache_cable_owned() || ca.fresh) return;
-  if (status&EVT_BUTTON_SINGLE_CLICK) {cable_action(ca.details?0:ca.focus);return;}
-  if (ca.details || !(status&(EVT_UP|EVT_DOWN))) return;
-  ca.focus=(ca.focus+(status&EVT_UP?1:2))%3;
+  if (status&EVT_BUTTON_SINGLE_CLICK) {cable_action(ca.focus);return;}
+  if (!(status&(EVT_UP|EVT_DOWN))) return;
+  unsigned n=ca.details?2:3;
+  ca.focus=(ca.focus+(status&EVT_UP?1:n-1))%n;
   cable_buttons();
 }
 static bool cable_frame(bool completed) {
   if (!plot_cache_cable_owned()) {cable_open();return true;}
   const h4_mode_range *p=h4_mode_range_for(H4_MODE_CABLE);
-  bool measure_vf=p->swr_scale!=0,shorted=p->swr_limit!=0;
+  bool measure_vf=p->swr_scale!=0;
   float known=measure_vf?real_cable_len:h4_cable_vf_percent(velocity_factor,p),ref=cable_reference();
   h4_range_t range={getFrequency(0),getFrequency(sweep_points-1)};
   unsigned cal=cable_cal();
   if (ca.fresh || ca.points!=sweep_points || ca.range.start!=range.start || ca.range.stop!=range.stop ||
-      ca.measure_vf!=measure_vf || ca.shorted!=shorted || ca.known!=known || ca.reference!=ref || ca.cal!=cal) {
-    ca.range=range;ca.points=sweep_points;ca.measure_vf=measure_vf;ca.shorted=shorted;
+      ca.measure_vf!=measure_vf || ca.known!=known || ca.reference!=ref || ca.cal!=cal) {
+    ca.range=range;ca.points=sweep_points;ca.measure_vf=measure_vf;
     ca.known=known;ca.reference=ref;ca.cal=cal;ca.ready=ca.fresh=false;ca.discard=!completed;ca.focus=0;
     memset(&ca.result,0,sizeof(ca.result));cable_background();
     sweep_mode|=SWEEP_ONCE;return true; // never consume the sweep from before entry/change
@@ -188,7 +226,7 @@ static bool cable_frame(bool completed) {
   if (completed && ca.discard) {ca.discard=false;sweep_mode|=SWEEP_ONCE;return true;}
   if (completed) {
     if (cal>=CABLE_CAL_OK) {
-      breeze_cable_analyze(range,sweep_points,measured[0],ref,shorted,measure_vf,known,&ca.result);
+      breeze_cable_analyze(range,sweep_points,measured[0],ref,measure_vf,known,&ca.result);
       ca.ready=true;
     } else {ca.ready=false;memset(&ca.result,0,sizeof(ca.result));}
     cable_update();

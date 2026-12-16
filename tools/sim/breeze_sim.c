@@ -1040,7 +1040,7 @@ static void test_cable_screen(void) {
   mode_active=H4_MODE_CABLE;set_sweep_range(100000,100000000);sweep_points=401;
   cal_frequency0=sweep_start;cal_frequency1=sweep_stop;cal_sweep_points=sweep_points;
   cal_power=current_props._power;cal_status=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER;
-  p->swr_scale=0;p->swr_limit=0;p->expansion=5;velocity_factor=66;
+  p->swr_scale=0;p->swr_limit=1;p->expansion=5;velocity_factor=66; // ignored old SHORT selector
   cable_open();assert(ui_mode==UI_CABLE && plot_cache_cable_owned());
   cable_test_samples(false,12.48f,0.665f);ui_tune_frame(true);
   breeze_cable_workspace_t *w=&breeze_plot_memory.cable;
@@ -1050,9 +1050,69 @@ static void test_cable_screen(void) {
   ui_tune_frame(false);assert(!w->ready);
   ui_tune_frame(true);assert(w->ready && w->result.valid==15);
   assert(fabsf(w->result.length_m-12.48f)<0.02f && fabsf(w->result.z0_ohm-50)<0.5f);
+  assert(w->result.termination==BR_CABLE_TERM_OPEN && !strcmp(cable_termination(),"OPEN"));
+  // Change termination without any profile or menu operation.
+  cable_test_samples(true,12.48f,0.665f);ui_tune_frame(true);
+  assert(w->result.valid==15 && !strcmp(cable_termination(),"SHORT"));
+  char term_label[32];cable_format(term_label,8);assert(!strcmp(term_label,"SHORT"));
+  memset(measured[0],0,sizeof(measured[0]));ui_tune_frame(true);
+  assert(!w->result.valid && !strcmp(cable_termination(),"Unknown"));
+  cable_format(term_label,8);assert(!strcmp(term_label,"Unknown"));
+  cable_test_samples(false,12.48f,0.665f);ui_tune_frame(true);
+  assert(!strcmp(cable_termination(),"OPEN"));
   assert(save_ppm("build/cable-analysis.ppm"));
   assert(frame[282][6]==GRID_HIGHLIGHT && frame[283][7]==GRID_HIGHLIGHT && frame[284][8]==GRID_SELECTED);
-  assert(frame[166][6]==GRID_BORDER && frame[167][7]==GRID_TILE);
+  assert(frame[166][6]==AT_BG && frame[167][7]==AT_BG);
+  // Termination-only updates must not touch the main number, footer or labels.
+  memcpy(reference,frame,sizeof(frame));
+  int end_x=w->termination_x;
+  assert(end_x>=320 && end_x<374);
+  pixel_t end_color=aa_mix(AT_YELLOW,GRID_SECONDARY,7);
+  bool end_ink=false;
+  for(int y=100;y<128;++y) for(int x=end_x;x<end_x+100;++x)
+    if(frame[y][x]==end_color) end_ink=true;
+  assert(end_ink);
+  w->result.termination=BR_CABLE_TERM_SHORT;cable_update();
+  assert(w->termination_x==end_x && memcmp(reference,frame,sizeof(frame)));
+  for(int y=0;y<LCD_HEIGHT;++y) for(int x=0;x<LCD_WIDTH;++x)
+    if(y<100 || y>=128 || x<end_x || x>=end_x+100) assert(reference[y][x]==frame[y][x]);
+  w->result.termination=BR_CABLE_TERM_UNKNOWN;cable_update();
+  w->result.termination=BR_CABLE_TERM_OPEN;cable_update();
+  assert(!memcmp(reference,frame,sizeof(frame)));
+  // Footer status changes only the gap between the actual range and point labels.
+  char footer_range[48],footer_points[16];
+  plot_printf(footer_range,sizeof(footer_range),"%qHz - %qHz",w->range.start,w->range.stop);
+  plot_printf(footer_points,sizeof(footer_points),"%u pts",w->points);
+  int footer_left=8+aa_width(&aa_font_13,footer_range)+6;
+  int footer_right=472-aa_width(&aa_font_13,footer_points)-6;
+  w->result.status=BR_CABLE_CHECK_RANGE;cable_update();
+  assert(memcmp(reference,frame,sizeof(frame)));
+  for(int y=0;y<LCD_HEIGHT;++y) for(int x=0;x<LCD_WIDTH;++x)
+    if(y<266 || y>=282 || x<footer_left || x>=footer_right) assert(reference[y][x]==frame[y][x]);
+  w->result.status=BR_CABLE_OK;cable_update();
+  assert(!memcmp(reference,frame,sizeof(frame)));
+  // Long frequency labels, full calibration warning and a six-digit result
+  // must still leave the range, point count and termination disjoint.
+  h4_range_t saved_range=w->range;
+  float saved_length=w->result.length_m;
+  w->range=(h4_range_t){123456789,1499999999};w->result.length_m=124999;
+  cable_background();memcpy(reference,frame,sizeof(frame));
+  plot_printf(footer_range,sizeof(footer_range),"%qHz - %qHz",w->range.start,w->range.stop);
+  footer_left=8+aa_width(&aa_font_13,footer_range)+6;
+  assert(footer_right>footer_left);
+  w->cal=CABLE_CAL_BAD;cable_update();
+  for(int y=0;y<LCD_HEIGHT;++y) for(int x=0;x<LCD_WIDTH;++x)
+    if(y<266 || y>=282 || x<footer_left || x>=footer_right) assert(reference[y][x]==frame[y][x]);
+  w->cal=CABLE_CAL_OK;cable_update();assert(!memcmp(reference,frame,sizeof(frame)));
+  // Moving the label as the number changes must leave no stale pixels.
+  w->range=saved_range;w->result.length_m=saved_length;cable_background();
+  w->result.length_m=124999;cable_update();
+  assert(w->termination_x>=end_x && w->termination_x<=374);
+  memcpy(reference,frame,sizeof(frame));cable_background();
+  assert(!memcmp(reference,frame,sizeof(frame)));
+  w->result.length_m=saved_length;cable_update();
+  memcpy(reference,frame,sizeof(frame));cable_background();
+  assert(!memcmp(reference,frame,sizeof(frame)));
   // Repeating the same sweep makes no writes; a focus change updates only footer tiles.
   bulk_calls=pixels_written=0;ui_tune_frame(true);assert(!pixels_written);
   memcpy(reference,frame,sizeof(frame));
@@ -1069,19 +1129,33 @@ static void test_cable_screen(void) {
   ui_tune_frame(false);assert(!memcmp(&snapshot,&w->result,sizeof(snapshot)) && !pixels_written);
   cable_touch(240,298);assert(w->details && !memcmp(&snapshot,&w->result,sizeof(snapshot)));
   assert(save_ppm("build/cable-details.ppm"));
-  assert(frame[39][6]==GRID_BORDER && frame[40][7]==GRID_TILE && frame[211][473]==GRID_BORDER);
-  cable_lever(EVT_BUTTON_SINGLE_CLICK);assert(!w->details);
+  assert(frame[39][6]==GRID_BG && frame[40][7]==GRID_BG && frame[211][473]==GRID_BG);
+  // Details has two buttons, a dead gap, and independent screenshot capture.
+  unsigned detail_captures=host_screen_captures;
+  memcpy(reference,frame,sizeof(frame));
+  cable_touch(240,298);assert(w->details && host_screen_captures==detail_captures);
+  cable_touch(360,298);assert(w->details && host_screen_captures==detail_captures+1);
+  assert(!memcmp(reference,frame,sizeof(frame)));
+  cable_lever(EVT_UP);assert(w->focus==1 && w->details);
+  cable_lever(EVT_BUTTON_SINGLE_CLICK);assert(w->details && host_screen_captures==detail_captures+2);
+  cable_lever(EVT_DOWN);assert(w->focus==0 && !memcmp(reference,frame,sizeof(frame)));
+  // Calibration status text is not part of the details report.
+  w->result.status=BR_CABLE_CHECK_RANGE;bulk_calls=pixels_written=0;cable_update();assert(!pixels_written);
+  w->result.status=snapshot.status;cable_update();assert(!pixels_written);
+  cable_lever(EVT_BUTTON_SINGLE_CLICK);assert(!w->details && w->focus==0);
   cable_touch(161,298);assert(ui_mode==UI_CABLE && !w->details); // gap
   cable_lever(EVT_UP);assert(w->focus==1);cable_lever(EVT_BUTTON_SINGLE_CLICK);assert(w->details);
   cable_touch(120,298);assert(!w->details);
   unsigned captures=host_screen_captures;cable_touch(420,298);assert(host_screen_captures==captures+1);
   cal_power++;ui_tune_frame(true);assert(w->cal==CABLE_CAL_POWER && !w->ready && !w->result.valid);
+  assert(!strcmp(cable_termination(),"Unknown"));
   cal_power--;cal_status&=~CALSTAT_APPLY;ui_tune_frame(true);assert(w->cal==CABLE_CAL_BAD && !w->ready);
   cal_status=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER;cal_sweep_points=201;
-  p->swr_scale=1;p->swr_limit=1;real_cable_len=12.48f;
+  p->swr_scale=1;p->swr_limit=0;real_cable_len=12.48f; // ignored old OPEN selector
   cable_test_samples(true,12.48f,0.66f);ui_tune_frame(false);assert(w->discard && !w->ready && w->cal==CABLE_CAL_INT);
   ui_tune_frame(true);assert(!w->ready && !w->discard);ui_tune_frame(true);
   assert(w->ready && w->result.valid==15 && fabsf(w->result.vf_percent-66)<0.1f);
+  assert(!strcmp(cable_termination(),"SHORT"));
   assert(save_ppm("build/cable-vf.ppm"));
   set_sweep_range(200000,100000000);ui_tune_frame(true);assert(!w->ready && !w->result.valid);
   cable_touch(60,298);assert(ui_mode==UI_MENU && plot_cache_breeze_owned());

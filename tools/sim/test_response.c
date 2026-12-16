@@ -36,19 +36,19 @@ static void cable_tests(void) {
     for(unsigned z=25;z<=75;z+=25) {
       cable_fixture(v,span,401,fq,z,50,shorted,0);
       memcpy(before,v,sizeof(v));
-      breeze_cable_analyze(span,401,v,50,shorted,false,66,&r);
+      breeze_cable_analyze(span,401,v,50,false,66,&r);
       assert(r.status==BR_CABLE_OK && r.valid==15);
+      assert(r.termination==(shorted?BR_CABLE_TERM_SHORT:BR_CABLE_TERM_OPEN));
       cable_near(r.quarter_hz,fq,0.005f);
       cable_near(r.length_m,12.48f,0.005f);
       cable_near(r.delay_ns,12.48f/(299792458.0f*.66f)*1e9f,.005f);
       cable_near(r.z0_ohm,z,.03f);
       assert(r.quarter_index>r.z0_index);
       assert(!memcmp(v,before,sizeof(v)));
-      breeze_cable_analyze(span,401,v,50,shorted,true,12.48,&r);
+      breeze_cable_analyze(span,401,v,50,true,12.48,&r);
       assert(r.status==BR_CABLE_OK && r.valid==15);
+      assert(r.termination==(shorted?BR_CABLE_TERM_SHORT:BR_CABLE_TERM_OPEN));
       cable_near(r.vf_percent,66,.005f);
-      breeze_cable_analyze(span,401,v,50,!shorted,false,66,&r);
-      assert(!r.valid);
     }
   }
   // Exact crossing and interpolation on a narrow, finely spaced sweep.
@@ -56,47 +56,51 @@ static void cable_tests(void) {
   cable_fixture(v,exact,401,4000000,50,50,false,0);
   // 4 MHz lies exactly on index 195.
   v[195][1]=0;
-  breeze_cable_analyze(exact,401,v,50,false,false,66,&r);
+  breeze_cable_analyze(exact,401,v,50,false,66,&r);
   assert(r.valid==15);cable_near(r.quarter_hz,4000000,0.000001f);
   cable_near(r.z0_ohm,50,.001f);
   const unsigned counts[]={51,101,201,301,401};
   for(unsigned k=0;k<sizeof(counts)/sizeof(counts[0]);++k) {
     unsigned n=counts[k];
     cable_fixture(v,exact,n,4000000,50,50,false,0);
-    breeze_cable_analyze(exact,n,v,50,false,false,66,&r);
+    breeze_cable_analyze(exact,n,v,50,false,66,&r);
     assert(r.valid==15);cable_near(r.quarter_hz,4000000,.005f);
     cable_near(r.z0_ohm,50,.03f);
   }
   // Non-50-ohm reference and lossy cable: quick Z0 is an approximation.
   cable_fixture(v,span,401,fq,75,75,false,.1);
-  breeze_cable_analyze(span,401,v,75,false,false,66,&r);
+  breeze_cable_analyze(span,401,v,75,false,66,&r);
   assert(r.valid==15);cable_near(r.length_m,12.48f,.005f);
   cable_near(r.z0_ohm,75,.05f);
   // A length implying VF>100% cannot be reported as a measured VF.
-  breeze_cable_analyze(span,401,v,75,false,true,100,&r);
+  breeze_cable_analyze(span,401,v,75,true,100,&r);
   assert(r.status==BR_CABLE_CHECK_VF && !(r.valid&BR_CABLE_VF) && (r.valid&BR_CABLE_QUARTER));
   // Too coarse, truncated, too high a starting frequency (later lobe),
   // and a long cable whose first crossing is below the scan start.
   const h4_range_t truncated={100000,2000000}, late={8100000,20000000};
   cable_fixture(v,span,51,fq,50,50,false,0);
-  breeze_cable_analyze(span,51,v,50,false,false,66,&r);assert(!r.valid);
+  breeze_cable_analyze(span,51,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
   cable_fixture(v,truncated,201,fq,50,50,false,0);
-  breeze_cable_analyze(truncated,201,v,50,false,false,66,&r);assert(!r.valid);
+  breeze_cable_analyze(truncated,201,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
   cable_fixture(v,late,401,fq,50,50,false,0);
-  breeze_cable_analyze(late,401,v,50,false,false,66,&r);assert(!r.valid);
+  breeze_cable_analyze(late,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
   cable_fixture(v,span,401,40000,50,50,false,0);
-  breeze_cable_analyze(span,401,v,50,false,false,66,&r);assert(!r.valid);
+  breeze_cable_analyze(span,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
+  // A matched load does not establish an OPEN or SHORT termination.
+  memset(v,0,sizeof(v));
+  breeze_cable_analyze(span,401,v,50,false,66,&r);
+  assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
   // Missing/corrupt, weak, flat and nonphysical data must not fabricate a result.
   cable_fixture(v,span,401,fq,50,50,false,0);
   uint32_t nan=0x7fc00000u;memcpy(&v[3][0],&nan,4);
-  breeze_cable_analyze(span,401,v,50,false,false,66,&r);assert(!r.valid);
+  breeze_cable_analyze(span,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
   cable_fixture(v,span,401,fq,50,50,false,2);
-  breeze_cable_analyze(span,401,v,50,false,false,66,&r);assert(!r.valid);
+  breeze_cable_analyze(span,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
   for(unsigned i=0;i<401;++i){v[i][0]=1;v[i][1]=0;}
-  breeze_cable_analyze(span,401,v,50,false,false,66,&r);assert(!r.valid);
-  breeze_cable_analyze(span,402,v,50,false,false,66,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
-  breeze_cable_analyze(span,401,v,50,false,false,101,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
-  breeze_cable_analyze(span,401,v,50,false,true,0,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
+  breeze_cable_analyze(span,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
+  breeze_cable_analyze(span,402,v,50,false,66,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
+  breeze_cable_analyze(span,401,v,50,false,101,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
+  breeze_cable_analyze(span,401,v,50,true,0,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
   puts("Cable analysis: OPEN/SHORT, 25/50/75 ohm, length/VF/delay, exact crossing, loss, range and invalid samples: PASS");
 }
 static void filter_sample(breeze_response_workspace_t *w,const float *db,unsigned n) {

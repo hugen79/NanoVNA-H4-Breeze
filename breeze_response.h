@@ -98,17 +98,20 @@ typedef enum {
   BR_CABLE_OK, BR_CABLE_BAD_INPUT, BR_CABLE_CHECK_RANGE,
   BR_CABLE_CHECK_REFLECTION, BR_CABLE_CHECK_VF
 } breeze_cable_status_t;
+enum { BR_CABLE_TERM_UNKNOWN, BR_CABLE_TERM_OPEN, BR_CABLE_TERM_SHORT };
 typedef struct {
   float quarter_hz, length_m, vf_percent, z0_ohm, delay_ns;
   uint16_t quarter_index, z0_index; /* lower interpolation endpoints */
-  uint8_t valid, status;
+  uint8_t valid, status, termination;
 } breeze_cable_result_t;
 /* known = VF in percent when measure_vf=false, physical length (m) otherwise.
+ * Far-end OPEN/SHORT is inferred and reported only after acceptance of a
+ * quarter-wave crossing; otherwise termination remains UNKNOWN.
  * delay_ns is one-way; round-trip delay is twice this value. Z0 is an estimate
  * from |X| at the eighth-wave frequency, not a precision open/short pair. */
 void breeze_cable_analyze(h4_range_t range, unsigned points,
                           const float (*s11)[2], float reference_ohm,
-                          bool shorted, bool measure_vf, float known,
+                          bool measure_vf, float known,
                           breeze_cable_result_t *out);
 
 /* Map a finite passive reflection coefficient to a circular display.

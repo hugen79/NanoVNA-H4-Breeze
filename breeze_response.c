@@ -74,7 +74,7 @@ static bool cable_sample(const float v[2]) {
 }
 void breeze_cable_analyze(h4_range_t range,unsigned points,
                           const float (*s11)[2],float reference_ohm,
-                          bool shorted,bool measure_vf,float known,
+                          bool measure_vf,float known,
                           breeze_cable_result_t *out) {
   if (!out) return;
   *out=(breeze_cable_result_t){.status=BR_CABLE_BAD_INPUT};
@@ -83,9 +83,11 @@ void breeze_cable_analyze(h4_range_t range,unsigned points,
       !finite_value(reference_ohm) || reference_ohm<=0.0f ||
       !finite_value(known) || known<=0.0f || (!measure_vf && known>100.0f)) return;
   const breeze_response_sweep_t sweep={range,(uint16_t)points,BR_GRAPH_S21_SWR};
-  const float sign=shorted?-1.0f:1.0f;
   out->status=BR_CABLE_CHECK_REFLECTION;
   if (!cable_sample(s11[0])) return;
+  // Infer the low-frequency polarity. Publish it only after the
+  // quarter-wave crossing passes the existing range/quality checks.
+  const float sign=s11[0][0]<0.0f?-1.0f:1.0f;
   float re=sign*s11[0][0], im=sign*s11[0][1];
   // Start close to the low-frequency termination, in the fourth quadrant
   // of the expected clockwise trajectory (negative imaginary part).
@@ -112,6 +114,7 @@ void breeze_cable_analyze(h4_range_t range,unsigned points,
       out->quarter_index=(uint16_t)(i-1);
       out->delay_ns=250000000.0f/f;
       out->valid=BR_CABLE_QUARTER;
+      out->termination=sign<0.0f?BR_CABLE_TERM_SHORT:BR_CABLE_TERM_OPEN;
       out->status=BR_CABLE_OK;
       float electrical_m=74948114.5f/f; // c/(4f)
       if (measure_vf) {

@@ -510,8 +510,8 @@ static void cable_profile_check(void){
  cable_value_acb(0,NULL);assert(keypad_last==KM_CABLE_VF);
  cable_selector_acb(0,NULL);cable_selector_acb(0,&b);assert(!strcmp(b.label,"Measure\nVelocity factor"));
  cable_value_acb(0,NULL);assert(keypad_last==KM_CABLE_LEN);
- cable_selector_acb(1,NULL);cable_selector_acb(1,&b);assert(!strcmp(b.label,"Termination\nSHORT"));
- cable_measure_acb(0,&b);assert(!strcmp(b.label,"Measure cable\nCH0-Cable-SHORT"));
+ r->swr_limit=1; // legacy reserved value must not affect auto mode
+ cable_measure_acb(0,&b);assert(!strcmp(b.label,"Measure cable\nOPEN / SHORT"));
  cable_measure_acb(0,NULL);assert(pending_calls==1);
  strcpy(kp_buf,"82.5");input_cable_vf(0,NULL);assert(velocity_factor==82&&r->vf==82&&r->expansion==5);
  strcpy(kp_buf,"100.1");input_cable_vf(0,NULL);assert(velocity_factor==82&&r->expansion==5);

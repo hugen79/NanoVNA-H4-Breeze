@@ -3658,10 +3658,9 @@ static const menuitem_t menu_response[]={
 static const menuitem_t menu_mode_cable[];
 static UI_FUNCTION_ADV_CALLBACK(cable_selector_acb) {
   h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE);
-  uint8_t *v=data?&r->swr_limit:&r->swr_scale;
-  if (!b) {*v=!*v;return;}
-  plot_printf(b->label,sizeof(b->label),data?"Termination\n%s":"Measure\n%s",
-              data?(*v?"SHORT":"OPEN"):(*v?"Velocity factor":"Cable length"));
+  (void)data;
+  if (!b) {r->swr_scale=!r->swr_scale;return;}
+  plot_printf(b->label,sizeof(b->label),"Measure\n%s",r->swr_scale?"Velocity factor":"Cable length");
 }
 static UI_FUNCTION_ADV_CALLBACK(cable_value_acb) {
   (void)data;
@@ -3694,14 +3693,12 @@ static UI_FUNCTION_CALLBACK(cable_pending_cb) {
 static UI_FUNCTION_ADV_CALLBACK(cable_measure_acb) {
   (void)data;
   if (!b) {mode_disk_save(true);cable_open();return;}
-  plot_printf(b->label,sizeof(b->label),"Measure cable\nCH0-Cable-%s",
-              h4_mode_range_for(H4_MODE_CABLE)->swr_limit?"SHORT":"OPEN");
+  strcpy(b->label,"Measure cable\nOPEN / SHORT");
 }
 static const menuitem_t menu_mode_cable_actions[]={
   {MT_SUBMENU,0,"Frequency range",menu_cable_range},
   {MT_ADV_CALLBACK,0,"Measure",cable_selector_acb},
   {MT_ADV_CALLBACK,0,"Velocity factor",cable_value_acb},
-  {MT_ADV_CALLBACK,1,"Termination",cable_selector_acb},
   {MT_ADV_CALLBACK,0,"Measure cable",cable_measure_acb},
   {MT_CALLBACK,0,"Back",cable_back_cb},
   {MT_SUBMENU,0,"Calibration",menu_cal},
@@ -4458,7 +4455,9 @@ static sub_rect_t sub_rect(int index, int count) {
   const menuitem_t *menu=menu_stack[menu_current_level];
   if (menu==menu_mode_cable_actions) {
     if (!index) return (sub_rect_t){6,37,468,65};
-    return (sub_rect_t){6+235*((index-1)%2),107+70*((index-1)/2),233,65};
+    if (index<3) return (sub_rect_t){6+235*(index-1),107,233,65};
+    if (index==3) return (sub_rect_t){6,177,468,65};
+    return (sub_rect_t){6+235*(index-4),247,233,65};
   }
   if (menu==menu_mode_cable) {
     if (index<3) return (sub_rect_t){6,37+70*index,468,65};
@@ -4731,7 +4730,7 @@ static void sub_draw(uint32_t mask) {
               (m->reference==(const void *)menu_band_page_cb && m->data==0) ||
               (m==&menu_theme[7]);
     bool custom=b.bg!=LCD_MENU_COLOR && b.bg!=LCD_MENU_ACTIVE_COLOR;
-    bool arrow=b.icon<0 && m->type==MT_SUBMENU && m!=&menu_swr[5] && m!=&menu_response[5] && m!=&menu_mode_cable_actions[0] && m!=&menu_mode_cable_actions[6];
+    bool arrow=b.icon<0 && m->type==MT_SUBMENU && m!=&menu_swr[5] && m!=&menu_response[5] && m!=&menu_mode_cable_actions[0] && m!=&menu_mode_cable_actions[5];
     // Calibration callbacks return native palette indices, not raw pixels.
     // Translate the interpolation stripe without changing the callback/Profi.
     pixel_t stripe=custom?breeze_tile_stripe(b.bg):0;
@@ -4765,7 +4764,7 @@ static void sub_draw(uint32_t mask) {
     if (m==&menu_mode_cable_actions[0])
       plot_printf(pretty,sizeof(pretty),"Frequency range\n%q" S_Hz " - %q" S_Hz,get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP));
     if (m==&menu_response[1] || m==&menu_response[2] || m==&menu_mode_cable_actions[1] ||
-        m==&menu_mode_cable_actions[2] || m==&menu_mode_cable_actions[3] || m==&menu_mode_cable_actions[4] ||
+        m==&menu_mode_cable_actions[2] || m==&menu_mode_cable_actions[3] ||
         m==&menu_cable_range[0] || m==&menu_cable_range[1] || menu_stack[menu_current_level]==menu_mode_cable)
       plot_printf(pretty,sizeof(pretty),"%s",text);
     if (m->reference==(const void *)menu_band_select_acb) {
@@ -4819,7 +4818,7 @@ static void sub_draw(uint32_t mask) {
     else {
       // Cable setup values are normal theme text, not a success indication.
       // Only explanatory connection hints / launcher descriptions are secondary.
-      pixel_t value_fg=(m==&menu_mode_cable_actions[4] || menu_stack[menu_current_level]==menu_mode_cable)?GRID_SECONDARY:fg;
+      pixel_t value_fg=(m==&menu_mode_cable_actions[3] || menu_stack[menu_current_level]==menu_mode_cable)?GRID_SECONDARY:fg;
       sub_label(r,pretty,left,right,bg,fg,value_fg);
     }
   }
