@@ -156,11 +156,11 @@ typedef uint32_t freq_t;
 typedef struct {char label[64];int icon;} button_t;
 enum { MT_ADV_CALLBACK, MT_CALLBACK, MT_SUBMENU, MT_NEXT };
 typedef struct {int type;uint16_t data;const char *label;const void *reference;} menuitem_t;
-enum { KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP, KM_CABLE_LEN, KM_CABLE_VF };
+enum { KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP, KM_CABLE_LEN, KM_CABLE_VF, KM_START, KM_STOP };
 #define S_METRE "m"
 static unsigned menu_current_level;
 static const menuitem_t menu_swr[], menu_response[], menu_band_range[], menu_mode_loss_actions[], menu_loss_length[];
-static const menuitem_t menu_mode_cable_actions[]={{MT_NEXT,0,NULL,NULL}}, menu_mode_cable[]={{MT_NEXT,0,NULL,NULL}}, menu_cable_range[]={{MT_NEXT,0,NULL,NULL}};
+static const menuitem_t menu_mode_cable_actions[], menu_cable_range[], menu_mode_cable[]={{MT_NEXT,0,NULL,NULL}};
 static const menuitem_t menu_theme[]={{MT_NEXT,0,NULL,NULL}}, menu_config[]={{MT_NEXT,0,NULL,NULL}};
 // The host UI does not expose destructive resets; these identities let it
 // compile the shared geometry without any simulated Flash erase actions.
@@ -169,7 +169,7 @@ static const menuitem_t menu_reset_settings[]={{MT_NEXT,0,"settings",NULL}},
   menu_reset_profiles[]={{MT_NEXT,0,"profiles",NULL}},
   menu_reset_factory[]={{MT_NEXT,0,"factory",NULL}};
 static const menuitem_t *menu_stack[4];
-static const menuitem_t menu_cal[]={{MT_NEXT,0,NULL,NULL}};
+static const menuitem_t menu_cal[]={{MT_NEXT,0,NULL,NULL}}, menu_load_calibration[]={{MT_NEXT,0,NULL,NULL}};
 static const menuitem_t menu_grid_sweep[]={{MT_NEXT,0,NULL,NULL}}, menu_sweep_points[2]={{MT_NEXT,0,NULL,NULL},{MT_NEXT,0,NULL,NULL}}, menu_bandwidth[]={{MT_NEXT,0,NULL,NULL}}, menu_power[]={{MT_NEXT,0,NULL,NULL}};
 static void menu_back(void){}
 static char kp_buf[32];
@@ -183,6 +183,7 @@ static bool host_cal=false, host_trace=false, host_launcher=false;
 static h4_mode_id mode_active=H4_MODE_SWR;
 static void tune_open(uint16_t data);
 static void response_open(void);
+static void cable_open(void);
 static bool response_frame(bool completed);
 static bool cable_frame(bool completed);
 static bool tune_band_return(void);
@@ -195,6 +196,7 @@ static void menu_push_submenu(const menuitem_t *m){assert(menu_current_level+1<4
 static void menu_set_submenu(const menuitem_t *m){menu_stack[menu_current_level]=m;menu_invalidate_display();}
 static uint32_t getFrequency(int i){assert(i>=0 && i<sweep_points);return sweep_start+(uint32_t)(((uint64_t)(sweep_stop-sweep_start)*i)/(sweep_points-1));}
 static void set_marker_index(int m,int i){assert(m==0 && i>=0 && i<sweep_points);markers[m].index=i;}
+static void set_sweep_points(uint16_t n){assert(n>=51&&n<=SWEEP_POINTS_MAX);sweep_points=n;}
 static void set_sweep_range(uint32_t a,uint32_t b){assert(a<b);sweep_start=a;sweep_stop=b;}
 static void set_area_size(int w,int h){(void)w;(void)h;}
 #include "breeze_plot_memory.h"
@@ -222,7 +224,7 @@ static void mode_disk_save(bool force){
 }
 static uint32_t get_sweep_frequency(int type){return type==ST_START?sweep_start:sweep_stop;}
 static void menu_move_back(bool draw){(void)draw;if(menu_current_level)--menu_current_level;menu_invalidate_display();}
-static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(false);menu_stack[0]=(mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS)?menu_response:mode_active==H4_MODE_CABLE_LOSS?menu_mode_loss_actions:menu_swr;host_cal=false;host_launcher=false;editing=-1;}
+static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(false);menu_stack[0]=(mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS)?menu_response:mode_active==H4_MODE_CABLE_LOSS?menu_mode_loss_actions:mode_active==H4_MODE_CABLE?menu_mode_cable_actions:menu_swr;host_cal=false;host_launcher=false;editing=-1;}
 static void menu_draw(int mask);
 static void touch_wait_release(void){}
 static uint16_t btn_wait_release(void){return 0;}
@@ -231,6 +233,7 @@ static int adc_vbat_read(void){return simulated_mv;}
 #define BREEZE_ADAPTIVE_SD 1
 #define CH_CFG_ST_FREQUENCY 1000u
 #include "breeze_cable_adaptive.h"
+static bool breeze_header_cal_visible(void){return ui_mode!=UI_MENU || !host_launcher;}
 #include "header_shared.inc"
 static bool save_ppm(const char *path){
   FILE *fp=fopen(path,"wb"); if(!fp){perror(path);return false;}
@@ -318,7 +321,7 @@ static void menu_draw(int mask){
     for(int i=0;i<12;++i){int x=7+(i%3)*157,y=83+(i/3)*58;grid_fill(x,y,152,53,GRID_TILE);grid_text(x+76,y+26,keys[i],&aa_font_22,148,GRID_TEXT,GRID_TILE);}return;
   }
   if(host_cal){breeze_header_begin("Calibration (simulated)",36);grid_text(240,95,(cal_status&CALSTAT_APPLY)?"Correction enabled":"Correction disabled",&aa_font_22,460,GRID_TEXT,GRID_BG);grid_text(240,145,"Click to toggle simulated CAL",&aa_font_17,460,GRID_TEXT,GRID_BG);grid_text(240,280,"Back",&aa_font_22,460,GRID_TEXT,GRID_BG);return;}
-  const char *title=m==menu_mode_loss_actions?"Cable Loss":m==menu_loss_length?"Cable length":m==menu_response?(mode_active==H4_MODE_ANTENNA_ANALYSIS?"Antenna analysis":"Frequency response"):m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
+  const char *title=m==menu_mode_cable_actions?"Cable Analysis":m==menu_mode_loss_actions?"Cable Loss":m==menu_loss_length?"Cable length":m==menu_response?(mode_active==H4_MODE_ANTENNA_ANALYSIS?"Antenna analysis":"Frequency response"):m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
   if(m==band_picker){
     breeze_header_begin("",36);breeze_header_title(title,10,320);
     char range[48];plot_printf(range,sizeof(range),"%qHz - %qHz",band_draft.start,band_draft.stop);
@@ -332,7 +335,6 @@ static void menu_draw(int mask){
     if(item->type==MT_ADV_CALLBACK)((void(*)(uint16_t,button_t*))item->reference)(item->data,&b);
     else snprintf(b.label,sizeof(b.label),"%s",item->type==MT_NEXT?"Back":item->label);
     if((m==menu_swr || m==menu_response) && i==0)sub_sweep_label(b.label,sizeof(b.label),r.w-16);
-    if((m==menu_swr || m==menu_response || m==menu_mode_loss_actions) && i==5)strcpy(b.label,"Calibration\nSimulated");
     if(m==menu_mode_loss_actions && i==0)plot_printf(b.label,sizeof(b.label),"Frequency range\n%qHz - %qHz",sweep_start,sweep_stop);
     bool back=item->type==MT_NEXT || item->reference==(const void*)menu_back_cb || item->reference==(const void*)cable_back_cb || (item->reference==(const void*)menu_band_page_cb && item->data==0);
     pixel_t bg=back?GRID_EXIT:GRID_TILE,fg=disabled?GRID_SECONDARY:GRID_TEXT;
@@ -343,10 +345,9 @@ static void menu_draw(int mask){
     }
     grid_fill(r.x,r.y,r.w,r.h,GRID_BORDER);grid_fill(r.x+1,r.y+1,r.w-2,r.h-2,bg);
     if(b.icon>=0){grid_fill(r.x+8,r.y+r.h/2-7,14,14,GRID_GREEN);if(!b.icon)grid_fill(r.x+10,r.y+r.h/2-5,10,10,bg);}
-    if((m==menu_swr || m==menu_response) && i==3)grid_text(240,r.y+r.h/2,"Plot",&aa_font_22,440,GRID_TEXT,bg);
-    else if(band_state)
+    if(band_state)
       grid_text(r.x+r.w/2,r.y+r.h/2,b.label,band_tile_font(b.label,r.w-16,r.h-4),r.w-16,fg,bg);
-    else sub_label(r,b.label,r.x+(b.icon>=0?27:8),r.x+r.w-8,bg,fg,m==menu_mode_loss_actions && i==3?GRID_SECONDARY:fg);
+    else sub_label(r,b.label,r.x+(b.icon>=0?27:8),r.x+r.w-8,bg,fg,((m==menu_mode_loss_actions && i==4)||(m==menu_mode_cable_actions&&i==2))?GRID_SECONDARY:fg);
   }
 }
 static void select_band(int i){
@@ -501,7 +502,20 @@ static void test_header(void){
   assert(frame[4][337]==RGB565(180,20,50));
   breeze_theme.cal_off=old_off;cal_status=old_flags;
   breeze_header_status(true);
-  puts("Shared status header / calibration states / battery: PASS");
+  // Launcher hides CAL even if its value changes, but battery updates continue.
+  int oldmode=ui_mode;bool oldlauncher=host_launcher;
+  ui_mode=UI_MENU;host_launcher=true;cal_status=0;simulated_mv=4100;
+  breeze_header_begin("Measurements",36);
+  assert(breeze_header_cal==BREEZE_CAL_HIDDEN && frame[4][337]==BREEZE_HEADER_BG);
+  assert(frame[11][466]==BREEZE_BAT_GREEN);
+  n=pixels_written;cal_status=SIM_FULL_CAL;breeze_header_status(false);assert(n==pixels_written);
+  simulated_mv=3300;breeze_header_status(false);assert(frame[11][466]==BREEZE_HEADER_BG);
+  assert(frame[4][337]==BREEZE_HEADER_BG);
+  host_launcher=false;cal_status=0;breeze_header_status(false);
+  assert(frame[4][337]==BREEZE_STATUS_RED);
+  host_launcher=oldlauncher;ui_mode=oldmode;cal_status=flags;simulated_mv=oldmv;
+  breeze_header_status(true);
+  puts("Shared status header / calibration states / battery / launcher CAL hidden: PASS");
 }
 // Keep the full existing SWR format, including the two-dash placeholder.
 static void test_swr_digits(void) {
@@ -784,6 +798,77 @@ static void test_graph_primitives(void) {
   puts("Shared raster: line thickness / clipping / single point / vertical line / marker orientation / buffer guard: PASS");
 }
 /* Exercise the shared setup, antenna plots and the deferred Smith selection. */
+static void test_profile_points_setup(void) {
+  const h4_mode_id modes[]={H4_MODE_RESPONSE,H4_MODE_SWR,H4_MODE_ANTENNA_ANALYSIS,H4_MODE_MULTI,H4_MODE_CABLE_LOSS};
+  const char *files[]={"build/profile-response.ppm","build/profile-swr.ppm","build/profile-antenna.ppm","build/profile-multi.ppm","build/profile-loss.ppm"};
+  const unsigned expected[]={51,101,201,301,401};
+  int oldpoints=sweep_points;
+  for(unsigned k=0;k<sizeof(modes)/sizeof(modes[0]);++k) {
+    h4_mode_range *p=h4_mode_range_for(modes[k]);uint16_t saved=p->points;
+    host_open_mode(modes[k]);set_sweep_points(401);menu_draw(-1);
+    const menuitem_t *menu=menu_stack[menu_current_level];unsigned level=menu_current_level;
+    assert(menu_count(menu)==7 && menu[3].reference==(const void*)profile_points_acb);
+    assert(aa_width(&aa_font_13,"Sweep Points")<=sub_rect(3,7).w-16);
+    for(unsigned j=0;j<5;++j){
+      click(60,205);assert(ui_mode==UI_MENU&&menu_current_level==level&&menu_stack[level]==menu);
+      assert(sweep_points==(int)expected[j]&&p->points==expected[j]);
+    }
+    click(123,205);assert(sweep_points==401); // gap must not invoke either action
+    click(60,205);click(60,205);click(60,205);assert(sweep_points==201);
+    assert(save_ppm(files[k]));
+    p->points=saved;
+  }
+  host_open_mode(H4_MODE_CABLE);menu_draw(-1);
+  assert(menu_count(menu_mode_cable_actions)==5);
+  for(unsigned i=0;i<5;++i)assert(strcmp(menu_mode_cable_actions[i].label,"Frequency range")&&strcmp(menu_mode_cable_actions[i].label,"Sweep Points"));
+  assert(save_ppm("build/profile-cable-analysis.ppm"));
+  set_sweep_points(oldpoints);host_open_mode(H4_MODE_SWR);
+  puts("Profile setup: five modes / direct 51..401 cycle / separate Cable Analysis / screenshots: PASS");
+}
+/* Menu layout previews with fixture values (the real H4 geometry, fonts and
+ * palette; no simulated calibration operation or native UI side effects). */
+static void test_settings_layout(void) {
+  const menuitem_t *menus[]={menu_grid_sweep,menu_cal};
+  const char *titles[]={"Sweep","Calibration"};
+  const char *paths[]={"build/global-sweep.ppm","build/calibration-menu.ppm"};
+  const char *labels[2][5]={{"Sweep Points\n401","Bandwidth\n1000 Hz","Output power\nAuto","Enhanced Response\nOFF","Back"},
+                           {"Calibrate","Save","Reset","C0: 401p\nStart 50 kHz\nStop 900 MHz","Back"}};
+  unsigned oldlevel=menu_current_level;
+  const menuitem_t *oldmenu=menu_stack[oldlevel];
+  for(unsigned j=0;j<2;++j){
+    menu_stack[oldlevel]=menus[j];grid_fill(0,0,480,320,GRID_BG);
+    breeze_header_begin(titles[j],36);
+    for(int i=0;i<5;++i){
+      sub_rect_t r=sub_rect(i,5);
+      assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,5)==i);
+      pixel_t bg=i==4?GRID_EXIT:GRID_TILE;
+      grid_tile_frame(r.x,r.y,r.w,r.h,bg,false);
+      sub_label(r,labels[j][i],r.x+8,r.x+r.w-8,bg,GRID_TEXT,GRID_TEXT);
+    }
+    assert(save_ppm(paths[j]));
+  }
+  // Same real tile geometry and source-name formatter as the firmware.
+  sub_rect_t cr=sub_rect(3,5);
+  char source[64];
+  sub_cal_file_label(source,sizeof source,cr.w-16,"HF.CAL",": 401p\nStart 1 MHz\nStop 30 MHz");
+  grid_tile_frame(cr.x,cr.y,cr.w,cr.h,GRID_TILE,false);
+  sub_label(cr,source,cr.x+8,cr.x+cr.w-8,GRID_TILE,GRID_TEXT,GRID_TEXT);
+  assert(save_ppm("build/calibration-source.ppm"));
+  menu_stack[oldlevel]=menu_load_calibration;
+  grid_fill(0,0,480,320,GRID_BG);breeze_header_begin("Load calibration",36);
+  const char *pick[]={"C0\n50 kHz\n900 MHz","C1\n1 MHz\n300 MHz",
+      "CABLOW.CAL\n50 kHz\n5 MHz","CABHIGH.CAL\n4 MHz\n250 MHz",
+      "HF.CAL\n1 MHz\n30 MHz","VHF.CAL\n100 MHz\n200 MHz","Back","Prev","Next"};
+  for(int i=0;i<9;++i){
+    sub_rect_t r=sub_rect(i,9);assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,9)==i);
+    pixel_t bg=i==6?GRID_EXIT:GRID_TILE;
+    grid_tile_frame(r.x,r.y,r.w,r.h,bg,false);
+    sub_label(r,pick[i],r.x+8,r.x+r.w-8,bg,i==7?GRID_SECONDARY:GRID_TEXT,i==7?GRID_SECONDARY:GRID_TEXT);
+  }
+  assert(save_ppm("build/load-calibration.ppm"));
+  menu_stack[oldlevel]=oldmenu;menu_invalidate_display();
+  puts("Sweep and Calibration previews: shared geometry, fonts and theme: PASS");
+}
 static void test_antenna_setup(void){
   unsigned response_saved=h4_mode_view_for(H4_MODE_RESPONSE)->measure;
   host_open_mode(H4_MODE_ANTENNA_ANALYSIS);
@@ -791,8 +876,8 @@ static void test_antenna_setup(void){
   h4_mode_view_for(H4_MODE_ANTENNA_ANALYSIS)->measure=H4_ANT_ANALYSIS_BOTH;
   assert(menu_stack[menu_current_level]==menu_response);
   menu_draw(-1);
-  assert(sub_rect(0,6).w==468 && sub_rect(3,6).w==468);
-  assert(sub_rect(4,6).x==6 && sub_rect(4,6).y==247);
+  assert(sub_rect(0,7).w==468 && sub_rect(3,7).w==116 && sub_rect(4,7).w==347);
+  assert(sub_rect(5,7).x==6 && sub_rect(5,7).y==247);
   unsigned level=menu_current_level;
   for(unsigned a=0;a<H4_ANT_ANALYSIS_COUNT;++a){
     click(350,140);
@@ -1469,6 +1554,8 @@ static int selftest(void){
   test_cable_screen();
   test_loss_screen();
   test_adaptive_sd_ui();
+  test_profile_points_setup();
+  test_settings_layout();
   printf("UI redraw / Band Manager / RF models: %s\n",ok?"PASS":"FAIL");return ok?0:1;
 }
 #ifndef HEADLESS

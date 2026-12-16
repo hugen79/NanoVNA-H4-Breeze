@@ -25,15 +25,21 @@ typedef struct { uint8_t type, data; const char *label; const void *reference; }
 typedef void (*menuaction_cb_t)(uint16_t);
 typedef void (*menuaction_acb_t)(uint16_t, void *);
 #define STUB_MENU(n) static const menuitem_t n[]={{MT_CALLBACK,0,"stub",NULL},{MT_NEXT,0,NULL,NULL}}
-STUB_MENU(menu_config); STUB_MENU(menu_calop); STUB_MENU(menu_save);
+STUB_MENU(menu_config); STUB_MENU(menu_save);
 STUB_MENU(menu_recall); STUB_MENU(menu_display); STUB_MENU(menu_marker);
-STUB_MENU(menu_stimulus); STUB_MENU(menu_sdcard); STUB_MENU(menu_back);
+STUB_MENU(menu_stimulus); STUB_MENU(menu_sdcard);
 STUB_MENU(menu_mode_cable);
 #define STUB_CB(n) static void n(uint16_t d){(void)d;}
 #define STUB_ACB(n) static void n(uint16_t d,void *b){(void)d;(void)b;}
 static int opened_mode=-1;
 static void menu_mode_open_cb(uint16_t d){opened_mode=d;}
 STUB_CB(menu_measure_cb) STUB_CB(menu_cal_reset_cb)
+enum {CAL_OPEN, CAL_SHORT, CAL_LOAD, CAL_ISOLN, CAL_THRU};
+STUB_ACB(menu_calop_acb)
+static int done_calls,done_data,restore_calls;
+static void menu_caldone_cb(uint16_t d){++done_calls;done_data=d;}
+static void menu_back_cb(uint16_t d);
+static const menuitem_t menu_back[]={{MT_CALLBACK,0,"BACK",menu_back_cb},{MT_NEXT,0,NULL,NULL}};
 STUB_ACB(menu_power_sel_acb) STUB_ACB(menu_cal_range_acb) STUB_ACB(menu_cal_apply_acb)
 STUB_ACB(menu_cal_enh_acb) STUB_ACB(menu_pause_acb)
 static bool profi_active,settings_session,band_applied,grid_menu_visible;
@@ -52,6 +58,8 @@ static void mode_disk_save(bool force){(void)force;++saves;++disk_saves;}
 static void menu_draw(uint32_t mask){(void)mask;++draws;if(!profi_active)grid_menu_visible=true;}
 static void menu_invalidate_display(void){}
 static void theme_menu_cancel(void){}
+static void breeze_apply_global_sweep(void){}
+static void breeze_cal_restore(void){++restore_calls;}
 static void set_area_size(int w,int h){area_w=w;area_h=h;}
 static void tune_restore_range(void){}
 static void response_restore_range(void){}
@@ -64,7 +72,28 @@ static void menu_push_submenu(const menuitem_t *);
 static void menu_set_submenu(const menuitem_t *);
 static const menuitem_t menu_profi[];
 static bool loss_menu_disabled(const menuitem_t *m){(void)m;return false;}
+static bool cal_pick_disabled(const menuitem_t *m){(void)m;return false;}
 #include "navigation_shared.inc"
+static void menu_back_cb(uint16_t d){(void)d;menu_move_back(false);}
+static void solt_navigation_check(void){
+  breeze_show_launcher();
+  restore_calls=0;
+  menu_push_submenu(menu_calop);
+  assert(current_menu_get_count()==7);
+  for(int i=0;i<6;i++)assert(current_menu_item(i)==&menu_calop[i]);
+  assert(current_menu_item(6)==menu_back);
+  assert(current_menu_item(7)==NULL);
+  menu_invoke(5);assert(done_calls==1 && done_data==0);
+  menu_invoke(6);assert(menu_current_level==0 && done_calls==1 && restore_calls==1);
+  profi_active=true;
+  menu_push_submenu(menu_calop);
+  assert(current_menu_get_count()==8);
+  assert(current_menu_item(6)==&menu_calop[6]);
+  assert(current_menu_item(7)==menu_back);
+  menu_invoke(6);assert(done_calls==2 && done_data==1);
+  menu_invoke(7);assert(menu_current_level==0 && restore_calls==1);
+  puts("Shared SOLT: Breeze skips RAM entry, Back works; Profi retains both: PASS");
+}
 int main(void){
   breeze_show_launcher();
   assert(ui_mode==UI_MENU && !profi_active && menu_stack[0]==menu_top && area_w==0);
@@ -101,5 +130,6 @@ int main(void){
   menu_invoke(4);assert(menu_current_level==1 && menu_stack[1]==menu_mode_cable);
   menu_move_back(false);assert(menu_current_level==0);
   puts("Measurements / Settings / Profi transitions, disabled modes and cache ownership: PASS");
+  solt_navigation_check();
   return 0;
 }

@@ -42,6 +42,8 @@ void h4_store_pack(h4_store_record *out,uint32_t sequence,uint32_t bands,h4_mode
     const h4_mode_view *v=h4_mode_view_for((h4_mode_id)i);
     if (r->valid && v->valid) {
       out->profile[i].range=*r;out->profile[i].view=*v;
+      out->profile[i].range.bandwidth=0;
+      out->profile[i].range.power=H4_PROFILE_POWER_AUTO;
       if (i==(unsigned)active) out->active=i;
     }
   }

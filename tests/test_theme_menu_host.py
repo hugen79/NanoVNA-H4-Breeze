@@ -65,7 +65,7 @@ geometry_head=r'''
 static const menuitem_t menu_band_range[1],menu_reset_settings[1],menu_reset_cal[1],menu_reset_profiles[1],menu_reset_factory[1],menu_swr[1],menu_response[1],menu_config[1];
 static const menuitem_t menu_mode_cable_actions[1],menu_mode_cable[1],menu_cable_range[1],menu_mode_loss_actions[1],menu_loss_length[1];
 static const menuitem_t *menu_stack[1]={menu_theme};
-static const menuitem_t menu_grid_sweep[1],menu_sweep_points[2],menu_bandwidth[1],menu_power[1],menu_cal[1];
+static const menuitem_t menu_grid_sweep[1],menu_sweep_points[2],menu_bandwidth[1],menu_power[1],menu_cal[1],menu_load_calibration[1];
 static unsigned menu_current_level;
 '''
 main=r'''
@@ -78,7 +78,7 @@ int main(void){
  // Geometry is extracted from ui.c, not a separately drawn mock.
  for(int i=0;i<9;++i){sub_rect_t r=sub_rect(i,9);assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=320);assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,9)==i);for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,9);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}}
  assert(sub_rect(7,9).x<sub_rect(8,9).x&&sub_rect(7,9).y==sub_rect(8,9).y&&sub_rect(6,9).w==466);
- menu_stack[0]=menu_config;assert(sub_hit_test(100,280,11)==10&&sub_hit_test(350,280,11)==9);menu_stack[0]=menu_theme;
+ menu_stack[0]=menu_config;assert(sub_hit_test(100,280,12)==11&&sub_hit_test(240,280,12)==9&&sub_hit_test(400,280,12)==10);menu_stack[0]=menu_theme;
  reset(original);assert(!strcmp(theme_active_name,"Breeze"));
  select_night();assert(theme_tile_state(&menu_theme[1])==2&&theme_tile_state(&menu_theme[0])==1&&!writes&&file_equals(0,original));
  button_t b={0};menu_theme_item_acb(1,&b);assert(!strcmp(b.label,"Night")&&b.icon==BUTTON_ICON_NONE);

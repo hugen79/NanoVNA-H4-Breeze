@@ -130,6 +130,9 @@ const properties_t * get_properties(uint32_t id) {
 
 int caldata_recall(uint32_t id) {
   lastsaveid = NO_SAVE_SLOT;
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+  ui_calibration_source_clear();
+#endif
   if (id == NO_SAVE_SLOT)
     return 0;
   // point to saved area on the flash memory
@@ -219,6 +222,7 @@ int caldata_save_only(uint32_t id) {
     lastsaveid = NO_SAVE_SLOT;
     result = -1;
   }
+  if (result==0) ui_calibration_source_clear();
   // Restore the active Breeze header, even though the saved slot differs.
   // The slot checksum was computed by the original save routine.
   memcpy(&current_props, header, sizeof header);
@@ -238,6 +242,7 @@ int caldata_recall_only(uint32_t id) {
     current_props._cal_status |= CALSTAT_APPLY;
   cal_update_interpolation();
   lastsaveid = id;
+  ui_calibration_source_clear();
   current_props.checksum = checksum(&current_props, sizeof current_props - sizeof current_props.checksum);
   return 0;
 }

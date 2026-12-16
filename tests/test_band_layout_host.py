@@ -47,7 +47,7 @@ typedef int menuitem_t;
 static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, advanced[]={5}, menu_swr[]={6},menu_response[]={7};
 static const menuitem_t menu_reset_settings[]={7},menu_reset_cal[]={8},menu_reset_profiles[]={9},menu_reset_factory[]={10};
 static menuitem_t band_picker[]={4};
-static const menuitem_t menu_grid_sweep[]={13},menu_sweep_points[]={14,18},menu_bandwidth[]={15},menu_power[]={16},menu_cal[]={17};
+static const menuitem_t menu_grid_sweep[]={13},menu_sweep_points[]={14,18},menu_bandwidth[]={15},menu_power[]={16},menu_cal[]={17},menu_load_calibration[]={19};
 static const menuitem_t menu_mode_cable_actions[1],menu_mode_cable[1],menu_cable_range[1],menu_mode_loss_actions[1],menu_loss_length[1];
 static const menuitem_t menu_theme[]={11}, menu_config[]={12};
 static const menuitem_t *menu_stack[1]={menu_band_range};
@@ -124,7 +124,7 @@ static void geometry_check(void){
 }
 static void sweep_geometry_check(void){
  const menuitem_t *menus[]={menu_grid_sweep,menu_sweep_points+1,menu_bandwidth,menu_power};
- const int counts[]={4,6,7,6};
+ const int counts[]={5,6,7,6};
  for(int k=0;k<4;++k){
   menu_stack[0]=menus[k];int n=counts[k];
   for(int i=0;i<n;++i){
@@ -138,33 +138,47 @@ static void sweep_geometry_check(void){
  menu_stack[0]=menu_sweep_points+1;
  assert(sub_hit_test(350,210,6)==-1); // no sixth preset or manual entry
  menu_stack[0]=menu_grid_sweep;
- assert(sub_hit_test(100,70,4)==0&&sub_hit_test(350,70,4)==1);
- assert(sub_hit_test(100,140,4)==2&&sub_hit_test(350,140,4)==-1);
- assert(sub_hit_test(100,210,4)==-1&&sub_hit_test(350,210,4)==-1);
+ for(int i=0;i<4;++i){sub_rect_t r=sub_rect(i,5);assert(r.w==233&&r.h==100&&r.x==6+235*(i%2)&&r.y==37+105*(i/2));}
+ assert(sub_rect(4,5).x==6&&sub_rect(4,5).y==247);
  menu_stack[0]=menu_cal;
- for(int n=9;n<=10;++n){sub_rect_t r=sub_rect(n-1,n);assert(r.x==7&&r.y>240&&sub_hit_test(r.x+r.w/2,r.y+r.h/2,n)==n-1);}
- menu_stack[0]=menu_response;
- for(int i=0;i<6;++i){
-  sub_rect_t r=sub_rect(i,6);
-  assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=315);
-  assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,6)==i);
-  for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,6);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
+ for(int n=5;n<=6;++n){
+  for(int i=0;i<n;++i){sub_rect_t r=sub_rect(i,n);assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=315);assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,n)==i);for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,n);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}}
+  sub_rect_t r=sub_rect(n-1,n);assert(r.x==6&&r.y==247);
  }
- assert(sub_rect(0,6).x==6&&sub_rect(0,6).y==37&&sub_rect(0,6).w==468);
- assert(sub_rect(3,6).x==6&&sub_rect(3,6).y==177&&sub_rect(3,6).w==468);
- assert(sub_rect(4,6).x==6&&sub_rect(4,6).y==247&&sub_rect(5,6).x==241);
+ menu_stack[0]=ordinary;
+ for(int i=0;i<7;++i){sub_rect_t a=sub_rect(i,7),b=sub_rect(i,8);assert(a.x==b.x&&a.y==b.y&&a.w==b.w&&a.h==b.h);assert(sub_hit_test(a.x+a.w/2,a.y+a.h/2,7)==i);}
+ assert(sub_rect(6,7).x==SUB_X && sub_rect(6,7).y>sub_rect(5,7).y);
+ assert(sub_hit_test(sub_rect(7,8).x+10,sub_rect(7,8).y+10,7)==-1);
+ menu_stack[0]=menu_load_calibration;
+ for(int i=0;i<9;++i){
+  sub_rect_t r=sub_rect(i,9);assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=315);
+  assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,9)==i);
+  for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,9);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
+ }
+ assert(sub_rect(6,9).x==6&&sub_rect(6,9).y==247&&sub_rect(7,9).x==241&&sub_rect(8,9).x==359);
+ const menuitem_t *profiles[]={menu_swr,menu_response,menu_mode_loss_actions};
+ for(int k=0;k<3;++k){menu_stack[0]=profiles[k];
+  for(int i=0;i<7;++i){
+   sub_rect_t r=sub_rect(i,7);
+   assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=315);
+   assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,7)==i);
+   for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,7);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
+  }
+  assert(sub_rect(0,7).w==468&&sub_rect(3,7).x==6&&sub_rect(3,7).w==116);
+  assert(sub_rect(4,7).x==127&&sub_rect(4,7).w==347&&sub_rect(4,7).y==177);
+  assert(sub_hit_test(123,205,7)==-1&&sub_hit_test(240,205,7)==4);
+  assert(sub_rect(5,7).x==6&&sub_rect(5,7).y==247&&sub_rect(6,7).x==241);
+ }
  menu_stack[0]=menu_mode_cable_actions;
- for(int i=0;i<6;++i){
-   sub_rect_t r=sub_rect(i,6);
-   assert(r.h==65&&r.y>=37&&r.y+r.h<=315);
-   assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,6)==i);
-   for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,6);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
+ for(int i=0;i<5;++i){
+  sub_rect_t r=sub_rect(i,5);
+  assert(r.h==65&&r.y>=37&&r.y+r.h<=315);
+  assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,5)==i);
+  for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,5);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
  }
- assert(sub_rect(0,6).w==468&&sub_rect(1,6).x==6&&sub_rect(2,6).x==241);
- assert(sub_rect(3,6).x==6&&sub_rect(3,6).w==468&&sub_rect(3,6).y==177);
- assert(sub_rect(4,6).x==6&&sub_rect(4,6).y==247&&sub_rect(5,6).x==241);
- puts("Cable Analysis: four equal rows, wide Measure cable and bottom-left Back: PASS");
- puts("Shared response/antenna setup: wide Bands/Plot, direct Analysis tile and bottom-left Back: PASS");
+ assert(sub_rect(0,5).w==468&&sub_rect(1,5).w==468&&sub_rect(2,5).w==468);
+ assert(sub_rect(3,5).x==6&&sub_rect(3,5).y==247&&sub_rect(4,5).x==241);
+ puts("Separate Cable Analysis and shared profile Sweep Points / Plot geometry: PASS");
  menu_stack[0]=menu_band_range;
  puts("Sweep tiles and option lists: order / gaps / touch targets / bottom-left Back: PASS");
 }
@@ -207,14 +221,26 @@ assert positions == sorted(positions) and menu.count('{MT_') == 9
 assert 'Reset range' not in menu and 'Reload bands' not in menu
 # Check production menu routing and ensure the legacy Profi root is separate.
 sweep = part('static const menuitem_t menu_grid_sweep[] = {', '\n};')
-assert sweep.count('{ MT_') == 4 and 'menu_pause_acb' not in sweep
-assert [sweep.index(x) for x in ('menu_points_sel_acb','menu_bandwidth_sel_acb','menu_power_sel_acb','menu_back')] == sorted(sweep.index(x) for x in ('menu_points_sel_acb','menu_bandwidth_sel_acb','menu_power_sel_acb','menu_back'))
+assert sweep.count('{ MT_') == 5 and 'menu_pause_acb' not in sweep
+assert [sweep.index(x) for x in ('menu_points_sel_acb','menu_bandwidth_sel_acb','menu_power_sel_acb','menu_cal_enh_acb','menu_back')] == sorted(sweep.index(x) for x in ('menu_points_sel_acb','menu_bandwidth_sel_acb','menu_power_sel_acb','menu_cal_enh_acb','menu_back'))
 cal = part('const menuitem_t menu_cal[] = {', '\n};')
-assert '"Sweep",        menu_grid_sweep' in cal
+assert 'menu_grid_sweep' not in cal
+assert 'RECALL' not in cal
+assert 'menu_cal_range_acb' in cal
+assert 'cal_pick_open()' in part('static UI_FUNCTION_ADV_CALLBACK(menu_cal_range_acb)', 'static UI_FUNCTION_ADV_CALLBACK(menu_cal_apply_acb)')
+assert 'menu_cal_apply_acb' not in cal.split('#else')[0] and 'menu_cal_enh_acb' not in cal.split('#else')[0]
+assert '"Sweep", menu_grid_sweep' in part('const menuitem_t menu_config[] = {','\n};')
+assert 'Reload bands' not in part('const menuitem_t menu_device1[] = {','\n};')
 for name in ('menu_swr','menu_response'):
     assert '"Calibration",menu_cal' in part(f'static const menuitem_t {name}[]={{','\n};')
 profi = part('static const menuitem_t menu_profi_cal[]={','\n};')
 assert 'menu_power_sel_acb' in profi and 'menu_grid_sweep' not in profi
+assert 'menu_calop' in profi and 'menu_calop' in cal
+assert 'menu_breeze_calop' not in s
+assert 'DONE IN RAM' in part('static const menuitem_t menu_calop[] = {','\n};')
+assert 'if (!profi_active && m==&menu_calop[6]) ++m;' in s
+assert 'menu_stack[menu_current_level]==menu_calop) breeze_cal_restore()' in s
+assert 'Calibration\\nC' not in s
 # Compile the actual selector, preset callbacks and menu table, including
 # native chained Back traversal. No hardware or calibration is emulated.
 assert '{menu_sweep_points + 1,"Sweep points"}' in s
@@ -235,13 +261,18 @@ points_head=r'''
 enum {MT_NEXT, MT_CALLBACK, MT_ADV_CALLBACK, KM_POINTS=9};
 typedef struct {int icon;struct {unsigned u;} p1;} button_t;
 typedef struct {int type,data;const char *label;const void *reference;} menuitem_t;
-static bool profi_active;
+#define SWEEP_POINTS_MIN 21
+#define BANDWIDTH_1000 7
+#include "breeze_sweep_settings.h"
+static struct {uint8_t _reserved[3];} config;
+static bool profi_active,settings_session;
 static unsigned sweep_points=101, manual_calls;
 static const menuitem_t *opened;
 static void menu_push_submenu(const menuitem_t *m){opened=m;}
 static void set_sweep_points(unsigned n){sweep_points=n;}
 static void menu_keyboard_acb(uint16_t d,button_t *b){assert(d==KM_POINTS&&!b);manual_calls++;}
 static const menuitem_t menu_back[]={{MT_CALLBACK,0,"Back",NULL},{MT_NEXT,0,NULL,NULL}};
+static const menuitem_t menu_calop[8]={{0}};
 '''
 points_code=part('const menuitem_t menu_sweep_points[];', 'const menuitem_t menu_power[];')+part('const menuitem_t menu_sweep_points[] = {','\n#ifdef H4_GRID_MENU')+part('static const menuitem_t *menu_next_item(', 'static const menuitem_t *current_menu_item(')
 points_main=r'''
@@ -257,6 +288,10 @@ int main(void){
   menu_points_acb(m->data,&b);assert(b.icon==BUTTON_ICON_GROUP_CHECKED);
  }
  assert(m==menu_back&&menu_next_item(m)==NULL&&!manual_calls);
+ settings_session=true; menu_points_acb(1,NULL);assert(breeze_sweep_read(config._reserved).points==101);
+ sweep_points=201;menu_points_sel_acb(0,&b);assert(b.p1.u==101);
+ menu_points_acb(1,&b);assert(b.icon==BUTTON_ICON_GROUP_CHECKED);
+ settings_session=false;
  profi_active=true;menu_points_sel_acb(0,NULL);assert(opened==menu_sweep_points);
  assert(opened->data==KM_POINTS&&opened->reference==menu_keyboard_acb);
  menu_keyboard_acb(opened->data,NULL);assert(manual_calls==1);
@@ -272,5 +307,5 @@ with tempfile.TemporaryDirectory(prefix='h4-band-layout-') as tmp:
     subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-const-variable','-no-pie','-fsanitize=address,undefined','-g','-I',str(root),str(source),str(root/'bands.c'),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
     source.write_text(points_head+preset_defs+points_code+points_main)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-no-pie','-fsanitize=address,undefined','-g',str(source),'-o',str(binary)],check=True)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-no-pie','-fsanitize=address,undefined','-g','-I',str(root),str(source),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

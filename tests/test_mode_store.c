@@ -17,6 +17,8 @@ int main(void) {
   *h4_mode_view_for(H4_MODE_MULTI)=*v;
   *profi=*r;profi->range.start=profi->range.stop=433000000;
   h4_store_pack(&a,1,bands,H4_MODE_SWR);assert(h4_store_valid(&a,&limits));
+  assert(a.profile[H4_MODE_SWR].range.bandwidth==0&&a.profile[H4_MODE_SWR].range.power==H4_PROFILE_POWER_AUTO);
+  r->bandwidth=511;r->power=3;h4_store_pack(&b,2,bands,H4_MODE_SWR);assert(h4_store_same(&a,&b));
   profi->range.start=12345678;h4_store_pack(&b,2,bands,H4_MODE_SWR);assert(h4_store_same(&a,&b));
   // Navigation and temporary SWR marker positions are not persistent setup changes.
   v->mk[0].frequency=7000000;v->mk[0].index=0;

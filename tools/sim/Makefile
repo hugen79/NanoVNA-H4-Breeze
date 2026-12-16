@@ -54,6 +54,7 @@ test: $(BUILD)/test_bot $(BUILD)/test_response $(BUILD)/test_bands headless $(BU
 	python3 $(ROOT)/tests/test_theme_menu_host.py
 	python3 $(ROOT)/tests/test_theme_render_host.py
 	python3 $(ROOT)/tests/test_cal_flash_host.py
+	python3 $(ROOT)/tests/test_cal_picker_host.py
 	python3 $(ROOT)/tests/test_cable_adaptive_sd_host.py
 	python3 $(ROOT)/tests/test_breeze_csd_host.py
 	python3 $(ROOT)/tests/test_breeze_usb_host.py

@@ -209,6 +209,35 @@ static uint8_t menu_current_level = 0;
 #define H4_DEBUG_SCREENSHOT 1
 static H4_UI_CCM_ZERO bool grid_menu_visible;
 static H4_UI_CCM_ZERO bool profi_active, settings_session;
+// Runtime provenance only: SD names never enter profiles or calibration files.
+static H4_UI_CCM_ZERO char cal_source_name[FF_LFN_BUF+1];
+void ui_calibration_source_clear(void) { cal_source_name[0]=0; }
+#include "breeze_sweep_settings.h"
+static H4_UI_CCM_ZERO uint16_t breeze_cal_saved_points;
+static void breeze_apply_global_enhanced(void) {
+  cal_status=(cal_status&~CALSTAT_ENHANCED_RESPONSE)|
+    (breeze_sweep_read(config._reserved).enhanced?CALSTAT_ENHANCED_RESPONSE:0);
+}
+static void breeze_apply_global_sweep(void) {
+  breeze_sweep_settings g=breeze_sweep_read(config._reserved);
+  set_bandwidth(g.bandwidth);
+  set_power(g.power);
+  breeze_apply_global_enhanced();
+}
+// Change only the calibration acquisition grid; return to the mode's grid
+// after Done or Back. Coefficients retain their own calibration grid.
+static void breeze_cal_prepare(void) {
+  if (profi_active || breeze_cal_saved_points) return;
+  breeze_cal_saved_points=sweep_points;
+  breeze_apply_global_sweep();
+  set_sweep_points(breeze_sweep_read(config._reserved).points);
+}
+static void breeze_cal_restore(void) {
+  if (!breeze_cal_saved_points) return;
+  uint16_t points=breeze_cal_saved_points;
+  breeze_cal_saved_points=0;
+  set_sweep_points(points);
+}
 bool ui_native_calibration_mode(void) { return profi_active; }
 // Cache the visible menu, not a framebuffer. -1 means LCD content was lost.
 static H4_UI_CCM_INIT int menu_drawn_layout = -1;
@@ -906,12 +935,33 @@ static UI_FUNCTION_ADV_CALLBACK(menu_calop_acb) {
   }
   // TODO: Hack! reset button state
   last_button = 0;
+#ifdef H4_GRID_MENU
+  breeze_cal_prepare();
+#endif
   cal_collect(data);
+#ifdef H4_GRID_MENU
+  if (!profi_active) breeze_apply_global_enhanced();
+#endif
   selection = c_list[data].next;
 }
 
 static UI_FUNCTION_ADV_CALLBACK(menu_cal_enh_acb) {
   (void)data;
+#ifdef H4_GRID_MENU
+  if (!profi_active) {
+    breeze_sweep_settings g=breeze_sweep_read(config._reserved);
+    if (b) {
+      plot_printf(b->label,sizeof(b->label),"Enhanced Response\n%s",g.enhanced?"ON":"OFF");
+      return;
+    }
+    g.enhanced=!g.enhanced;
+    breeze_sweep_write(config._reserved,g);
+    breeze_apply_global_enhanced();
+    sweep_mode|=SWEEP_ONCE;
+    request_to_redraw(REDRAW_CAL_STATUS | REDRAW_PLOT);
+    return;
+  }
+#endif
   if (b) {
     b->icon = (cal_status&CALSTAT_ENHANCED_RESPONSE) ? BUTTON_ICON_CHECK : BUTTON_ICON_NOCHECK;
     return;
@@ -924,6 +974,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_cal_enh_acb) {
 extern const menuitem_t menu_save[];
 static UI_FUNCTION_CALLBACK(menu_caldone_cb) {
   cal_done();
+#ifdef H4_GRID_MENU
+  if (!profi_active) breeze_apply_global_enhanced();
+#endif
   menu_move_back(false);
   if (data == 0)
     menu_push_submenu(menu_save);
@@ -934,13 +987,26 @@ static UI_FUNCTION_CALLBACK(menu_cal_reset_cb) {
   // RESET
   cal_status&= CALSTAT_ENHANCED_RESPONSE; // leave ER state
   lastsaveid = NO_SAVE_SLOT;
+#ifdef H4_GRID_MENU
+  ui_calibration_source_clear();
+#endif
   //set_power(SI5351_CLK_DRIVE_STRENGTH_AUTO);
   request_to_redraw(REDRAW_CAL_STATUS);
 }
 
+extern const menuitem_t menu_recall[];
+#ifdef H4_GRID_MENU
+static void cal_pick_open(void);
+#endif
 static UI_FUNCTION_ADV_CALLBACK(menu_cal_range_acb) {
   (void)data;
   bool calibrated = cal_status & (CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_ED|CALSTAT_EX|CALSTAT_OPEN|CALSTAT_SHORT|CALSTAT_THRU);
+#ifdef H4_GRID_MENU
+  if (!profi_active) {
+    if (!b) { cal_pick_open(); return; }
+    if (!calibrated) { strcpy(b->label,"Calibration\nNot set"); return; }
+  }
+#endif
   if (!calibrated) return;
   if (b){
       b->bg = (cal_status&CALSTAT_INTERPOLATED) ? LCD_INTERP_CAL_COLOR : LCD_MENU_COLOR;
@@ -950,6 +1016,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_cal_range_acb) {
   // Reset range to calibration
   if (cal_status & CALSTAT_INTERPOLATED){
     reset_sweep_frequency();
+#ifdef H4_GRID_MENU
+    if (!profi_active) return; // the Breeze global output power is authoritative
+#endif
     set_power(cal_power);
   }
 }
@@ -1181,7 +1250,11 @@ const menuitem_t menu_bandwidth[];
 static UI_FUNCTION_ADV_CALLBACK(menu_bandwidth_sel_acb) {
   (void)data;
   if (b){
+#ifdef H4_GRID_MENU
+    b->p1.u = get_bandwidth_frequency(settings_session?breeze_sweep_read(config._reserved).bandwidth:config._bandwidth);
+#else
     b->p1.u = get_bandwidth_frequency(config._bandwidth);
+#endif
     return;
   }
   menu_push_submenu(menu_bandwidth);
@@ -1189,10 +1262,20 @@ static UI_FUNCTION_ADV_CALLBACK(menu_bandwidth_sel_acb) {
 
 static UI_FUNCTION_ADV_CALLBACK(menu_bandwidth_acb) {
   if (b){
-    b->icon = config._bandwidth == data ? BUTTON_ICON_GROUP_CHECKED : BUTTON_ICON_GROUP;
+    uint16_t bw=config._bandwidth;
+#ifdef H4_GRID_MENU
+    if (settings_session) bw=breeze_sweep_read(config._reserved).bandwidth;
+#endif
+    b->icon = bw == data ? BUTTON_ICON_GROUP_CHECKED : BUTTON_ICON_GROUP;
     b->p1.u = get_bandwidth_frequency(data);
     return;
   }
+#ifdef H4_GRID_MENU
+  if (settings_session) {
+    breeze_sweep_settings g=breeze_sweep_read(config._reserved);
+    g.bandwidth=data;breeze_sweep_write(config._reserved,g);
+  }
+#endif
   set_bandwidth(data);
 }
 
@@ -1285,7 +1368,11 @@ const menuitem_t menu_sweep_points[];
 static UI_FUNCTION_ADV_CALLBACK(menu_points_sel_acb) {
   (void)data;
   if (b){
+#ifdef H4_GRID_MENU
+    b->p1.u = settings_session?breeze_sweep_read(config._reserved).points:sweep_points;
+#else
     b->p1.u = sweep_points;
+#endif
     return;
   }
 #ifdef H4_GRID_MENU
@@ -1301,10 +1388,21 @@ static const uint16_t point_counts_set[POINTS_SET_COUNT] = POINTS_SET;
 static UI_FUNCTION_ADV_CALLBACK(menu_points_acb) {
   uint16_t p_count = point_counts_set[data];
   if (b){
-    b->icon = sweep_points == p_count ? BUTTON_ICON_GROUP_CHECKED : BUTTON_ICON_GROUP;
+    uint16_t points=sweep_points;
+#ifdef H4_GRID_MENU
+    if (settings_session) points=breeze_sweep_read(config._reserved).points;
+#endif
+    b->icon = points == p_count ? BUTTON_ICON_GROUP_CHECKED : BUTTON_ICON_GROUP;
     b->p1.u = p_count;
     return;
   }
+#ifdef H4_GRID_MENU
+  if (settings_session) {
+    breeze_sweep_settings g=breeze_sweep_read(config._reserved);
+    g.points=p_count;breeze_sweep_write(config._reserved,g);
+  }
+#endif
+  // An explicit choice also updates the current Breeze mode's point count.
   set_sweep_points(p_count);
 }
 
@@ -1312,6 +1410,15 @@ const menuitem_t menu_power[];
 static UI_FUNCTION_ADV_CALLBACK(menu_power_sel_acb) {
   (void)data;
   if (b){
+#ifdef H4_GRID_MENU
+    if (settings_session) {
+      uint8_t power=breeze_sweep_read(config._reserved).power;
+      if (power==SI5351_CLK_DRIVE_STRENGTH_AUTO)
+        plot_printf(b->label,sizeof(b->label),"Output power\nAuto");
+      else plot_printf(b->label,sizeof(b->label),"Output power\n%u m" S_AMPER,2+power*2);
+      return;
+    }
+#endif
     if (current_props._power != SI5351_CLK_DRIVE_STRENGTH_AUTO)
       plot_printf(b->label, sizeof(b->label), "POWER" R_LINK_COLOR "  %um" S_AMPER, 2+current_props._power*2);
     return;
@@ -1321,10 +1428,20 @@ static UI_FUNCTION_ADV_CALLBACK(menu_power_sel_acb) {
 
 static UI_FUNCTION_ADV_CALLBACK(menu_power_acb) {
   if (b){
-    b->icon = current_props._power == data ? BUTTON_ICON_GROUP_CHECKED : BUTTON_ICON_GROUP;
+    uint8_t power=current_props._power;
+#ifdef H4_GRID_MENU
+    if (settings_session) power=breeze_sweep_read(config._reserved).power;
+#endif
+    b->icon = power == data ? BUTTON_ICON_GROUP_CHECKED : BUTTON_ICON_GROUP;
     b->p1.u = 2+data*2;
     return;
   }
+#ifdef H4_GRID_MENU
+  if (settings_session) {
+    breeze_sweep_settings g=breeze_sweep_read(config._reserved);
+    g.power=data;breeze_sweep_write(config._reserved,g);
+  }
+#endif
   set_power(data);
 }
 
@@ -2017,6 +2134,9 @@ static FILE_SAVE_CALLBACK(save_cal) {
 
 static FILE_LOAD_CALLBACK(load_cal) {
   (void)format;
+#ifdef H4_GRID_MENU
+  uint16_t mode_points=sweep_points;
+#endif
   UINT size;
   uint32_t magic;
   char *src = (char*)&current_props + sizeof(magic);
@@ -2025,7 +2145,19 @@ static FILE_LOAD_CALLBACK(load_cal) {
   if (fno->fsize != sizeof(current_props) || f_read(f, &magic, sizeof(magic), &size) != FR_OK ||
       magic != PROPERTIES_MAGIC || f_read(f, src, total, &size) != FR_OK)
 	  return "Format err";
+#ifdef H4_GRID_MENU
+  // A legacy full-record SD recall must not override Breeze's global power
+  // or its independent profile point count. Keep the existing file format.
+  if (!profi_active) {
+    sweep_points=mode_points;
+    breeze_apply_global_sweep();
+    if (cal_power!=current_props._power) cal_status&=~CALSTAT_APPLY;
+  }
+#endif
   load_properties(NO_SAVE_SLOT);
+#ifdef H4_GRID_MENU
+  if (!profi_active) strcpy(cal_source_name,fno->fname);
+#endif
   return NULL;
 }
 
@@ -2153,6 +2285,12 @@ static void ui_save_file(char *name, uint8_t format) {
 //    time = chVTGetSystemTimeX() - time;
 //    shell_printf("Total time: %dms (write %d byte/sec)\r\n", time/10, total_size*10000/time);
   }
+#ifdef H4_GRID_MENU
+  // A successful SD save gives an unslotted calibration its file name.
+  // A saved internal slot retains its identity when exported to SD.
+  if (res==FR_OK && format==FMT_CAL_FILE && !profi_active && lastsaveid==NO_SAVE_SLOT)
+    strcpy(cal_source_name,fs_filename);
+#endif
   if (keyboard_temp == 1) toggle_sweep();
   ui_message_box("SD CARD SAVE", res == FR_OK ? fs_filename : "  Fail write  ", 2000);
   request_to_redraw(REDRAW_AREA|REDRAW_FREQUENCY);
@@ -2315,6 +2453,52 @@ const menuitem_t menu_recall[] = {
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
+#ifdef H4_GRID_MENU
+#include "breeze_calibration_picker.inc"
+static UI_FUNCTION_CALLBACK(cal_pick_action_cb) {
+  if(data<CAL_PICK_PAGE) {
+    if(data<cal_pick.count) {
+      if(cal_pick_load(cal_pick.row[data].name)) menu_move_back(false);
+      else {ui_message_box("Calibration", "Invalid / unreadable file", 1500);menu_invalidate_display();}
+    }
+    return;
+  }
+  if(data==CAL_PICK_PAGE && cal_pick.page) --cal_pick.page;
+  else if(data==CAL_PICK_PAGE+1 && cal_pick.more) ++cal_pick.page;
+  else return;
+  cal_pick_scan();
+  if(!cal_pick.count && cal_pick.page) {cal_pick.page=0;cal_pick_scan();}
+}
+static UI_FUNCTION_ADV_CALLBACK(cal_pick_slot_acb) {
+  if(b) {menu_recall_acb(data,b);return;}
+  if(!load_calibration_only(data)) menu_move_back(false);
+}
+static const menuitem_t menu_load_calibration[]={
+  {MT_ADV_CALLBACK,0,"C0 / Empty",cal_pick_slot_acb},
+  {MT_ADV_CALLBACK,1,"C1 / Empty",cal_pick_slot_acb},
+  {MT_CALLBACK,0,"",cal_pick_action_cb},
+  {MT_CALLBACK,1,"",cal_pick_action_cb},
+  {MT_CALLBACK,2,"",cal_pick_action_cb},
+  {MT_CALLBACK,3,"",cal_pick_action_cb},
+  {MT_CALLBACK,0,"Back",menu_back_cb},
+  {MT_CALLBACK,CAL_PICK_PAGE,"Prev",cal_pick_action_cb},
+  {MT_CALLBACK,CAL_PICK_PAGE+1,"Next",cal_pick_action_cb},
+  {MT_NEXT,0,NULL,NULL}
+};
+static void cal_pick_open(void) {
+  cal_pick.page=0;cal_pick_scan();menu_push_submenu(menu_load_calibration);
+  selection=get_properties(0)?0:get_properties(1)?1:cal_pick.count?2:6;
+}
+static bool cal_pick_disabled(const menuitem_t *m) {
+  if(m && m->reference==(const void *)cal_pick_slot_acb) return !get_properties(m->data);
+  if(m && m->reference==(const void *)cal_pick_action_cb) {
+    unsigned i=m->data;
+    return i<CAL_PICK_PAGE?i>=cal_pick.count:i==CAL_PICK_PAGE?!cal_pick.page:!cal_pick.more;
+  }
+  return false;
+}
+#endif
+
 const menuitem_t menu_power[] = {
   { MT_ADV_CALLBACK, SI5351_CLK_DRIVE_STRENGTH_AUTO, "AUTO",  menu_power_acb },
   { MT_ADV_CALLBACK, SI5351_CLK_DRIVE_STRENGTH_2MA, "%u m" S_AMPER, menu_power_acb },
@@ -2326,28 +2510,29 @@ const menuitem_t menu_power[] = {
 
 #ifdef H4_GRID_MENU
 static const menuitem_t menu_grid_sweep[] = {
-  { MT_ADV_CALLBACK, 0, "SWEEP POINTS\n " R_LINK_COLOR "%u", menu_points_sel_acb },
-  { MT_ADV_CALLBACK, 0, "IF BANDWIDTH\n " R_LINK_COLOR "%u" S_Hz, menu_bandwidth_sel_acb },
-  { MT_ADV_CALLBACK, 0, "POWER  AUTO", menu_power_sel_acb },
+  { MT_ADV_CALLBACK, 0, "Sweep Points\n%u", menu_points_sel_acb },
+  { MT_ADV_CALLBACK, 0, "Bandwidth\n%u " S_Hz, menu_bandwidth_sel_acb },
+  { MT_ADV_CALLBACK, 0, "Output Power", menu_power_sel_acb },
+  { MT_ADV_CALLBACK, 0, "Enhanced Response", menu_cal_enh_acb },
   { MT_NEXT, 0, NULL, menu_back }
 };
 #endif
 
 const menuitem_t menu_cal[] = {
   { MT_SUBMENU,      0, "CALIBRATE",     menu_calop },
-#ifdef H4_GRID_MENU
-  { MT_SUBMENU,      0, "Sweep",        menu_grid_sweep },
-#else
+#ifndef H4_GRID_MENU
   { MT_ADV_CALLBACK, 0, "POWER  AUTO",   menu_power_sel_acb },
 #endif
   { MT_SUBMENU,      0, "SAVE",          menu_save },
 #ifdef H4_GRID_MENU
-  { MT_SUBMENU,      0, "RECALL",        menu_recall },
-#endif
+  { MT_CALLBACK,     0, "RESET",         menu_cal_reset_cb },
+  { MT_ADV_CALLBACK, 0, "Calibration",   menu_cal_range_acb },
+#else
   { MT_ADV_CALLBACK, 0, "RANGE",         menu_cal_range_acb },
   { MT_CALLBACK,     0, "RESET",         menu_cal_reset_cb },
   { MT_ADV_CALLBACK, 0, "APPLY",         menu_cal_apply_acb },
   { MT_ADV_CALLBACK, 0, "ENHANCED\nRESPONSE", menu_cal_enh_acb},
+#endif
 #ifdef __VNA_Z_RENORMALIZATION__
   { MT_ADV_CALLBACK, KM_CAL_LOAD_R, "STANDARD\nLOAD R " R_LINK_COLOR "%bF" S_OHM, menu_keyboard_acb},
 #endif
@@ -2829,14 +3014,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_apply_acb) {
   mode_disk_save(true); // Only a valid explicit Apply persists the profiles.
   if (!tune_band_return()) ui_mode_normal();
 }
-static UI_FUNCTION_ADV_CALLBACK(menu_band_reload_acb) {
-  (void)data;
-  if (b) {
-    plot_printf(b->label,sizeof(b->label),"Reload bands\n%s",band_source==BAND_SD?"microSD":band_source==BAND_INVALID?"Invalid - defaults":"Built-in");
-    return;
-  }
-  band_reload(); h4_modes_forget_bands(); band_sync_plot(); band_applied=false; band_input_error=false;
-}
+// End band editor callbacks. Bands are loaded at startup, not by a menu item.
 static const menuitem_t menu_band_range[]={
   {MT_ADV_CALLBACK,0,"Bands",menu_band_select_acb},
   {MT_ADV_CALLBACK,KM_BAND_EXPANSION,"Expansion",menu_keyboard_acb},
@@ -3125,9 +3303,6 @@ const menuitem_t menu_device1[] = {
   { MT_CALLBACK, MENU_CONFIG_LOAD,       "LOAD\nCONFIG.INI",               menu_config_cb },
 #endif
 #endif
-#ifdef H4_GRID_MENU
-  { MT_ADV_CALLBACK, 0, "Reload bands", menu_band_reload_acb },
-#endif
 #ifndef H4_GRID_MENU
   { MT_SUBMENU, 0,                       "CLEAR CONFIG",                   menu_clear },
 #endif
@@ -3200,6 +3375,7 @@ const menuitem_t menu_config[] = {
   { MT_SUBMENU, 0, "Firmware update", menu_dfu },
 #endif
 #ifdef H4_GRID_MENU
+  { MT_SUBMENU, 0, "Sweep", menu_grid_sweep },
   { MT_CALLBACK, 0, "Theme", menu_theme_open_cb },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
@@ -3248,12 +3424,14 @@ static uint8_t mode_cal_slot(void) {
 static h4_mode_range mode_current_range(h4_mode_id id) {
   h4_mode_range r; h4_mode_defaults(&r);
   r.range=(h4_range_t){get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP)};
-  r.points=sweep_points; r.bandwidth=config._bandwidth; r.vf=velocity_factor;
+  r.points=sweep_points; r.vf=velocity_factor;
+  if (id==H4_MODE_PROFI) r.bandwidth=config._bandwidth;
   r.expansion=h4_mode_default_expansion(id); r.show_bands=id==H4_MODE_PROFI?true:band_visibility.applied; r.manual=true;
   r.valid=mode_valid_range(id,r.range);
-  r.power=current_props._power; r.cal_slot=mode_cal_slot();
+  if (id==H4_MODE_PROFI) r.power=current_props._power;
+  r.cal_slot=mode_cal_slot();
   r.cal_options=((cal_status&CALSTAT_APPLY) && r.cal_slot!=H4_PROFILE_NO_CAL?H4_PROFILE_CAL_APPLY:0)|
-                ((cal_status&CALSTAT_ENHANCED_RESPONSE)?H4_PROFILE_CAL_ENH:0);
+                ((id==H4_MODE_PROFI && (cal_status&CALSTAT_ENHANCED_RESPONSE))?H4_PROFILE_CAL_ENH:0);
   r.step=var_freq; r.delay[0]=electrical_delayS11; r.delay[1]=electrical_delayS21;
   r.delay_step=current_props._var_delay; r.offset=s21_offset;
   r.portz=current_props._portz; r.load_r=current_props._cal_load_r; r.measure_r=config._measure_r;
@@ -3304,7 +3482,8 @@ static h4_mode_range mode_target_range(h4_mode_id id) {
   h4_mode_range *saved=h4_mode_range_for(id);
   if (saved && saved->valid && mode_valid_range(id,saved->range)) return *saved;
   h4_mode_range r; h4_mode_defaults(&r);
-  r.points=POINTS_COUNT_DEFAULT; r.bandwidth=BANDWIDTH_1000;
+  r.points=id==H4_MODE_PROFI?POINTS_COUNT_DEFAULT:breeze_sweep_read(config._reserved).points;
+  r.bandwidth=BANDWIDTH_1000;
   r.expansion=h4_mode_default_expansion(id);
   r.range=(h4_range_t){14000000u,14350000u};
   h4_mode_group g=h4_mode_group_for(id);
@@ -3320,7 +3499,7 @@ static h4_mode_range mode_target_range(h4_mode_id id) {
     }
   } else if (g==H4_GROUP_CABLE) {
     r.range=(h4_range_t){100000u,100000000u};
-    if (id==H4_MODE_CABLE || id==H4_MODE_CABLE_LOSS) {r.vf=66; r.points=401; r.show_bands=false;}
+    if (id==H4_MODE_CABLE || id==H4_MODE_CABLE_LOSS) {r.vf=66; r.show_bands=false;}
   }
   r.valid=true;
   return r;
@@ -3328,6 +3507,7 @@ static h4_mode_range mode_target_range(h4_mode_id id) {
 // Select a shared calibration without recalling that slot's sweep/trace settings.
 // A missing, unsaved or incompatible calibration never leaks across modes.
 static void mode_restore_cal(const h4_mode_range *r) {
+  ui_calibration_source_clear();
   const properties_t *p=r->cal_slot<SAVEAREA_MAX?get_properties(r->cal_slot):NULL;
   cal_status=(r->cal_options&H4_PROFILE_CAL_ENH)?CALSTAT_ENHANCED_RESPONSE:0;
   lastsaveid=NO_SAVE_SLOT;
@@ -3495,6 +3675,11 @@ static bool mode_available(h4_mode_id id) {
 static bool mode_apply(h4_mode_id id) {
   if (!mode_available(id) && id!=H4_MODE_PROFI) return false;
   h4_mode_range r=mode_target_range(id);
+  if (id!=H4_MODE_PROFI) {
+    breeze_sweep_settings g=breeze_sweep_read(config._reserved);
+    r.bandwidth=g.bandwidth;r.power=g.power;
+    r.cal_options=(r.cal_options&~H4_PROFILE_CAL_ENH)|(g.enhanced?H4_PROFILE_CAL_ENH:0);
+  }
   if (r.cal_slot>=SAVEAREA_MAX) r.cal_slot=H4_PROFILE_NO_CAL;
   mode_restore_cal(&r);
   mode_restore_options(&r);
@@ -3505,6 +3690,7 @@ static bool mode_apply(h4_mode_id id) {
   band_last=r.range; band_last_mask=r.mask; band_last_expansion=(id==H4_MODE_CABLE || id==H4_MODE_CABLE_LOSS)?0:r.expansion;
   band_last_manual=r.manual; band_applied=id!=H4_MODE_PROFI;
   band_visibility.applied=band_visibility.draft=r.show_bands;
+  if (id!=H4_MODE_PROFI) {r.bandwidth=0;r.power=H4_PROFILE_POWER_AUTO;r.cal_options&=~H4_PROFILE_CAL_ENH;}
   *h4_mode_range_for(id)=r;
   if (id==H4_MODE_SWR || id==H4_MODE_MULTI) {
     h4_swr_settings[0]=r.swr_scale; h4_swr_settings[1]=r.swr_limit;
@@ -3565,6 +3751,7 @@ static UI_FUNCTION_CALLBACK(menu_profi_back_cb) {
   mode_active=H4_MODE_NONE;
   breeze_show_launcher();
   if (mode_available(mode_last_breeze)) mode_apply(mode_last_breeze);
+  else breeze_apply_global_sweep();
   menu_invalidate_display();
 }
 // UI-only limits in tenths. A zero ceiling selects automatic scaling.
@@ -3573,6 +3760,15 @@ static const uint8_t tune_limits[]={20,25,30,15};
 _Static_assert(sizeof(tune_scales)==H4_SWR_SCALE_COUNT && sizeof(tune_limits)==H4_SWR_LIMIT_COUNT, "SWR profile indices");
 #define tune_scale h4_swr_settings[0]
 #define tune_limit h4_swr_settings[1]
+// Profile point count is independent of Setup's calibration point count.
+static UI_FUNCTION_ADV_CALLBACK(profile_points_acb) {
+  (void)data;
+  if (b) {plot_printf(b->label,sizeof(b->label),"Sweep Points\n%u",(unsigned)sweep_points);return;}
+  unsigned i=0;
+  while (i<POINTS_SET_COUNT && point_counts_set[i]<=sweep_points) ++i;
+  set_sweep_points(point_counts_set[i==POINTS_SET_COUNT?0:i]);
+  h4_mode_range_for(mode_active)->points=sweep_points;
+}
 static UI_FUNCTION_ADV_CALLBACK(tune_setting) {
   uint8_t *idx=data?&tune_limit:&tune_scale;
   if (!b) {
@@ -3592,6 +3788,7 @@ static const menuitem_t menu_swr[]={
   {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
   {MT_ADV_CALLBACK,0,"SWR scale",tune_setting},
   {MT_ADV_CALLBACK,1,"SWR limit",tune_setting},
+  {MT_ADV_CALLBACK,0,"Sweep Points",profile_points_acb},
   {MT_CALLBACK,0,"Plot",menu_swr_plot_cb},
   {MT_CALLBACK,0,"Back",menu_back_cb},
   {MT_SUBMENU,0,"Calibration",menu_cal},
@@ -3599,7 +3796,6 @@ static const menuitem_t menu_swr[]={
 };
 static const menuitem_t menu_mode_actions[]={
   {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
-  {MT_SUBMENU,0,"Sweep",menu_grid_sweep},
   {MT_SUBMENU,0,"Markers",menu_marker},
   {MT_SUBMENU,0,"Display",menu_display},
   {MT_SUBMENU,0,"Calibration",menu_cal},
@@ -3662,6 +3858,7 @@ static const menuitem_t menu_response[]={
   {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
   {MT_ADV_CALLBACK,0,"Graph",response_graph_acb},
   {MT_ADV_CALLBACK,0,"Filter analysis",response_analysis_acb},
+  {MT_ADV_CALLBACK,0,"Sweep Points",profile_points_acb},
   {MT_CALLBACK,0,"Plot",response_plot_cb},
   {MT_CALLBACK,0,"Back",menu_back_cb},
   {MT_SUBMENU,0,"Calibration",menu_cal},
@@ -3710,7 +3907,6 @@ static UI_FUNCTION_ADV_CALLBACK(cable_measure_acb) {
   strcpy(b->label,"Measure cable\nOPEN / SHORT");
 }
 static const menuitem_t menu_mode_cable_actions[]={
-  {MT_SUBMENU,0,"Frequency range",menu_cable_range},
   {MT_ADV_CALLBACK,0,"Measure",cable_selector_acb},
   {MT_ADV_CALLBACK,0,"Velocity factor",cable_value_acb},
   {MT_ADV_CALLBACK,0,"Measure cable",cable_measure_acb},
@@ -3761,6 +3957,7 @@ static const menuitem_t menu_mode_loss_actions[]={
   {MT_SUBMENU,0,"Frequency range",menu_cable_range},
   {MT_ADV_CALLBACK,0,"Method",loss_method_acb},
   {MT_ADV_CALLBACK,0,"Cable length",loss_length_menu_acb},
+  {MT_ADV_CALLBACK,0,"Sweep Points",profile_points_acb},
   {MT_ADV_CALLBACK,0,"Plot",loss_plot_acb},
   {MT_CALLBACK,0,"Back",cable_back_cb},
   {MT_SUBMENU,0,"Calibration",menu_cal},
@@ -3773,7 +3970,6 @@ static const menuitem_t menu_mode_tdr_actions[]={
   {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
   {MT_ADV_CALLBACK,KM_VELOCITY_FACTOR,"Velocity factor\n%d%%%%",menu_keyboard_acb},
   {MT_SUBMENU,0,"Transform",menu_transform},
-  {MT_SUBMENU,0,"Sweep",menu_grid_sweep},
   {MT_SUBMENU,0,"Markers",menu_marker},
   {MT_SUBMENU,0,"Calibration",menu_cal},
   {MT_CALLBACK,0,"Plot",menu_grid_exit_cb},
@@ -3972,6 +4168,10 @@ const menuitem_t *menu_stack[MENU_STACK_DEPTH_MAX] = {
 static const menuitem_t *menu_next_item(const menuitem_t *m){
   if (m == NULL) return NULL;
   m++; // Next item
+#ifdef H4_GRID_MENU
+  // Breeze skips Done in RAM; the chained Back takes its place.
+  if (!profi_active && m==&menu_calop[6]) ++m;
+#endif
   return m->type == MT_NEXT ? (menuitem_t *)m->reference : m;
 }
 
@@ -4018,6 +4218,9 @@ static void ensure_selection(void) {
 static void menu_move_back(bool leave_ui) {
   if (menu_current_level == 0)
     return;
+#ifdef H4_GRID_MENU
+  if (!profi_active && menu_stack[menu_current_level]==menu_calop) breeze_cal_restore();
+#endif
   menu_current_level--;
 #ifdef H4_GRID_MENU
   if (settings_session && menu_current_level==0) {
@@ -4065,7 +4268,7 @@ static void menu_invoke(int item) {
   const menuitem_t *menu = current_menu_item(item);
   if (menu == NULL) return;
 #ifdef H4_GRID_MENU
-  if (!profi_active && loss_menu_disabled(menu)) return;
+  if (!profi_active && (cal_pick_disabled(menu) || loss_menu_disabled(menu))) return;
 #endif
   switch (menu->type) {
   case MT_CALLBACK:
@@ -4171,6 +4374,11 @@ static H4_UI_CCM_INIT breeze_theme_t breeze_theme = BREEZE_THEME_DEFAULT;
 
 static bool menu_is_grid(void) {
   return menu_current_level==0 && menu_stack[0]==menu_top;
+}
+
+// Only the Measurements launcher hides calibration; all other screens retain it.
+static bool breeze_header_cal_visible(void) {
+  return ui_mode!=UI_MENU || !menu_is_grid();
 }
 
 // Shared service screens retain their geometry and bitmap fonts.
@@ -4363,7 +4571,7 @@ static bool breeze_browser_label(int x,int y,int w,int h,const char *text,pixel_
 #define BREEZE_STATUS_ORANGE (breeze_theme.cal_pwr)
 #define BREEZE_STATUS_RED (breeze_theme.cal_off)
 #define BREEZE_BAT_RED (breeze_theme.battery_low)
-enum { BREEZE_CAL_OFF, BREEZE_CAL_OK, BREEZE_CAL_INT, BREEZE_CAL_PWR };
+enum { BREEZE_CAL_OFF, BREEZE_CAL_OK, BREEZE_CAL_INT, BREEZE_CAL_PWR, BREEZE_CAL_HIDDEN };
 // Full SOLT (including isolation) is required in every Breeze measurement mode.
 static bool breeze_cal_complete(void) {
   unsigned required=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER;
@@ -4387,14 +4595,17 @@ static H4_UI_CCM_ZERO uint8_t cable_sd_header;
 static H4_UI_CCM_ZERO uint8_t breeze_header_cal;
 static H4_UI_CCM_ZERO int16_t breeze_header_battery;
 static void breeze_header_status(bool force) {
-  unsigned state=breeze_cal_state();
+  unsigned state=breeze_header_cal_visible()?breeze_cal_state():BREEZE_CAL_HIDDEN;
 #ifdef BREEZE_ADAPTIVE_SD
   if(ui_mode==UI_CABLE && cable_sd_header)
     state=cable_sd_header==2?BREEZE_CAL_INT:BREEZE_CAL_OFF;
 #endif
   pixel_t saved_bg=background_color;
   bool changed=force || breeze_header_cal!=state;
-  if (changed) {
+  if (changed && state==BREEZE_CAL_HIDDEN) {
+    grid_fill(337,4,70,23,BREEZE_HEADER_BG);
+    breeze_header_cal=state;
+  } else if (changed) {
     static const char *const labels[]={"CAL OFF","CAL OK","CAL INT","CAL PWR"};
     pixel_t color=state==BREEZE_CAL_OFF?BREEZE_STATUS_RED:
                   state==BREEZE_CAL_OK?BREEZE_STATUS_GREEN:
@@ -4527,11 +4738,21 @@ static bool sub_is_band_range(void) {
 }
 static sub_rect_t sub_rect(int index, int count) {
   const menuitem_t *menu=menu_stack[menu_current_level];
-  if (menu==menu_mode_cable_actions || menu==menu_mode_loss_actions) {
+  if (menu==menu_load_calibration) {
+    if(index<6) return (sub_rect_t){6+235*(index%2),37+70*(index/2),233,65};
+    return (sub_rect_t){index==6?6:241+118*(index-7),247,index==6?233:115,65};
+  }
+  if (menu==menu_mode_cable_actions) {
+    if (index<3) return (sub_rect_t){6,37+70*index,468,65};
+    return (sub_rect_t){6+235*(index-3),247,233,65};
+  }
+  if (menu==menu_swr || menu==menu_response || menu==menu_mode_loss_actions) {
     if (!index) return (sub_rect_t){6,37,468,65};
     if (index<3) return (sub_rect_t){6+235*(index-1),107,233,65};
-    if (index==3) return (sub_rect_t){6,177,468,65};
-    return (sub_rect_t){6+235*(index-4),247,233,65};
+    // Quarter-width profile selector, remaining width for Plot.
+    if (index==3) return (sub_rect_t){6,177,116,65};
+    if (index==4) return (sub_rect_t){127,177,347,65};
+    return (sub_rect_t){6+235*(index-5),247,233,65};
   }
   if (menu==menu_mode_cable || menu==menu_loss_length) {
     if (index<3) return (sub_rect_t){6,37+70*index,468,65};
@@ -4548,27 +4769,31 @@ static sub_rect_t sub_rect(int index, int count) {
     if (index==6) return (sub_rect_t){7,216,466,42};
     return (sub_rect_t){7+235*(index-7),263,231,52};
   }
-  // H4 Settings gained an eleventh tile. Keep Back at lower left and
-  // Theme at lower right rather than leaving a third of that row empty.
-  if (menu==menu_config && count==11 && index>=9)
-    return (sub_rect_t){index==10?7:242,249,231,61};
+  // Settings has Sweep, Theme and Back on the last row; Back stays left.
+  if (menu==menu_config && count==12 && index>=9)
+    return (sub_rect_t){7+157*(index==11?0:index-8),249,152,61};
   // Sweep option lists share the Breeze full-screen grid.
   // Keep the real Back item at bottom left; empty cells are not selectable.
-  if (menu==menu_grid_sweep || menu==menu_sweep_points + 1 ||
-      menu==menu_bandwidth || menu==menu_power) {
+  if (menu==menu_grid_sweep) {
+    if (index<4) return (sub_rect_t){6+235*(index%2),37+105*(index/2),233,100};
+    return (sub_rect_t){6,247,233,65};
+  }
+  if (menu==menu_sweep_points + 1 || menu==menu_bandwidth || menu==menu_power) {
     if (index==count-1) return (sub_rect_t){7,254,231,61};
     return (sub_rect_t){7+235*(index%2),42+70*(index/2),231,65};
   }
-  // In Calibration keep the last row's Back on the left even with Load R.
-  if (menu==menu_cal && count%2==0 && index>=count-2)
-    index=count-2+(index==count-2);
+  // Calibration status replaces Recall; Back always stays bottom left.
+  if (menu==menu_cal) {
+    if (index==count-1) return (sub_rect_t){6,247,233,65};
+    if (count==6) {
+      if (index==4) return (sub_rect_t){6,177,468,65};
+      return (sub_rect_t){6+235*(index%2),37+70*(index/2),233,65};
+    }
+    return (sub_rect_t){6+235*(index%2),37+105*(index/2),233,100};
+  }
   if (menu==menu_reset_settings || menu==menu_reset_cal ||
       menu==menu_reset_profiles || menu==menu_reset_factory)
     return (sub_rect_t){7+index*235,254,231,61};
-  if (menu_stack[menu_current_level]==menu_swr || menu_stack[menu_current_level]==menu_response) {
-    if (index==0 || index==3) return (sub_rect_t){6,index?177:37,468,64};
-    return (sub_rect_t){6+235*(index==2 || index==5),index<3?106:247,233,67};
-  }
   if (sub_is_band_range()) {
     if (index==0) return (sub_rect_t){7,42,466,82};
     if (index<=2) return (sub_rect_t){7+(index-1)*235,129,231,55};
@@ -4605,7 +4830,7 @@ static const char *sub_title(void) {
     {menu_measure,"Measurement"}, {menu_sdcard,"Files"},
     {menu_grid_sweep,"Sweep"}, {menu_config,"Settings"}, {menu_theme,"Theme"},
     {menu_calop,"SOLT calibration"}, {menu_save,"Save calibration"},
-    {menu_recall,"Recall calibration"}, {menu_power,"Output power"},
+    {menu_load_calibration,"Load calibration"}, {menu_recall,"Recall calibration"}, {menu_power,"Output power"},
     {menu_trace,"Traces"}, {menu_formatS11,"S11 format"},
     {menu_formatS21,"S21 format"}, {menu_format2,"S11 format - more"},
     {menu_format3,"S11 format - more"}, {menu_format4,"S21 format - more"},
@@ -4775,6 +5000,19 @@ static void sub_sweep_label(char *label, int size, int width) {
   plot_printf(label,size,"Bands / range\n%u - %u Hz",(unsigned)start,(unsigned)stop);
 }
 
+// Keep the full SD name in runtime state; abbreviate only the displayed title.
+// A suffix can include the point count on the first line and both frequencies.
+static void sub_cal_file_label(char *label, unsigned size, int width, const char *name, const char *suffix) {
+  const char *end=strchr(suffix,'\n');
+  int title_width=width-(end?aa_line_width(&aa_font_13,(const unsigned char *)suffix,(const unsigned char *)end):0);
+  unsigned n=strlen(name), rest=strlen(suffix);
+  if(n+rest>=size || aa_width(&aa_font_13,name)>title_width) {
+    while(n && (n+3+rest>=size || aa_line_width(&aa_font_13,(const unsigned char *)name,(const unsigned char *)name+n)+aa_width(&aa_font_13,"...")>title_width)) --n;
+    if(n+3+rest>=size) { plot_printf(label,size,"%s",suffix); return; }
+    memcpy(label,name,n);memcpy(label+n,"...",3);memcpy(label+n+3,suffix,rest+1);
+  } else plot_printf(label,size,"%s%s",name,suffix);
+}
+
 static void sub_draw(uint32_t mask) {
   int count=current_menu_get_count();
   if (count<=0) return;
@@ -4782,7 +5020,7 @@ static void sub_draw(uint32_t mask) {
   for (int i=0; i<count && m; ++i, m=menu_next_item(m)) {
     if (!(mask & menu_selection_mask(i))) continue;
     sub_rect_t r=sub_rect(i,count);
-    bool disabled=loss_menu_disabled(m) || (m==&menu_response[2] && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3);
+    bool disabled=cal_pick_disabled(m) || loss_menu_disabled(m) || (m==&menu_response[2] && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3);
     bool focused=i==selection && !disabled;
     button_t b={0};
     b.fg=LCD_MENU_TEXT_COLOR;
@@ -4804,7 +5042,7 @@ static void sub_draw(uint32_t mask) {
               (m->reference==(const void *)menu_band_page_cb && m->data==0) ||
               (m==&menu_theme[7]);
     bool custom=b.bg!=LCD_MENU_COLOR && b.bg!=LCD_MENU_ACTIVE_COLOR;
-    bool arrow=b.icon<0 && m->type==MT_SUBMENU && m!=&menu_swr[5] && m!=&menu_response[5] && m!=&menu_mode_cable_actions[0] && m!=&menu_mode_cable_actions[5] && m!=&menu_mode_loss_actions[0] && m!=&menu_mode_loss_actions[5];
+    bool arrow=b.icon<0 && m->type==MT_SUBMENU && m!=&menu_swr[6] && m!=&menu_response[6] && m!=&menu_mode_cable_actions[4] && m!=&menu_mode_loss_actions[0] && m!=&menu_mode_loss_actions[6];
     // Calibration callbacks return native palette indices, not raw pixels.
     // Translate the interpolation stripe without changing the callback/Profi.
     pixel_t stripe=custom?breeze_tile_stripe(b.bg):0;
@@ -4826,19 +5064,15 @@ static void sub_draw(uint32_t mask) {
       if (plain && aa_width(&aa_font_22,pretty)>right-left)
         sub_pretty_label(pretty,sizeof(pretty),text,plain,false);
     }
-    // Dedicated modes: show the applied sweep, not the selected band names.
+    // Setup Calibration is a plain centered caption. Show the applied sweep, not selected band names.
     // Use the full display/cache label buffer to fit two exact Hz values.
-    if (m==&menu_swr[5] || m==&menu_response[5]) {
-      if (lastsaveid<SAVEAREA_MAX) plot_printf(pretty,sizeof(pretty),"Calibration\nC%u",(unsigned)lastsaveid);
-      else strcpy(pretty,"Calibration\nC*");
-    }
     if (m==&menu_swr[0] || m==&menu_response[0]) {
       sub_sweep_label(pretty,sizeof(pretty),right-left);
     }
-    if (m==&menu_mode_cable_actions[0] || m==&menu_mode_loss_actions[0])
+    if (m==&menu_mode_loss_actions[0])
       plot_printf(pretty,sizeof(pretty),"Frequency range\n%q" S_Hz " - %q" S_Hz,get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP));
-    if (m==&menu_response[1] || m==&menu_response[2] || m==&menu_mode_cable_actions[1] ||
-        m==&menu_mode_cable_actions[2] || m==&menu_mode_cable_actions[3] ||
+    if (m==&menu_response[1] || m==&menu_response[2] || m->reference==(const void *)profile_points_acb ||
+        m==&menu_mode_cable_actions[0] || m==&menu_mode_cable_actions[1] || m==&menu_mode_cable_actions[2] ||
         m==&menu_cable_range[0] || m==&menu_cable_range[1] || menu_stack[menu_current_level]==menu_mode_cable || menu_stack[menu_current_level]==menu_loss_length ||
         (menu_stack[menu_current_level]==menu_mode_loss_actions && m!=&menu_mode_loss_actions[0]))
       plot_printf(pretty,sizeof(pretty),"%s",text);
@@ -4850,22 +5084,41 @@ static void sub_draw(uint32_t mask) {
     // Calibration range is a three-line status tile. Format into the
     // larger display buffer, so the end frequency cannot be truncated by
     // the legacy 32-byte callback label. C0..C1 on H4 match the plot slot IDs;
-    // C* is unslotted calibration (RAM or a calibration loaded from SD).
-    if (m->reference==(const void *)menu_cal_range_acb && strchr(text,'\n')) {
+    // Show the actual calibration source, including the SD filename.
+    if (m->reference==(const void *)menu_cal_range_acb && !strncmp(text,"CAL:",4)) {
       if (lastsaveid<SAVEAREA_MAX)
         plot_printf(pretty,sizeof(pretty),"C%u: %up\nStart %.6F" S_Hz "\nStop %.6F" S_Hz,
                     (unsigned)lastsaveid,(unsigned)cal_sweep_points,
                     (float)cal_frequency0,(float)cal_frequency1);
-      else
-        plot_printf(pretty,sizeof(pretty),"C*: %up\nStart %.6F" S_Hz "\nStop %.6F" S_Hz,
-                    (unsigned)cal_sweep_points,(float)cal_frequency0,(float)cal_frequency1);
+      else {
+        char suffix[48];
+        plot_printf(suffix,sizeof suffix,": %up\nStart %q" S_Hz "\nStop %q" S_Hz,
+                    (unsigned)cal_sweep_points,cal_frequency0,cal_frequency1);
+        sub_cal_file_label(pretty,sizeof pretty,right-left,cal_source_name[0]?cal_source_name:"RAM",suffix);
+      }
     } else if ((m->reference==(const void *)menu_save_acb ||
-                m->reference==(const void *)menu_recall_acb) && strchr(text,'\n')) {
+                m->reference==(const void *)menu_recall_acb || m->reference==(const void *)cal_pick_slot_acb) && strchr(text,'\n')) {
       // Identify occupied slots, while leaving empty slots unchanged.
       const properties_t *prop=get_properties(m->data);
       if (prop)
         plot_printf(pretty,sizeof(pretty),"C%u\n%.6F" S_Hz "\n%.6F" S_Hz,
                     (unsigned)m->data,(float)prop->_cal_frequency0,(float)prop->_cal_frequency1);
+    }
+    if (m->reference==(const void *)cal_pick_action_cb && m->data<CAL_PICK_PAGE) {
+      unsigned j=m->data;
+      if(j>=cal_pick.count) {
+        const char *msg=j==0?(cal_pick.error?"microSD unavailable":"No calibration files"):"";
+        if(menu_tile_changed(i,0,msg)) {
+          grid_fill(r.x,r.y,r.w,r.h,GRID_BG);
+          if(*msg) grid_text(r.x+r.w/2,r.y+r.h/2,msg,&aa_font_13,r.w-16,GRID_SECONDARY,GRID_BG);
+        }
+        continue;
+      }
+      // Full filename is kept for loading; abbreviate only the displayed title
+      // if necessary, preserving both exact frequency lines.
+      char bounds[40];
+      plot_printf(bounds,sizeof bounds,"\n%q" S_Hz "\n%q" S_Hz,cal_pick.row[j].start,cal_pick.row[j].stop);
+      sub_cal_file_label(pretty,sizeof pretty,right-left,cal_pick.row[j].name,bounds);
     }
     // Compare the final rendered label (including calibration overrides),
     // focus, icon, arrow and actual palette color. No LCD writes on a match.
@@ -4893,7 +5146,7 @@ static void sub_draw(uint32_t mask) {
     else {
       // Cable setup values are normal theme text, not a success indication.
       // Only explanatory connection hints / launcher descriptions are secondary.
-      pixel_t value_fg=(m==&menu_mode_cable_actions[3] || m==&menu_mode_loss_actions[3] || menu_stack[menu_current_level]==menu_mode_cable)?GRID_SECONDARY:fg;
+      pixel_t value_fg=(m==&menu_mode_cable_actions[2] || m==&menu_mode_loss_actions[4] || menu_stack[menu_current_level]==menu_mode_cable)?GRID_SECONDARY:fg;
       sub_label(r,pretty,left,right,bg,fg,value_fg);
     }
   }
@@ -4917,6 +5170,7 @@ static void menu_draw(uint32_t mask) {
              menu_stack[menu_current_level]==menu_cable_range?107:
              menu_stack[menu_current_level]==menu_mode_loss_actions?108:
              menu_stack[menu_current_level]==menu_loss_length?109:
+             menu_stack[menu_current_level]==menu_load_calibration?110:
              menu_stack[menu_current_level]==menu_config && current_menu_get_count()==11?104:current_menu_get_count();
   const char *title=grid?"Measurements":sub_title();
   bool full=!grid_menu_visible || menu_drawn_layout<0;
@@ -4975,6 +5229,7 @@ static void erase_menu_buttons(void) {
 
 #ifdef H4_GRID_MENU
 static void breeze_show_launcher(void) {
+  breeze_cal_restore();
   theme_menu_cancel();
   plot_cache_set_native(false);
   settings_session=false;
@@ -5019,7 +5274,7 @@ static void ui_menu_lever(uint16_t status) {
         if (status & EVT_UP) selection = (selection < 0 || selection >= count-1) ? 0 : selection+1;
         else if (status & EVT_DOWN) selection = selection <= 0 ? count-1 : selection-1;
         else break;
-      } while ((menu_is_grid() && !launcher_available(selection)) || loss_menu_disabled(current_menu_item(selection)) ||
+      } while ((menu_is_grid() && !launcher_available(selection)) || cal_pick_disabled(current_menu_item(selection)) || loss_menu_disabled(current_menu_item(selection)) ||
                (selection==2 && menu_stack[menu_current_level]==menu_response &&
                 mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3));
       if (!(status & (EVT_UP|EVT_DOWN))) break;
@@ -5055,7 +5310,7 @@ static void ui_menu_touch(int touch_x, int touch_y) {
 #ifdef H4_GRID_MENU
   if (!profi_active) {
     int i = menu_is_grid() ? grid_hit_test(touch_x,touch_y) : sub_hit_test(touch_x,touch_y,current_menu_get_count());
-    if (i >= 0 && (!menu_is_grid() || launcher_available(i)) && !loss_menu_disabled(current_menu_item(i)) &&
+    if (i >= 0 && (!menu_is_grid() || launcher_available(i)) && !cal_pick_disabled(current_menu_item(i)) && !loss_menu_disabled(current_menu_item(i)) &&
         !(i==2 && menu_stack[menu_current_level]==menu_response &&
           mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3)) {
       int old = selection;
@@ -6554,6 +6809,7 @@ void ui_init() {
   mode_active=H4_MODE_PROFI;
   mode_save();
   mode_active=H4_MODE_NONE;
+  breeze_apply_global_sweep();
   mode_disk_load();
   breeze_show_launcher();
 #endif

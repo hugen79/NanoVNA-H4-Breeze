@@ -2,6 +2,43 @@
 
 ## 0.8.0 development
 
+- 0056e: center the single-line Calibration caption in graphical mode setup;
+  hide only CAL on the Measurements launcher, keep the battery indicator.
+  Breeze SOLT skips Done in RAM in the shared menu; Back takes its place. Preserve
+  native Profi SOLT controls, calibration callbacks and point restoration.
+
+- 0056d: show the active SD calibration filename (or C0/C1, RAM) in the
+  Calibration status tile, preserving point count and frequency lines.
+  Runtime-only source name in CCM, cleared when coefficients are replaced;
+  no file format or profile persistence changes.
+
+- 0056c: replace Breeze Recall with Load calibration, fixed C0/C1 and
+  four SD .cal files per page. Back / Prev / Next; show file name and exact
+  calibration frequencies. Read only headers while listing; verify the
+  original checksum before loading coefficients into their existing buffer.
+  Preserve mode and global settings; native Profi browser remains unchanged.
+  The 184-byte page cache lives in CCM. Older files with a stale checksum
+  must be recreated; no migration or change to the .cal format.
+
+- 0056b: put Enhanced Response in global Settings > Sweep (default OFF,
+  CONFIG bit 22 enables it). Four equal tiles, Back at bottom left. Breeze
+  calibration status opens existing Recall; remove separate Recall, Apply and
+  Enhanced Response tiles, retain Save, Reset and Standard Load R. Native
+  Profi keeps independent controls; no file/record size or Flash map change.
+
+- 0056a: add a quarter-width Sweep Points tile on the left of Plot in the
+  five graphical measurement setups. Cycle 51/101/201/301/401 in place;
+  only the active mode's measurement points change. Calibration continues
+  to use global Settings > Sweep. Cable Analysis has a separate layout
+  without Frequency range; retain the existing adaptive search and fallback.
+
+- 0056: move Sweep to Settings, remove the manual Reload bands tile. Global
+  Breeze points for calibration, IF bandwidth and output power use the three
+  reserved CONFIG bytes; only measurement points remain in mode profiles.
+  Restore the mode point count on leaving SOLT, preserve native Profi settings
+  and the existing minimum calibration averaging. Fix 9-bit bandwidth restore.
+  No changes to calibration file formats, C0/C1 or the Flash map.
+
 - 0055c: repeat adaptive Cable Analysis searches, update changed fields and
   dynamic footer without full-screen redraw, preserve Details/focus and handle
   cancelled searches. Cable Loss still determines length once per entry.

@@ -9,6 +9,23 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 ![](doc/NanoVNA-H-2.jpg)
 
 
+## Breeze 0.8.0 development — global Sweep and calibration (0056–0056d)
+
+- Settings > Sweep: global calibration point count, bandwidth, output
+  power and Enhanced Response (default OFF); measurement profiles retain their own point count. Save Config
+  persists global settings. Native Profi settings remain independent.
+- The five graphical measurement setups have a direct Sweep Points tile
+  (51/101/201/301/401), left of Plot, for the current profile only. Cable
+  Analysis has a separate menu without Frequency range; its adaptive search
+  uses the two SD calibrations. Without those files, the existing fallback
+  still uses the stored sweep range.
+- Manual Reload bands removed; bands load at startup. Existing calibration
+  layout and C0/C1 unchanged. The Calibration status tile opens Load calibration:
+  C0/C1 stay at the top, four root-directory .cal files per page show filename
+  and calibration start/stop frequencies. The current calibration tile shows
+  C0/C1, the active SD filename, or RAM. Back / Prev / Next. The separate
+  Apply and Recall buttons are removed in Breeze; Profi stays unchanged. See [profile storage](doc/Breeze-mode-storage.md).
+
 ## Breeze 0.8.0 development — Flash layout (0054l)
 
 - Two internal calibration slots C0/C1, 401 points unchanged. Firmware limit

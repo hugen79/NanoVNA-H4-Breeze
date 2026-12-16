@@ -20,6 +20,14 @@ applicable. Native Profi VF and other profile fields remain unchanged; the
 `cables.ini` without writing it, stores only the numeric VF on Measure/Back,
 and does not store the cable name. See [Cable Analysis](Breeze-0.8.0-cable-analysis.md).
 
+Since 0056a, the Sweep Points tile beside Plot cycles the existing five
+presets in Frequency Response, Antenna SWR, Antenna Analysis, Multi Band SWR
+and Cable Loss. It affects only the active measurement profile, and is saved
+through the normal Apply/Plot path. Global calibration points are unchanged.
+Cable Analysis uses a separate setup without a Frequency range tile; the
+legacy fallback retains the previously stored range if SD calibration files
+are absent.
+
 ## Use
 
 - Measurements always opens on boot. A valid `profiles.bin` on microSD is
@@ -27,7 +35,7 @@ and does not store the cable name. See [Cable Analysis](Breeze-0.8.0-cable-analy
   original CONFIG, C0/Recall and RTC boot state, with a RAM snapshot when
   switching interfaces. It is never stored in the Breeze profile record.
 - Antenna SWR and Multi Band SWR retain independent range, band mask, points,
-  IF bandwidth, output power, sweep pause, traces, markers, corrections,
+  sweep pause, traces, markers, corrections,
   smoothing, velocity factor, SWR scale/limit and calibration-slot references.
   The unfinished modes retain their independent RAM profiles but are disabled.
 - Mode transitions, leaving setup/plot, and USB preparation capture the live
@@ -52,7 +60,31 @@ and does not store the cable name. See [Cable Analysis](Breeze-0.8.0-cable-analy
   to a slot and correction options, never coefficients. Save a newly measured
   calibration into C0-C1 before switching modes; unsaved coefficients cannot
   be retained across modes. Incompatible or missing calibration is not applied.
-- Global Settings and the original CONFIG/RTC persistence remain unchanged.
+- Since 0056, **Settings > Sweep** holds global Breeze calibration points,
+  IF bandwidth, output power and Enhanced Response. Save Config persists these in the three
+  previously reserved CONFIG bytes (defaults: 401 points, 1 kHz, Auto, OFF).
+  Enhanced Response is global, not restored from the mode profile or SD
+  calibration header. Since 0056c the calibration status tile opens Load
+  calibration: fixed C0/C1 plus four root-directory SD .cal files per page.
+  Each file shows its name and calibration start/stop frequencies. The current
+  calibration tile shows C0/C1, the active SD filename, or RAM; the filename
+  is runtime-only and not retained by mode profiles. The
+  original checksum is verified when selecting a file. Loading changes only
+  the calibration header and coefficients, preserves the active mode and
+  global settings, and returns to Calibration. Old files with stale checksum
+  are rejected without migration. Done/Load retains normal automatic correction.
+  A new mode starts with global points; each existing mode restores its own
+  measurement points. Explicitly choosing points in Settings also changes
+  the active mode's measurement points; the normal Apply/Plot path persists
+  that profile. SOLT temporarily uses the global grid, then restores mode
+  points on Done/Back. Native minimum calibration averaging is retained.
+  SD calibration recall does not override the global power or mode points.
+  The legacy file format and the native Profi SD browser are unchanged.
+  Bandwidth, power and the former Enhanced Response bit in the 1720-byte v2 profile remain reserved for
+  layout compatibility and are ignored/canonicalized in Breeze; no migration.
+  Profi keeps independent native RAM/CONFIG/RTC behavior. Bands load at startup;
+  the manual Reload bands tile is removed.
+- The original CONFIG/RTC persistence of native settings remains unchanged.
   `Settings > Expert settings > Reset` offers four confirmed operations:
   Reset HW CONFIG (CONFIG only), Clear calibration (all C0-C1 records),
   Reset profiles (both Breeze A/B pages and `profiles.bin` on the mounted SD),

@@ -32,8 +32,10 @@ head=r'''
 #define __USE_BACKUP__ 1
 #define NO_SAVE_SLOT 65535
 #define SWEEP_POINTS_MAX 401
+#define SWEEP_POINTS_MIN 21
 #define POINTS_COUNT_DEFAULT 401
 #define BANDWIDTH_1000 7
+#include "breeze_sweep_settings.h"
 #define TRACE_INVALID -1
 #define TD_CENTER_SPAN 64
 #define SWEEP_ENABLE 1
@@ -74,7 +76,7 @@ static int menu_current_level;
 static const menuitem_t *menu_now=menu_top;
 static void menu_set_submenu(const menuitem_t *m){menu_now=m;}
 static void menu_push_submenu(const menuitem_t *m){menu_now=m;++menu_current_level;}
-typedef struct {unsigned _bandwidth;uint16_t _vna_mode;float _measure_r;uint8_t _lever_mode,_brightness;} config_t;
+typedef struct {unsigned _bandwidth;uint16_t _vna_mode;float _measure_r;uint8_t _lever_mode,_brightness,_reserved[3];} config_t;
 static config_t config={._bandwidth=79,._measure_r=50};
 typedef struct {
  uint32_t _cal_frequency0,_cal_frequency1,_var_freq;
@@ -97,6 +99,8 @@ static const properties_t *get_properties(uint32_t id){return id<SAVEAREA_MAX&&s
 #define electrical_delayS21 current_props._electrical_delay[1]
 #define s21_offset current_props._s21_offset
 static uint16_t lastsaveid=NO_SAVE_SLOT;
+static char cal_source_name[33];
+static void ui_calibration_source_clear(void){cal_source_name[0]=0;}
 static freq_t start=100000,stop=900000000;
 static uint16_t sweep_points=401,props_mode;
 static uint8_t velocity_factor=66,sweep_mode=SWEEP_ENABLE,smooth_factor;
@@ -148,6 +152,7 @@ enums=part(h,'enum trace_type {','// Mask for define rectangular plot')
 head+=enums+'\nstatic const struct {float scale_unit,refpos;} trace_info_list[30]={[TRC_LOGMAG]={10,7},[TRC_SWR]={0.25,0},[TRC_PHASE]={90,4},[TRC_LINEAR]={0.125,0},[TRC_SMITH]={1,0},[TRC_R]={100,0},[TRC_X]={100,4},[TRC_Z]={100,0},[TRC_ZPHASE]={90,4},[TRC_Ls]={1e-8,4},[TRC_Cs]={1e-8,4},[TRC_Q]={10,0}};\n'
 # Real RTC global-only update; native update is mocked to verify its call order.
 native=(root/'main.c').read_text()
+head+=part(s,'static H4_UI_CCM_ZERO uint16_t breeze_cal_saved_points;', 'bool ui_native_calibration_mode(void)')
 head+=part(native,'// backup_0 bitfield','void update_backup_data(void)')
 head+=part(native,'void update_backup_global_data(uint16_t measurement_mask)', '\n#endif')
 # Exclude menu definitions (the test provides stand-ins), but compile the actual callbacks.
@@ -217,15 +222,34 @@ static void flash_program_half_word_buffer(uint16_t *dst,uint16_t *src,uint16_t 
 storage=part(s,'// Flash profiles are written only by explicit Apply or Plot','// The native root')
 # Test actual graph-button and Apply callbacks; the LCD is not emulated.
 setup_callbacks=r'''
-typedef struct {char label[32];union {float f;} p1;} button_t;
+typedef struct {char label[32];union {float f;} p1;int icon,bg;} button_t;
 #define UI_FUNCTION_ADV_CALLBACK(n) void n(uint16_t data,button_t *b)
-#define plot_printf snprintf
+#include <stdarg.h>
+static int host_plot_printf(char *dst,size_t size,const char *fmt,...){va_list ap;va_start(ap,fmt);int n=vsnprintf(dst,size,fmt,ap);va_end(ap);return n;}
+#define plot_printf host_plot_printf
 // Compile the actual shared menu callbacks; only drawing/native launch are stubbed.
 #undef UI_FUNCTION_CALLBACK
 #define UI_FUNCTION_CALLBACK(n) void n(uint16_t data)
 static unsigned response_open_calls;
 static void response_open(void){++response_open_calls;}
 '''+part(s,'static unsigned response_graph(void)', 'static const menuitem_t menu_response[]={')
+setup_callbacks+=r'''
+#define H4_GRID_MENU 1
+#define REDRAW_CAL_STATUS 16
+#define BUTTON_ICON_CHECK 1
+#define BUTTON_ICON_NOCHECK 0
+#define LCD_INTERP_CAL_COLOR 17
+#define LCD_MENU_COLOR 18
+#define CALSTAT_OPEN (1<<1)
+#define CALSTAT_SHORT (1<<2)
+#define CALSTAT_THRU (1<<3)
+#define S_Hz "Hz"
+static unsigned reset_sweeps;
+static void reset_sweep_frequency(void){++reset_sweeps;}
+const menuitem_t menu_recall[]={19};
+static const menuitem_t menu_load_calibration[]={20};
+static void cal_pick_open(void){menu_push_submenu(menu_load_calibration);}
+'''+part(s,'static UI_FUNCTION_ADV_CALLBACK(menu_cal_enh_acb)', 'extern const menuitem_t menu_save[];')+part(s,'extern const menuitem_t menu_recall[];', 'static UI_FUNCTION_ADV_CALLBACK(menu_cal_apply_acb)')
 setup_callbacks+=r'''
 enum {KM_CABLE_LEN,KM_CABLE_VF};
 #define S_METRE "m"
@@ -235,9 +259,13 @@ static unsigned keypad_last, pending_calls;
 static void menu_keyboard_acb(uint16_t data,button_t *b){assert(!b);keypad_last=data;}
 static void cable_open(void){++pending_calls;}
 '''+part(s,'static void input_cable_vf(', '\n#endif')+part(s,'static UI_FUNCTION_ADV_CALLBACK(cable_selector_acb)', 'static UI_FUNCTION_ADV_CALLBACK(cable_range_acb)')+part(s,'static UI_FUNCTION_ADV_CALLBACK(cable_measure_acb)', 'static const menuitem_t menu_mode_cable_actions[]=')
+setup_callbacks+=r'''
+#define POINTS_SET_COUNT 5
+static const uint16_t point_counts_set[]={51,101,201,301,401};
+'''+part(s,'static UI_FUNCTION_ADV_CALLBACK(profile_points_acb)', 'static UI_FUNCTION_ADV_CALLBACK(tune_setting)')
 setup_menu=part(s,'static const menuitem_t menu_response[]={','\n};')
-assert setup_menu.count('{MT_')==7
-items=('menu_band_open_cb','response_graph_acb','response_analysis_acb','response_plot_cb','menu_back_cb','menu_cal')
+assert setup_menu.count('{MT_')==8
+items=('menu_band_open_cb','response_graph_acb','response_analysis_acb','profile_points_acb','response_plot_cb','menu_back_cb','menu_cal')
 assert [setup_menu.index(x) for x in items]==sorted(setup_menu.index(x) for x in items)
 assert 'menu_mode_analysis' not in s
 assert 'menu_antenna_analysis' not in s
@@ -277,7 +305,7 @@ static void profiles_check(void){
  assert(saved._bandwidth==255&&config._bandwidth==7);
  bk.brightness=85;assert(rtc[0]==bk.v&&rtc[1]==100000&&rtc[2]==900000000&&rtc[3]==50);
  assert(rtc[4]==((1u<<VNA_MODE_SEARCH)|(1u<<VNA_MODE_AUTO_NAME)));
- set_sweep_range(7000000,7200000);band_applied=false;set_sweep_points(101);set_bandwidth(19);set_power(1);
+ set_sweep_range(7000000,7200000);band_applied=false;set_sweep_points(101);breeze_sweep_write(config._reserved,(breeze_sweep_settings){401,19,1,1});breeze_apply_global_sweep();
  trace[0].scale=0.5;set_marker_index(0,23);h4_swr_settings[0]=4;h4_swr_settings[1]=3;
  electrical_delayS11=1e-9f;s21_offset=2.0f;current_props._portz=75;
  config._vna_mode=(1u<<VNA_MODE_AUTO_NAME)|(1u<<VNA_MODE_SMOOTH);set_smooth_factor(3);
@@ -285,14 +313,18 @@ static void profiles_check(void){
  sweep_mode=SWEEP_ONCE; // SWR paused, multi defaults to running
  menu_mode_open_cb(H4_MODE_MULTI);
  assert(mode_active==H4_MODE_MULTI&&start==14000000&&stop==14350000&&sweep_points==401);
- assert(config._bandwidth==7&&current_props._power==255&&!(cal_status&CALSTAT_APPLY)&&lastsaveid==NO_SAVE_SLOT);
+ assert(config._bandwidth==19&&current_props._power==1&&!(cal_status&CALSTAT_APPLY)&&lastsaveid==NO_SAVE_SLOT);
  assert(cal_data[0][0][0]==0&&h4_swr_settings[0]==0&&h4_swr_settings[1]==0&&electrical_delayS11==0&&s21_offset==0);
  assert(current_props._portz==50&&smooth_factor==0&&(sweep_mode&SWEEP_ENABLE)&&VNA_MODE(VNA_MODE_AUTO_NAME));
- set_sweep_range(14000000,14350000);set_power(2);set_bandwidth(79);set_sweep_points(201);h4_swr_settings[1]=1;
+ set_sweep_range(14000000,14350000);breeze_sweep_write(config._reserved,(breeze_sweep_settings){401,79,2,1});breeze_apply_global_sweep();set_sweep_points(201);h4_swr_settings[1]=1;
  save_cal(1,14000000,14350000,2,2.25f);attach_cal(1);
  menu_mode_open_cb(H4_MODE_SWR);
- assert(start==7000000&&stop==7200000&&sweep_points==101&&config._bandwidth==19&&current_props._power==1);
- assert(lastsaveid==0&&(cal_status&CALSTAT_APPLY)&&cal_data[0][0][0]==1.25f);
+ assert(start==7000000&&stop==7200000&&sweep_points==101&&config._bandwidth==79&&current_props._power==2);
+ assert(lastsaveid==0&&!(cal_status&CALSTAT_APPLY)&&cal_data[0][0][0]==1.25f);
+ // Calibration uses global 401 points and restores the profile's 101.
+ breeze_cal_prepare();assert(sweep_points==401&&config._bandwidth==79&&current_props._power==2);
+ breeze_cal_prepare();breeze_cal_restore();assert(sweep_points==101);
+ breeze_cal_restore();assert(sweep_points==101);
  assert(trace[0].scale==0.5&&markers[0].index==23&&h4_swr_settings[0]==4&&h4_swr_settings[1]==3);
  assert(electrical_delayS11==1e-9f&&s21_offset==2.0f&&current_props._portz==75&&smooth_factor==3&&!(sweep_mode&SWEEP_ENABLE));
  menu_profi_open_cb(0);assert(profi_active&&mode_active==H4_MODE_PROFI&&start==100000&&stop==900000000&&sweep_points==201&&current_props._power==3);
@@ -303,14 +335,24 @@ static void profiles_check(void){
  assert(trace[3].enabled&&trace[3].type==TRC_PHASE&&trace[3].channel==1);
  set_sweep_frequency(ST_CW,433000000);set_power(0);set_bandwidth(7);electrical_delayS11=2e-9f;
  trace[2].type=TRC_SMITH;trace[2].scale=2;trace[2].enabled=1;
- menu_profi_back_cb(0);assert(rtc_writes==1);assert(!profi_active&&mode_active==H4_MODE_SWR&&start==7000000&&current_props._power==1&&cal_data[0][0][0]==1.25f);
+ menu_profi_back_cb(0);assert(rtc_writes==1);assert(!profi_active&&mode_active==H4_MODE_SWR&&start==7000000&&current_props._power==2&&cal_data[0][0][0]==1.25f);
  menu_profi_open_cb(0);assert(start==433000000&&stop==433000000&&(props_mode&TD_CENTER_SPAN)&&current_props._power==0&&trace[2].enabled&&trace[2].scale==2&&electrical_delayS11==2e-9f);
  menu_profi_back_cb(0);menu_mode_open_cb(H4_MODE_MULTI);
  assert(start==14000000&&sweep_points==201&&config._bandwidth==79&&current_props._power==2&&lastsaveid==1&&cal_data[0][0][0]==2.25f&&h4_swr_settings[1]==1);
+ // Enhanced Response is global, not restored from the mode's old option.
+ assert(cal_status&CALSTAT_ENHANCED_RESPONSE);
+ breeze_sweep_settings g=breeze_sweep_read(config._reserved);g.enhanced=0;
+ breeze_sweep_write(config._reserved,g);breeze_apply_global_sweep();
+ assert(!(cal_status&CALSTAT_ENHANCED_RESPONSE));
+ h4_mode_range_for(H4_MODE_SWR)->cal_options|=H4_PROFILE_CAL_ENH;
+ menu_mode_open_cb(H4_MODE_SWR);assert(!(cal_status&CALSTAT_ENHANCED_RESPONSE));
+ menu_mode_open_cb(H4_MODE_MULTI);assert(!(cal_status&CALSTAT_ENHANCED_RESPONSE));
+ g.enhanced=1;breeze_sweep_write(config._reserved,g);breeze_apply_global_sweep();
+ assert(cal_status&CALSTAT_ENHANCED_RESPONSE);
  // Unsaved RAM changes are not mistaken for slot data and cannot leak.
- cal_data[0][0][0]=9.0f;
+ cal_data[0][0][0]=9.0f;strcpy(cal_source_name,"HF.CAL");
  menu_mode_open_cb(H4_MODE_SWR);menu_mode_open_cb(H4_MODE_MULTI);
- assert(lastsaveid==NO_SAVE_SLOT&&!(cal_status&CALSTAT_APPLY)&&cal_data[0][0][0]==0);
+ assert(lastsaveid==NO_SAVE_SLOT&&!(cal_status&CALSTAT_APPLY)&&cal_data[0][0][0]==0&&!cal_source_name[0]);
  // A shared slot can be updated externally: incompatible new calibration is not applied.
  menu_mode_open_cb(H4_MODE_SWR);menu_mode_open_cb(H4_MODE_MULTI);
  save_cal(0,3500000,3800000,1,5.0f);menu_mode_open_cb(H4_MODE_SWR);
@@ -400,17 +442,25 @@ static void response_profile_check(void){
  // its own filter selector; native analysis always remains disabled.
  menu_mode_open_cb(H4_MODE_RESPONSE);
  assert(mode_active==H4_MODE_RESPONSE && menu_now==menu_response && current_props._measure==MEASURE_NONE);
+ {uint16_t oldpoints=sweep_points;uint8_t oldglobal[3];memcpy(oldglobal,config._reserved,3);
+  uint16_t other=h4_mode_range_for(H4_MODE_SWR)->points;button_t label={0};
+  set_sweep_points(401);const unsigned expected[]={51,101,201,301,401};
+  for(unsigned i=0;i<5;++i){profile_points_acb(0,NULL);assert(sweep_points==expected[i]&&h4_mode_range_for(H4_MODE_RESPONSE)->points==expected[i]);
+   profile_points_acb(0,&label);char text[32];snprintf(text,sizeof(text),"Sweep Points\n%u",expected[i]);assert(!strcmp(label.label,text));}
+  assert(!memcmp(oldglobal,config._reserved,3)&&h4_mode_range_for(H4_MODE_SWR)->points==other);
+  set_sweep_points(oldpoints);h4_mode_range_for(H4_MODE_RESPONSE)->points=oldpoints;
+ }
  assert(trace[0].type==TRC_LOGMAG && trace[0].channel==1 && trace[1].type==TRC_SWR && trace[1].channel==0);
  set_trace_type(1,TRC_PHASE,1);set_trace_enable(1,true);
  h4_mode_view_for(H4_MODE_RESPONSE)->measure=BR_ANALYSIS_BSF;
  band_visibility.applied=false;
- set_sweep_points(301);set_bandwidth(11);set_power(3);
+ set_sweep_points(301);breeze_sweep_write(config._reserved,(breeze_sweep_settings){401,11,3,1});breeze_apply_global_sweep();
  set_sweep_range(10000000,30000000);mode_disk_save(true);
  assert(sd_exists && h4_store_valid(&sd_file.record,&mode_disk_limits));
  assert(sd_file.record.profile[H4_MODE_RESPONSE].view.measure==BR_ANALYSIS_BSF);
  assert(sd_file.record.profile[H4_MODE_RESPONSE].range.points==301);
- assert(sd_file.record.profile[H4_MODE_RESPONSE].range.bandwidth==11);
- assert(sd_file.record.profile[H4_MODE_RESPONSE].range.power==3);
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].range.bandwidth==0);
+ assert(sd_file.record.profile[H4_MODE_RESPONSE].range.power==H4_PROFILE_POWER_AUTO);
  // Apply scale policies while zoomed: write only the captured base profile.
  h4_mode_range *rr=h4_mode_range_for(H4_MODE_RESPONSE);
  rr->swr_scale=BR_SCALE_AUTO_BOTH;rr->swr_limit=BR_SCALE_AUTO_MIN;
@@ -471,7 +521,7 @@ static void antenna_profile_check(void){
  mode_save();mode_restore_view(H4_MODE_ANTENNA_ANALYSIS);
  assert(antenna_graph()==3 && !trace[1].enabled);
  antenna_set_graph(2);antenna_set_graph(3);assert(antenna_graph()==3);
- antenna_set_graph(2);set_sweep_range(7000000,7300000);set_sweep_points(201);set_bandwidth(19);set_power(2);
+ antenna_set_graph(2);set_sweep_range(7000000,7300000);set_sweep_points(201);breeze_sweep_write(config._reserved,(breeze_sweep_settings){401,19,2,1});breeze_apply_global_sweep();
  band_visibility.applied=false;
  h4_mode_range *r=h4_mode_range_for(H4_MODE_ANTENNA_ANALYSIS);r->swr_scale=3;r->swr_limit=2;
  response_plot_cb(0);assert(response_open_calls==1);assert(h4_store_valid(&sd_file.record,&mode_disk_limits));
@@ -485,7 +535,7 @@ static void antenna_profile_check(void){
  response_analysis_acb(0,&b);assert(!strcmp(b.label,"Filter analysis\nBSF"));
  response_analysis_acb(0,NULL);assert(h4_mode_view_for(H4_MODE_RESPONSE)->measure==BR_ANALYSIS_OFF);
  assert(antenna_analysis()==H4_ANT_ANALYSIS_RES);
- assert(sweep_points==301 && config._bandwidth==11 && current_props._power==3);
+ assert(sweep_points==301 && config._bandwidth==19 && current_props._power==2);
  menu_profi_open_cb(0);assert(profi_active && mode_active==H4_MODE_PROFI);
  set_sweep_points(101);set_bandwidth(7);set_power(0);menu_profi_back_cb(0);
  mode_active=H4_MODE_NONE;mode_disk_load();
@@ -546,6 +596,29 @@ int main(void){
  assert(h4_mode_range_for(H4_MODE_NONE)==NULL);
  for(unsigned i=0;i<H4_MODE_COUNT;++i) for(unsigned j=i+1;j<H4_MODE_COUNT;++j)
    assert(h4_mode_range_for(i)!=h4_mode_range_for(j)&&h4_mode_view_for(i)!=h4_mode_view_for(j));
+ // Test the production menu callbacks, including empty calibration and Profi isolation.
+ button_t b={0};
+ cal_status=0;profi_active=false;settings_session=true;
+ menu_cal_enh_acb(0,&b);assert(!strcmp(b.label,"Enhanced Response\nOFF"));
+ menu_cal_enh_acb(0,NULL);assert(breeze_sweep_read(config._reserved).enhanced&&(cal_status&CALSTAT_ENHANCED_RESPONSE));
+ menu_cal_enh_acb(0,&b);assert(!strcmp(b.label,"Enhanced Response\nON"));
+ menu_cal_enh_acb(0,NULL);assert(!breeze_sweep_read(config._reserved).enhanced&&!(cal_status&CALSTAT_ENHANCED_RESPONSE));
+ profi_active=true;menu_cal_enh_acb(0,NULL);assert((cal_status&CALSTAT_ENHANCED_RESPONSE)&&!breeze_sweep_read(config._reserved).enhanced);
+ profi_active=false;breeze_apply_global_enhanced();assert(!cal_status);
+ menu_cal_range_acb(0,&b);assert(!strcmp(b.label,"Calibration\nNot set"));
+ menu_cal_range_acb(0,NULL);assert(menu_now==menu_load_calibration&&!reset_sweeps);
+ cal_status=CALSTAT_ES|CALSTAT_INTERPOLATED;cal_sweep_points=401;cal_frequency0=50000;cal_frequency1=900000000;
+ menu_cal_range_acb(0,&b);assert(!strncmp(b.label,"CAL:",4)&&b.bg==LCD_INTERP_CAL_COLOR);
+ menu_cal_range_acb(0,NULL);assert(menu_now==menu_load_calibration&&!reset_sweeps);
+ profi_active=true;menu_cal_range_acb(0,NULL);assert(reset_sweeps==1);
+ profi_active=false;settings_session=false;menu_current_level=0;menu_now=menu_top;cal_status=0;
+ puts("Global Enhanced toggle / status Recall / native Profi isolation: PASS");
+ uint8_t bytes[3]={0};breeze_sweep_settings g=breeze_sweep_read(bytes);
+ assert(g.points==401&&g.bandwidth==7&&g.power==255&&!g.enhanced);
+ for(unsigned power=0;power<=4;++power){
+  breeze_sweep_write(bytes,(breeze_sweep_settings){301,511,power==4?255:power,0});
+  g=breeze_sweep_read(bytes);assert(g.points==301&&g.bandwidth==511&&g.power==(power==4?255:power)&&!g.enhanced);
+ }
  profiles_check();storage_check();hybrid_check();response_profile_check();antenna_profile_check();cable_profile_check();
  printf("Profiles: range=%zu B, view=%zu B, live plus Flash staging=%zu B\n",sizeof(h4_mode_range),sizeof(h4_mode_view),H4_MODE_COUNT*(sizeof(h4_mode_range)+sizeof(h4_mode_view))+sizeof(h4_store_record));
  return 0;

@@ -1967,6 +1967,12 @@ cal_collect(uint16_t type)
     [CAL_ISOLN]= {CALSTAT_ISOLN, ~(                      CALSTAT_APPLY), CAL_ISOLN, 1},
   };
   if (type >= ARRAY_COUNT(calibration_set)) return;
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+  // Collecting a standard changes the coefficients, so a saved source is no
+  // longer authoritative. Keep the native Profi slot behavior unchanged.
+  ui_calibration_source_clear();
+  if (!ui_native_calibration_mode()) lastsaveid=NO_SAVE_SLOT;
+#endif
 
   // reset old calibration if frequency range/points not some
   if (needInterpolate(frequency0, frequency1, sweep_points)){
@@ -1983,7 +1989,7 @@ cal_collect(uint16_t type)
   src = calibration_set[type].src;
 
   // Run sweep for collect data (use minimum BANDWIDTH_30, or bigger if set)
-  uint8_t bw = config._bandwidth;  // store current setting
+  uint16_t bw = config._bandwidth; // preserve the full 9-bit bandwidth value
   if (bw < BANDWIDTH_100)
     config._bandwidth = BANDWIDTH_100;
 
@@ -2057,6 +2063,9 @@ cal_done(void)
 
   cal_status|= CALSTAT_APPLY;
   lastsaveid = NO_SAVE_SLOT;
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+  ui_calibration_source_clear();
+#endif
   request_to_redraw(REDRAW_BACKUP | REDRAW_CAL_STATUS);
 }
 
@@ -2159,6 +2168,9 @@ VNA_SHELL_FUNCTION(cmd_cal)
       return;
     case 8:
       cal_status = 0;
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+      ui_calibration_source_clear();
+#endif
       return;
     default:
       break;

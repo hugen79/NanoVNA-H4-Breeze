@@ -17,6 +17,7 @@ enum { H4_LENGTH_NONE, H4_LENGTH_MANUAL, H4_LENGTH_AUTO };
 typedef struct {
   h4_range_t range;
   uint32_t mask;
+  // Bandwidth/power are native Profi RAM fields; ignored in Breeze records.
   uint16_t points, bandwidth, expansion; // Cable Analysis: expansion holds the VF fractional digit (0..9).
   uint8_t vf;
   uint8_t valid, manual;

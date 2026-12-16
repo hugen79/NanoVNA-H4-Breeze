@@ -22,7 +22,7 @@ header += part(h,'#define STORED_TRACES','void set_trace_type(')
 header += part(h,'#define CONFIG_MAGIC','extern uint16_t lastsaveid;')
 header += part(h,'typedef enum {\n  BREEZE_RESET_SETTINGS','\n#endif\n\n/*\n * ui.c')+'\n'
 header += '\nvoid set_backup_data32(uint16_t id,uint32_t data);\n'
-header += '\nvoid ui_native_config_for_save(config_t *saved);\nvoid load_default_properties(void);\n'
+header += '\nvoid ui_native_config_for_save(config_t *saved);\nvoid ui_calibration_source_clear(void);\nvoid load_default_properties(void);\n'
 header += '\n'.join(re.findall(r'^#define CALSTAT_.*$',h,re.M))+'\n'
 header += '#define FREQUENCY_MIN 1600u\n#define FREQUENCY_MAX 2000000000u\n'
 header += '#define TRUE 1\n#define FALSE 0\n#define NGRIDY 8\n#define POINTS_COUNT_DEFAULT SWEEP_POINTS_MAX\n#define MARKER_INVALID -1\n'
@@ -69,6 +69,7 @@ static bool fail_program,fail_erase;
 static uint32_t rtc[5];
 void set_backup_data32(uint16_t id,uint32_t data){assert(id<5);rtc[id]=data;}
 void ui_native_config_for_save(config_t *saved){saved->_bandwidth=79;}
+void ui_calibration_source_clear(void){}
 void flash_erase_pages(uint32_t addr,uint32_t size){
     assert(addr>=BREEZE_PROFILE_FLASH_ADDR && addr%FLASH_PAGESIZE==0);
     uint32_t n=(size+FLASH_PAGESIZE-1)/FLASH_PAGESIZE*FLASH_PAGESIZE;
@@ -145,7 +146,9 @@ int main(void){
         p->checksum=checksum(p,sizeof(*p)-sizeof(p->checksum))^0x42344633u;
         assert(!get_properties(i)); assert(caldata_recall(i)==1);
     }
-    config._brightness=77;config._bandwidth=19;assert(config_save()==0);
+    config._brightness=77;config._bandwidth=19;
+    config._reserved[0]=0x91;config._reserved[1]=0xff;config._reserved[2]=0xb3;
+    assert(config_save()==0);
     assert(config._bandwidth==19);
     assert(((const config_t *)(uintptr_t)SAVE_CONFIG_ADDR)->_bandwidth==79);
     for(unsigned i=0;i<SAVEAREA_MAX;i++){
@@ -221,6 +224,7 @@ int main(void){
     assert(caldata_save(UINT32_MAX)==-1 && !get_properties(UINT32_MAX));
     assert(n==writes && e==erases);
     memset(&config,0,sizeof(config));assert(config_recall()==0 && config._brightness==77 && config._bandwidth==79);
+    assert(config._reserved[0]==0x91&&config._reserved[1]==0xff&&config._reserved[2]==0xb3);
     clear_all_config_prop_data();
     for(unsigned i=0;i<FLASH_TOTAL_SIZE;i++)assert(flash[i]==(i<222*1024?0xa5:0xff));
     for(unsigned i=0;i<SAVEAREA_MAX;i++)assert(!get_properties(i));

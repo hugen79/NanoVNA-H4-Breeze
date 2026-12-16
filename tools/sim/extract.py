@@ -19,12 +19,16 @@ chunks = [part(ui, '#define H4_TILE_CACHE_MAX', '\n#endif\nstatic int8_t'),
 Path(sys.argv[1]).write_text('\n'.join(chunks))
 # Band Manager state machine and adaptive tile geometry, compiled unchanged.
 band = [part(ui, 'static H4_UI_CCM_ZERO h4_band_t band_sd', '// Use the original FatFs workspace'),
-        part(ui, 'static bool band_auto_range(void)', 'static UI_FUNCTION_ADV_CALLBACK(menu_band_reload_acb)'),
+        part(ui, 'static bool band_auto_range(void)', '// End band editor callbacks.'),
         part(ui, 'static const menuitem_t menu_band_range[]={', '\n#endif'),
         part(ui, 'static void input_band_range(', '\n#endif'),
-        part(ui, 'static UI_FUNCTION_ADV_CALLBACK(tune_setting)', 'static const menuitem_t menu_mode_actions[]='),
+        part((root / 'nanovna.h').read_text(), '// Optional sweep point (in UI menu)', 'extern float measured'),
+        part(ui, 'static const uint16_t point_counts_set[', 'static UI_FUNCTION_ADV_CALLBACK(menu_points_acb)'),
+        part(ui, 'static UI_FUNCTION_ADV_CALLBACK(profile_points_acb)', 'static const menuitem_t menu_mode_actions[]='),
         part(ui, 'static unsigned antenna_graph(void)', 'static unsigned mode_marker_index'),
         part(ui, 'static unsigned response_graph(void)', '// Keep Cable Analysis setup'),
+        part(ui, 'static UI_FUNCTION_ADV_CALLBACK(cable_selector_acb)', 'static UI_FUNCTION_CALLBACK(cable_back_cb)'),
+        part(ui, 'static UI_FUNCTION_ADV_CALLBACK(cable_measure_acb)', '// Cable Loss shares the existing keypads'),
         part(ui, '// Cable Loss shares the existing keypads', 'static const menuitem_t menu_mode_tdr_actions[]='),
         part(ui, 'static int get_lines_count(', 'static void ensure_selection'),
         part(ui, '#define SUB_X 7', 'static const char *sub_title'),
@@ -34,7 +38,8 @@ Path(sys.argv[1]).with_name('band_shared.inc').write_text('\n'.join(band))
 Path(sys.argv[1]).with_name('header_shared.inc').write_text(part(ui, '// Shared H4 status header:', '// End shared H4 status header.'))
 
 # Compile the actual launcher/native transitions with a small UI hardware stub.
-navigation = [part(ui, 'static UI_FUNCTION_CALLBACK(menu_settings_open_cb)', '// UI-only limits'),
+navigation = [part(ui, 'static const menuitem_t menu_calop[] = {', '\nconst menuitem_t menu_save[]'),
+              part(ui, 'static UI_FUNCTION_CALLBACK(menu_settings_open_cb)', '// UI-only limits'),
               part(ui, 'static const menuitem_t menu_profi_cal[]={', '\n#endif\n\nconst menuitem_t menu_top'),
               part(ui, 'const menuitem_t menu_top[] = {', '\n#ifdef H4_GRID_MENU\nstatic bool band_back_apply'),
               part(ui, 'static int current_menu_get_count(void) {', '\n/*\nstatic void\nmenu_move_top'),

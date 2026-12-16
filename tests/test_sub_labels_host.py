@@ -59,6 +59,14 @@ static void check(uint32_t a,uint32_t b,int width){
 }
 int main(void){
  const int w=214;
+ char cal_label[64];
+ const char *suffix=": 401p\nStart 50 kHz\nStop 900 MHz";
+ sub_cal_file_label(cal_label,sizeof cal_label,w,"CABHIGH.CAL",suffix);
+ assert(!strcmp(cal_label,"CABHIGH.CAL: 401p\nStart 50 kHz\nStop 900 MHz"));
+ reset();sub_label((sub_rect_t){0,0,230,100},cal_label,8,222,0,1,1);assert(rendered==3&&!clipped);
+ sub_cal_file_label(cal_label,sizeof cal_label,w,"WWWWWWWWWWWWWWWWWWWWWWWWWWWW.CAL",suffix);
+ assert(strstr(cal_label,"...: 401p\nStart 50 kHz\nStop 900 MHz"));
+ reset();sub_label((sub_rect_t){0,0,230,100},cal_label,8,222,0,1,1);assert(rendered==3&&!clipped);
  check(4900000,18655000,w);check(7000000,19500000,w);
  check(600,999,w);check(1000,999999,w);check(999999999,1000000000,w);
  check(1999999999,2000000000,w);check(1888888888,1999999999,w);
@@ -112,6 +120,11 @@ int main(void){
  assert(rendered==2&&!clipped&&colors[0]==1&&colors[1]==1&&heights[0]==22&&heights[1]==22);
  reset();sub_label((sub_rect_t){0,0,233,65},"Velocity factor\n69.5%",8,225,0,1,1);
  assert(rendered==2&&!clipped&&colors[0]==1&&colors[1]==1&&heights[0]==22&&heights[1]==22);
+ const char *tiles[]={"Sweep Points\n401","Bandwidth\n1000 Hz","Output power\nAuto","Enhanced Response\nOFF","Enhanced Response\nON","Calibration\nNot set","C0: 401p\nStart 999.999 MHz\nStop 2.000 GHz"};
+ for(unsigned i=0;i<sizeof(tiles)/sizeof(tiles[0]);++i){
+   reset();sub_label((sub_rect_t){6,37,233,100},tiles[i],14,231,0,1,1);
+   assert(!clipped&&rendered==get_lines_count(tiles[i])&&ys[rendered-1]+heights[rendered-1]<=135);
+ }
  puts("Per-line font and original frequency formatting tests passed.");
 }
 '''

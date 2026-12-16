@@ -1427,6 +1427,7 @@ int caldata_save_only(uint32_t id);
 int caldata_recall_only(uint32_t id);
 int load_calibration_only(uint32_t id);
 bool ui_native_calibration_mode(void);
+void ui_calibration_source_clear(void);
 pixel_t ui_sweep_progress_color(bool clear);
 #endif
 const properties_t *get_properties(uint32_t id);
