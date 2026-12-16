@@ -1088,6 +1088,8 @@ void plot_cache_set_native(bool native);
 bool plot_cache_breeze_owned(void); // SWR family only
 void plot_cache_set_response(void);
 void plot_cache_set_antenna(void);
+void plot_cache_set_cable(void);
+bool plot_cache_cable_owned(void);
 bool plot_cache_antenna_owned(void);
 bool plot_cache_response_owned(void);
 #endif

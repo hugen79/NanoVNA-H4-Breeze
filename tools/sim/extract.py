@@ -24,10 +24,10 @@ band = [part(ui, 'static H4_UI_CCM_ZERO h4_band_t band_sd', '// Use the original
         part(ui, 'static void input_band_range(', '\n#endif'),
         part(ui, 'static UI_FUNCTION_ADV_CALLBACK(tune_setting)', 'static const menuitem_t menu_mode_actions[]='),
         part(ui, 'static unsigned antenna_graph(void)', 'static unsigned mode_marker_index'),
-        part(ui, 'static unsigned response_graph(void)', 'static const menuitem_t menu_mode_cable_actions[]='),
+        part(ui, 'static unsigned response_graph(void)', '// Keep Cable Analysis setup'),
         part(ui, 'static int get_lines_count(', 'static void ensure_selection'),
         part(ui, '#define SUB_X 7', 'static const char *sub_title'),
-        part(ui, 'static void sub_label(', 'static void sub_draw')]
+        part(ui, '// One font policy for all Breeze menu buttons:', 'static void sub_draw')]
 Path(sys.argv[1]).with_name('band_shared.inc').write_text('\n'.join(band))
 
 Path(sys.argv[1]).with_name('header_shared.inc').write_text(part(ui, '// Shared H4 status header:', '// End shared H4 status header.'))

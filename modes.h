@@ -16,17 +16,21 @@ typedef enum { H4_ANT_ANALYSIS_OFF, H4_ANT_ANALYSIS_RES, H4_ANT_ANALYSIS_MIN,
 typedef struct {
   h4_range_t range;
   uint32_t mask;
-  uint16_t points, bandwidth, expansion;
+  uint16_t points, bandwidth, expansion; // Cable Analysis: expansion holds the VF fractional digit (0..9).
   uint8_t vf;
   uint8_t valid, manual;
   uint8_t show_bands; // Display amateur-band overlays; same on-disk byte as former reserved field.
   uint8_t power, cal_slot, cal_options, smooth, swr_scale, swr_limit, lever;
   // Response and Antenna Analysis reuse these as left/right axis policy (0..3).
+  // Cable Analysis reuses these as Measure (length/VF) and Termination (OPEN/SHORT).
   uint8_t running;
   uint16_t display_options;
   uint32_t step;
   float delay[2], delay_step, offset, portz, load_r, measure_r, cable_len;
 } h4_mode_range;
+static inline float h4_cable_vf_percent(unsigned whole,const h4_mode_range *r) {
+  return (float)whole+0.1f*r->expansion;
+}
 typedef struct {
   uint8_t enabled, type, channel, smith;
   float scale, refpos;

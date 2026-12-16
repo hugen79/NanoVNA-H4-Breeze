@@ -221,30 +221,31 @@ static void at_digit_draw(const aa_glyph_t *glyph,int x,int y,int w,int h,
   }
 }
 
-static void at_digits(const char *s,pixel_t color) {
-  if (!menu_tile_changed(0,color,s)) return;
+static int at_digits_rect(const char *s,pixel_t color,int rx,int ry,int rw,int rh) {
   int n=strlen(s);
-  if (!n || n>5) return;
-  const aa_glyph_t *glyph[5];
+  if (!n || n>6) return rx;
+  const aa_glyph_t *glyph[6];
   int natural=(n-1)*3;
   for (int i=0;i<n;++i) {
     unsigned id=s[i]=='.'?10:s[i]=='-'?11:(unsigned)(s[i]-'0');
-    if (id>=12) return;
+    if (id>=12) return rx;
     glyph[i]=&swr_glyphs[id];
     natural+=glyph[i]->width;
   }
-  int width=natural>AT_DIGIT_W?AT_DIGIT_W:natural;
+  int width=natural>rw?rw:natural;
+  if (rh<SWR_GLYPH_HEIGHT && width>natural*rh/SWR_GLYPH_HEIGHT)
+    width=natural*rh/SWR_GLYPH_HEIGHT;
   int height=(SWR_GLYPH_HEIGHT*width+natural/2)/natural;
-  int x=AT_DIGIT_X+(AT_DIGIT_W-width)/2,y=AT_DIGIT_Y+(AT_DIGIT_H-height)/2;
+  int x=rx+(rw-width)/2,y=ry+(rh-height)/2;
   pixel_t palette[16];
   aa_palette(palette,color,AT_BG);
   lcd_bulk_finish();
-  if (x>AT_DIGIT_X) grid_fill(AT_DIGIT_X,AT_DIGIT_Y,x-AT_DIGIT_X,AT_DIGIT_H,AT_BG);
-  if (x+width<AT_DIGIT_X+AT_DIGIT_W)
-    grid_fill(x+width,AT_DIGIT_Y,AT_DIGIT_X+AT_DIGIT_W-x-width,AT_DIGIT_H,AT_BG);
-  if (y>AT_DIGIT_Y) grid_fill(x,AT_DIGIT_Y,width,y-AT_DIGIT_Y,AT_BG);
-  if (y+height<AT_DIGIT_Y+AT_DIGIT_H)
-    grid_fill(x,y+height,width,AT_DIGIT_Y+AT_DIGIT_H-y-height,AT_BG);
+  if (x>rx) grid_fill(rx,ry,x-rx,rh,AT_BG);
+  if (x+width<rx+rw)
+    grid_fill(x+width,ry,rx+rw-x-width,rh,AT_BG);
+  if (y>ry) grid_fill(x,ry,width,y-ry,AT_BG);
+  if (y+height<ry+rh)
+    grid_fill(x,y+height,width,ry+rh-y-height,AT_BG);
   int start=x,source=0;
   for (int i=0;i<n;++i) {
     if (i) {
@@ -258,6 +259,12 @@ static void at_digits(const char *s,pixel_t color) {
     at_digit_draw(glyph[i],x,y,next-x,height,palette);
     x=next;
   }
+  return x;
+}
+
+static void at_digits(const char *s,pixel_t color) {
+  if (!menu_tile_changed(0,color,s)) return;
+  at_digits_rect(s,color,AT_DIGIT_X,AT_DIGIT_Y,AT_DIGIT_W,AT_DIGIT_H);
 }
 
 static void tune_background(void) {
@@ -273,7 +280,7 @@ static void tune_background(void) {
     char zoom_label[12];
     const char *key=keys[i];
     if (i==2) {plot_printf(zoom_label,sizeof(zoom_label),"Zoom x%u",at.zoom);key=zoom_label;}
-    grid_text(x+57,302,key,&aa_font_17,110,GRID_TEXT,bg);
+    grid_text(x+57,302,key,band_tile_font(key,110,22),110,GRID_TEXT,bg);
   }
   grid_fill(7,177,466,94,AT_RULE);
   grid_fill(8,178,464,92,AT_GRAPH);
@@ -668,7 +675,7 @@ static void multi_background(void) {
     pixel_t bg=i?GRID_TILE:GRID_EXIT;
     grid_fill(x,289,114,26,AT_RULE);
     grid_fill(x+1,290,112,24,bg);
-    grid_text(x+57,302,keys[i],&aa_font_17,110,GRID_TEXT,bg);
+    grid_text(x+57,302,keys[i],band_tile_font(keys[i],110,22),110,GRID_TEXT,bg);
   }
   mb.full=true;
   multi_draw();
@@ -824,6 +831,9 @@ bool ui_tune_frame(bool completed) {
 #endif
   #ifdef BREEZE_RESPONSE_UI
   if (ui_mode==UI_RESPONSE) return response_frame(completed);
+#endif
+#ifdef BREEZE_CABLE_UI
+  if (ui_mode==UI_CABLE) return cable_frame(completed);
 #endif
   if (ui_mode==UI_MULTI) return multi_frame(completed);
   if (ui_mode!=UI_TUNE) return false;

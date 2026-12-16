@@ -12,6 +12,14 @@ of other modes. In Smith setup Analysis is disabled, not reset. Changes to
 Analysis on a rectangular plot are saved on Back when changed. M1, Memory Trace
 and the Smith control timer are temporary. See the [0.7.0 audit](Breeze-0.7.0-audit.md).
 
+Cable Analysis (0054a) stores its VF to 0.1 percentage point: the existing
+`vf` byte holds whole percent and the otherwise-unused Cable `expansion`
+field holds the fractional digit 0..9. For this mode band expansion is not
+applicable. Native Profi VF and other profile fields remain unchanged; the
+1720-byte layout and version remain unchanged. The Cable picker reads
+`cables.ini` without writing it, stores only the numeric VF on Measure/Back,
+and does not store the cable name. See [Cable Analysis](Breeze-0.8.0-cable-analysis.md).
+
 ## Use
 
 - Measurements always opens on boot. A valid `profiles.bin` on microSD is

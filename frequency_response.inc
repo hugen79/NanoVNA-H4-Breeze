@@ -574,7 +574,7 @@ static void response_buttons_draw(void) {
       continue;
     }
     if (k==1) {plot_printf(text,sizeof(text),"Zoom x%u",fr.zoom);key=text;}
-    grid_text(x+w/2,298,key,&aa_font_17,w-4,active?breeze_theme.band_selected_text:GRID_TEXT,bg);
+    grid_text(x+w/2,298,key,band_tile_font(key,w-4,28),w-4,active?breeze_theme.band_selected_text:GRID_TEXT,bg);
   }
 }
 static void response_background(void) {
@@ -630,7 +630,7 @@ static void response_detail_draw(void) {
     response_detail_value(i,"---");
   }
   grid_fill(6,282,232,32,GRID_BORDER);grid_fill(7,283,230,30,GRID_EXIT);
-  grid_text(122,298,"Back",&aa_font_17,220,GRID_TEXT,GRID_EXIT);
+  grid_text(122,298,"Back",&aa_font_22,220,GRID_TEXT,GRID_EXIT);
 }
 static void response_detail_update(void) {
   char text[48];
@@ -761,7 +761,7 @@ static void response_memory_menu_draw(void) {
     const char *title=i<2?(response_is_s11_group()?"S11 (complex)":response_name(fr.live.graph,i)):i==2?(!fr.memory_valid?"Memory: Empty":fr.memory_visible?"Memory: ON":"Memory: OFF"):i==3?"Back":"Clear Memory";
     const char *subtitle=i<2?"Store":i==2 && fr.memory_valid?response_memory_name():NULL;
     grid_text(x+w/2,y+h/2-(subtitle?10:0),title,&aa_font_22,w-16,fg,bg);
-    if(subtitle)grid_text(x+w/2,y+h/2+15,subtitle,&aa_font_17,w-16,fg,bg);
+    if(subtitle)grid_text(x+w/2,y+h/2+15,subtitle,&aa_font_22,w-16,fg,bg);
   }
 }
 static void response_memory_menu_open(void) {

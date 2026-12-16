@@ -68,7 +68,7 @@ int main(void){
   breeze_show_launcher();
   assert(ui_mode==UI_MENU && !profi_active && menu_stack[0]==menu_top && area_w==0);
   assert(current_menu_get_count()==8 && !native_owned && selection==1);
-  for(int i=0;i<6;i++) if(i!=0 && i!=1 && i!=2 && i!=3) {
+  for(int i=0;i<6;i++) if(i==5) {
     int old=draws;menu_invoke(i);
     assert(!native_owned && menu_current_level==0 && draws==old);
   }
@@ -97,6 +97,8 @@ int main(void){
   menu_move_back(false);menu_invoke(7);assert(!profi_active && ui_mode==UI_MENU && menu_stack[0]==menu_top && area_w==0);
   assert(menu_current_level==0 && !settings_session && disk_saves==1 && saves==2 && !native_owned && mode_active==H4_MODE_SWR);
   menu_invoke(7);ui_mode_menu();menu_invoke(7);assert(!profi_active && ui_mode==UI_MENU && menu_stack[0]==menu_top);
+  menu_invoke(4);assert(menu_current_level==1 && menu_stack[1]==menu_mode_cable);
+  menu_move_back(false);assert(menu_current_level==0);
   puts("Measurements / Settings / Profi transitions, disabled modes and cache ownership: PASS");
   return 0;
 }

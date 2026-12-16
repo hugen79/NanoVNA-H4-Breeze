@@ -58,6 +58,7 @@ static bool valid_profile(const h4_store_profile *p,const h4_store_limits *l, un
       (r->cal_slot>=l->cal_slots && r->cal_slot!=H4_PROFILE_NO_CAL) ||
       r->cal_options>3 || r->smooth>8 || r->swr_scale>=H4_SWR_SCALE_COUNT ||
       r->swr_limit>=H4_SWR_LIMIT_COUNT || r->display_options>15 || r->step>l->max_freq || r->lever>4) return false;
+  if (id==H4_MODE_CABLE && (r->swr_scale>1 || r->swr_limit>1 || r->expansion>9 || (r->vf==100 && r->expansion))) return false;
   if ((id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS) && r->swr_scale>=4u) return false;
   if (!finite_float(r->delay[0]) || !finite_float(r->delay[1]) || !finite_float(r->delay_step) ||
       !finite_float(r->offset) || !finite_float(r->portz) || !finite_float(r->load_r) ||

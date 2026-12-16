@@ -90,3 +90,19 @@ Frequency response range tile uses the original plot frequency formatter
 (`%q` with Hz suffix), with compact spacing only when needed. Advanced →
 Frequency retains the original stimulus controls without a Bands / range tile.
 Band Manager remains available in the measurement-mode menus.
+
+### Breeze shared button typography (0054e)
+
+Cable Analysis is the reference for Breeze menu buttons: Atkinson 22 where
+it fits, falling back to 17 and 13 as required by the existing tile width
+and height. The shared multiline renderer reserves space for each value
+line, including three-line calibration and band-range labels. Cable Analysis
+settings (frequency, VF, mode, termination and known length) use the ordinary
+theme text role, not the green success role. Explanatory connection hints,
+disabled controls, selected-band colors and calibration/status colors retain
+their separate theme roles. Do not introduce a separate menu style for new
+modes. Reuse the shared renderers and preserve partial redraw/cache behavior.
+Short graph controls and narrow file browser buttons respect their existing
+geometry; a filename that does not fit the available Atkinson fonts or uses
+unsupported characters retains the native browser fallback. Profi's native
+menus, keypad and service screens retain their original rendering.

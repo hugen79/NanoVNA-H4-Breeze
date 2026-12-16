@@ -48,6 +48,7 @@ static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, a
 static const menuitem_t menu_reset_settings[]={7},menu_reset_cal[]={8},menu_reset_profiles[]={9},menu_reset_factory[]={10};
 static menuitem_t band_picker[]={4};
 static const menuitem_t menu_grid_sweep[]={13},menu_sweep_points[]={14,18},menu_bandwidth[]={15},menu_power[]={16},menu_cal[]={17};
+static const menuitem_t menu_mode_cable_actions[1],menu_mode_cable[1],menu_cable_range[1];
 static const menuitem_t menu_theme[]={11}, menu_config[]={12};
 static const menuitem_t *menu_stack[1]={menu_band_range};
 static int menu_current_level;
@@ -152,6 +153,17 @@ static void sweep_geometry_check(void){
  assert(sub_rect(0,6).x==6&&sub_rect(0,6).y==37&&sub_rect(0,6).w==468);
  assert(sub_rect(3,6).x==6&&sub_rect(3,6).y==177&&sub_rect(3,6).w==468);
  assert(sub_rect(4,6).x==6&&sub_rect(4,6).y==247&&sub_rect(5,6).x==241);
+ menu_stack[0]=menu_mode_cable_actions;
+ for(int i=0;i<7;++i){
+   sub_rect_t r=sub_rect(i,7);
+   assert(r.h==65&&r.y>=37&&r.y+r.h<=315);
+   assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,7)==i);
+   for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,7);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
+ }
+ assert(sub_rect(0,7).w==468&&sub_rect(1,7).x==6&&sub_rect(2,7).x==241);
+ assert(sub_rect(3,7).x==6&&sub_rect(4,7).x==241&&sub_rect(3,7).y==sub_rect(4,7).y);
+ assert(sub_rect(5,7).x==6&&sub_rect(5,7).y==247);
+ puts("Cable Analysis: four equal rows, left Termination, right Measure cable and bottom-left Back: PASS");
  puts("Shared response/antenna setup: wide Bands/Plot, direct Analysis tile and bottom-left Back: PASS");
  menu_stack[0]=menu_band_range;
  puts("Sweep tiles and option lists: order / gaps / touch targets / bottom-left Back: PASS");

@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include "bands.h"
 #include "breeze_response.h"
+#include "cable_presets.h"
 
 typedef struct { uint16_t x, y; } breeze_plot_index_t;
 typedef struct {
@@ -33,10 +34,22 @@ typedef struct {
   breeze_multi_state_t multi;
 } breeze_swr_workspace_t;
 
+/* Only the Cable Analysis owner can use this completed-result snapshot. */
+typedef struct {
+  breeze_cable_result_t result;
+  h4_range_t range;
+  float known,reference;
+  uint16_t points;
+  uint8_t cal, focus;
+  bool measure_vf,shorted,details,fresh,ready,discard;
+} breeze_cable_workspace_t;
+
 typedef union {
   breeze_plot_index_t native[5][SWEEP_POINTS_MAX]; // 4 traces + Stored Trace
   breeze_swr_workspace_t swr;
   breeze_response_workspace_t response;
+  breeze_cable_workspace_t cable;
+  h4_cable_picker_t cable_picker;
 } breeze_plot_memory_t;
 
 _Static_assert(sizeof(breeze_plot_memory_t)==8020, "H4 shared plot memory size");
@@ -44,5 +57,7 @@ _Static_assert(sizeof(breeze_swr_workspace_t)<=sizeof(breeze_plot_memory_t), "SW
 _Static_assert(_Alignof(breeze_plot_memory_t)>=_Alignof(breeze_swr_workspace_t), "SWR workspace alignment");
 _Static_assert(BR_POINTS_MAX==SWEEP_POINTS_MAX, "Response point capacity matches H4");
 _Static_assert(sizeof(breeze_response_workspace_t)<=sizeof(breeze_plot_memory_t), "Response workspace fits");
+_Static_assert(sizeof(breeze_cable_workspace_t)<=sizeof(breeze_plot_memory_t), "Cable workspace fits");
+_Static_assert(sizeof(h4_cable_picker_t)<=sizeof(breeze_plot_memory_t), "Cable picker fits");
 extern breeze_plot_memory_t breeze_plot_memory;
 #endif

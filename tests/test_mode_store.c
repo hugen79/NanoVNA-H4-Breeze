@@ -41,6 +41,15 @@ int main(void) {
   r->points=65535;h4_store_pack(&c,3,bands,H4_MODE_SWR);assert(!h4_store_valid(&c,&limits));r->points=401;
   r->cal_slot=3;h4_store_pack(&c,3,bands,H4_MODE_SWR);assert(!h4_store_valid(&c,&limits));r->cal_slot=1;
   v->tr[0].scale=0;h4_store_pack(&c,3,bands,H4_MODE_SWR);assert(!h4_store_valid(&c,&limits));v->tr[0].scale=.25f;
+  h4_mode_range *cable=h4_mode_range_for(H4_MODE_CABLE);
+  *cable=*r;cable->swr_scale=0;cable->swr_limit=0;cable->vf=69;cable->expansion=5;
+  *h4_mode_view_for(H4_MODE_CABLE)=*v;
+  h4_store_pack(&c,3,bands,H4_MODE_CABLE);assert(h4_store_valid(&c,&limits));
+  assert(h4_store_install(&c,bands^1)==H4_MODE_CABLE);
+  assert(cable->vf==69&&cable->expansion==5);
+  cable->expansion=10;h4_store_pack(&c,3,bands,H4_MODE_CABLE);assert(!h4_store_valid(&c,&limits));
+  cable->vf=100;cable->expansion=1;h4_store_pack(&c,3,bands,H4_MODE_CABLE);assert(!h4_store_valid(&c,&limits));
+  cable->expansion=0;
   h4_store_pack(&a,UINT32_MAX,bands,H4_MODE_PROFI);h4_store_pack(&b,0,bands,H4_MODE_PROFI);
   assert(a.active==H4_MODE_NONE&&h4_store_latest(&a,&b,&limits)==&b);
   printf("Flash profile record %zu B: CRC, versions, A/B wrap, all interrupted writes, independent modes, changed bands: PASS\n",sizeof(a));

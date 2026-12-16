@@ -217,7 +217,7 @@ static void flash_program_half_word_buffer(uint16_t *dst,uint16_t *src,uint16_t 
 storage=part(s,'// Flash profiles are written only by explicit Apply or Plot','// The native root')
 # Test actual graph-button and Apply callbacks; the LCD is not emulated.
 setup_callbacks=r'''
-typedef struct {char label[32];} button_t;
+typedef struct {char label[32];union {float f;} p1;} button_t;
 #define UI_FUNCTION_ADV_CALLBACK(n) void n(uint16_t data,button_t *b)
 #define plot_printf snprintf
 // Compile the actual shared menu callbacks; only drawing/native launch are stubbed.
@@ -226,6 +226,15 @@ typedef struct {char label[32];} button_t;
 static unsigned response_open_calls;
 static void response_open(void){++response_open_calls;}
 '''+part(s,'static unsigned response_graph(void)', 'static const menuitem_t menu_response[]={')
+setup_callbacks+=r'''
+enum {KM_CABLE_LEN,KM_CABLE_VF};
+#define S_METRE "m"
+#include "cable_presets.h"
+static char kp_buf[16];
+static unsigned keypad_last, pending_calls;
+static void menu_keyboard_acb(uint16_t data,button_t *b){assert(!b);keypad_last=data;}
+static void cable_open(void){++pending_calls;}
+'''+part(s,'static void input_cable_vf(', '\n#endif')+part(s,'static UI_FUNCTION_ADV_CALLBACK(cable_selector_acb)', 'static UI_FUNCTION_ADV_CALLBACK(cable_range_acb)')+part(s,'static UI_FUNCTION_ADV_CALLBACK(cable_measure_acb)', 'static const menuitem_t menu_mode_cable_actions[]=')
 setup_menu=part(s,'static const menuitem_t menu_response[]={','\n};')
 assert setup_menu.count('{MT_')==7
 items=('menu_band_open_cb','response_graph_acb','response_analysis_acb','response_plot_cb','menu_back_cb','menu_cal')
@@ -487,12 +496,40 @@ static void antenna_profile_check(void){
  menu_profi_open_cb(0);assert(sweep_points==101 && config._bandwidth==7 && current_props._power==0);menu_profi_back_cb(0);
  puts("Antenna Analysis: shared menu, four graphs and analysis settings, SD reload, Profi isolation: PASS");
 }
+static void cable_profile_check(void){
+ assert(!mode_available(H4_MODE_TDR)&&!mode_available(H4_MODE_COMPONENTS));
+ menu_mode_open_cb(H4_MODE_CABLE);
+ h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE);
+ assert(mode_active==H4_MODE_CABLE&&menu_now==menu_mode_cable_actions&&menu_current_level==1);
+ assert(start==100000&&stop==100000000&&velocity_factor==66&&sweep_points==401);
+ assert(!band_visibility.applied&&current_props._measure==MEASURE_NONE);
+ assert(r->swr_scale==0&&r->swr_limit==0);
+ button_t b={0};
+ cable_selector_acb(0,&b);assert(!strcmp(b.label,"Measure\nCable length"));
+ cable_value_acb(0,&b);assert(!strcmp(b.label,"Velocity factor\n66.0%"));
+ cable_value_acb(0,NULL);assert(keypad_last==KM_CABLE_VF);
+ cable_selector_acb(0,NULL);cable_selector_acb(0,&b);assert(!strcmp(b.label,"Measure\nVelocity factor"));
+ cable_value_acb(0,NULL);assert(keypad_last==KM_CABLE_LEN);
+ cable_selector_acb(1,NULL);cable_selector_acb(1,&b);assert(!strcmp(b.label,"Termination\nSHORT"));
+ cable_measure_acb(0,&b);assert(!strcmp(b.label,"Measure cable\nCH0-Cable-SHORT"));
+ cable_measure_acb(0,NULL);assert(pending_calls==1);
+ strcpy(kp_buf,"82.5");input_cable_vf(0,NULL);assert(velocity_factor==82&&r->vf==82&&r->expansion==5);
+ strcpy(kp_buf,"100.1");input_cable_vf(0,NULL);assert(velocity_factor==82&&r->expansion==5);
+ real_cable_len=12.5f;
+ mode_disk_save(true);
+ menu_mode_open_cb(H4_MODE_RESPONSE);menu_mode_open_cb(H4_MODE_CABLE);
+ assert(r->swr_scale==1&&r->swr_limit==1&&velocity_factor==82&&r->expansion==5&&real_cable_len==12.5f);
+ mode_active=H4_MODE_NONE;mode_disk_load();
+ assert(mode_active==H4_MODE_CABLE&&r->swr_scale==1&&r->swr_limit==1&&velocity_factor==82&&r->expansion==5&&real_cable_len==12.5f);
+ assert(current_props._measure==MEASURE_NONE&&sizeof(h4_store_record)==1720);
+ puts("Cable Analysis: defaults, selector persistence, SD reload, native measurement disabled: PASS");
+}
 int main(void){
  band_table=h4_default_bands;band_count=h4_default_band_count;
  assert(h4_mode_range_for(H4_MODE_NONE)==NULL);
  for(unsigned i=0;i<H4_MODE_COUNT;++i) for(unsigned j=i+1;j<H4_MODE_COUNT;++j)
    assert(h4_mode_range_for(i)!=h4_mode_range_for(j)&&h4_mode_view_for(i)!=h4_mode_view_for(j));
- profiles_check();storage_check();hybrid_check();response_profile_check();antenna_profile_check();
+ profiles_check();storage_check();hybrid_check();response_profile_check();antenna_profile_check();cable_profile_check();
  printf("Profiles: range=%zu B, view=%zu B, live plus Flash staging=%zu B\n",sizeof(h4_mode_range),sizeof(h4_mode_view),H4_MODE_COUNT*(sizeof(h4_mode_range)+sizeof(h4_mode_view))+sizeof(h4_store_record));
  return 0;
 }

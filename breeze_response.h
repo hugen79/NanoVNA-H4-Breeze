@@ -90,6 +90,27 @@ void breeze_response_analyze(breeze_response_workspace_t *w, unsigned analysis);
  * and R; MIN is the lowest measured SWR, not an extrapolated minimum. */
 void breeze_response_analyze_antenna(breeze_response_workspace_t *w,
                                      const float (*s11)[2], float z0);
+/* Cable Quick analysis, using a completed, calibrated frequency-domain S11
+ * sweep. OPEN/SHORT is the termination at the far end, not the calibration
+ * standard at the input plane. No ownership of samples or persistent state. */
+enum { BR_CABLE_QUARTER=1, BR_CABLE_LENGTH=2, BR_CABLE_VF=4, BR_CABLE_Z0=8 };
+typedef enum {
+  BR_CABLE_OK, BR_CABLE_BAD_INPUT, BR_CABLE_CHECK_RANGE,
+  BR_CABLE_CHECK_REFLECTION, BR_CABLE_CHECK_VF
+} breeze_cable_status_t;
+typedef struct {
+  float quarter_hz, length_m, vf_percent, z0_ohm, delay_ns;
+  uint16_t quarter_index, z0_index; /* lower interpolation endpoints */
+  uint8_t valid, status;
+} breeze_cable_result_t;
+/* known = VF in percent when measure_vf=false, physical length (m) otherwise.
+ * delay_ns is one-way; round-trip delay is twice this value. Z0 is an estimate
+ * from |X| at the eighth-wave frequency, not a precision open/short pair. */
+void breeze_cable_analyze(h4_range_t range, unsigned points,
+                          const float (*s11)[2], float reference_ohm,
+                          bool shorted, bool measure_vf, float known,
+                          breeze_cable_result_t *out);
+
 /* Map a finite passive reflection coefficient to a circular display.
  * Positive imaginary part is above the horizontal axis. */
 bool breeze_smith_xy(float re,float im,int cx,int cy,int radius,int *x,int *y);

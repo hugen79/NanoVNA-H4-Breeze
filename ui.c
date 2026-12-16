@@ -28,6 +28,7 @@
 #include "bands.h"
 #include "modes.h"
 #include "mode_store.h"
+#include "cable_presets.h"
 
 #define BREEZE_VERSION "0.7.0"
 
@@ -79,7 +80,7 @@ enum {
 #ifdef __SD_FILE_BROWSER__
   UI_BROWSER,
 #endif
-  UI_TUNE, UI_MULTI, UI_RESPONSE,
+  UI_TUNE, UI_MULTI, UI_RESPONSE, UI_CABLE, UI_CABLE_PICKER,
 };
 
 typedef struct {
@@ -149,7 +150,7 @@ enum {
 #endif
 #endif
 #if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
-  KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP,
+  KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP, KM_CABLE_VF, KM_CABLE_LEN,
 #endif
   KM_NONE
 };
@@ -299,6 +300,7 @@ static bool breeze_cal_complete(void);
 static void breeze_legacy_colors(uint16_t fg, uint16_t bg);
 static bool breeze_message_draw(const char *header, const char *text);
 static bool breeze_browser_button(int x,int y,int w,int h,unsigned border,bool focused,bool deleting,bool fill);
+static bool breeze_browser_label(int x,int y,int w,int h,const char *text,pixel_t fg,pixel_t bg);
 static pixel_t breeze_capture_feedback(bool ok);
 #endif
 static void menu_move_back(bool leave_ui);
@@ -318,6 +320,7 @@ static bool mode_sd_reset(void);
 static bool tune_band_return(void);
 static void tune_open(uint16_t data);
 static void response_open(void);
+static void cable_open(void);
 static void response_restore_range(void);
 static void tune_restore_range(void);
 static void multi_leave(void);
@@ -3207,7 +3210,7 @@ static const menuitem_t menu_swr[], menu_response[], menu_mode_actions[], menu_m
 extern const menuitem_t menu_top[];
 static const char * const mode_names[H4_MODE_COUNT]={
   "Frequency response", "Antenna SWR", "Antenna Bode", "Antenna Smith", "Antenna analysis",
-  "Multi Band SWR", "Cable length", "Cable TDR", "Components", "Profi"
+  "Multi Band SWR", "Cable Analysis", "Cable TDR", "Components", "Profi"
 };
 #define H4_VIEW_FLAGS (DOMAIN_MODE|TD_FUNC|TD_WINDOW|TD_MARKER_TRACK|TD_MARKER_DELTA|TD_CENTER_SPAN)
 _Static_assert(TRACES_MAX==4 && MARKERS_MAX==8, "H4 mode profile dimensions");
@@ -3253,11 +3256,13 @@ static h4_mode_range mode_current_range(h4_mode_id id) {
 #endif
   if (id==H4_MODE_SWR || id==H4_MODE_MULTI) {
     r.swr_scale=h4_swr_settings[0];r.swr_limit=h4_swr_settings[1];
-  } else if (id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS) {
+  } else if (id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS || id==H4_MODE_CABLE) {
     const h4_mode_range *saved=h4_mode_range_for(id);
     r.swr_scale=saved->swr_scale; r.swr_limit=saved->swr_limit;
   }
-  if (id!=H4_MODE_PROFI && band_matches_plot()) {
+  if (id==H4_MODE_CABLE) {
+    r.expansion=h4_mode_range_for(id)->expansion; // VF fractional digit, not band expansion
+  } else if (id!=H4_MODE_PROFI && band_matches_plot()) {
     r.mask=band_last_mask; r.expansion=band_last_expansion;
     r.manual=band_last_manual;
   }
@@ -3300,7 +3305,10 @@ static h4_mode_range mode_target_range(h4_mode_id id) {
     if (mask && h4_band_range(band_table,band_count,mask,r.expansion,FREQUENCY_MIN,FREQUENCY_MAX,&r.range)) {
       r.mask=mask; r.manual=false;
     }
-  } else if (g==H4_GROUP_CABLE) r.range=(h4_range_t){100000u,100000000u};
+  } else if (g==H4_GROUP_CABLE) {
+    r.range=(h4_range_t){100000u,100000000u};
+    if (id==H4_MODE_CABLE) {r.vf=66; r.points=401; r.show_bands=false;}
+  }
   r.valid=true;
   return r;
 }
@@ -3399,7 +3407,7 @@ static void mode_default_view(h4_mode_id id, h4_mode_view *v) {
       mode_trace_default(v,0,TRC_R,0); mode_trace_default(v,1,TRC_X,0);
       v->measure=H4_ANT_ANALYSIS_BOTH; break; // dedicated analysis; never native resonance search
     case H4_MODE_CABLE:
-      mode_trace_default(v,0,TRC_LOGMAG,0); v->measure=MEASURE_S11_CABLE; break;
+      mode_trace_default(v,0,TRC_LOGMAG,0); v->measure=MEASURE_NONE; break;
     case H4_MODE_TDR:
       mode_trace_default(v,0,TRC_LINEAR,0);
       v->flags=DOMAIN_TIME|TD_FUNC_BANDPASS|TD_WINDOW_NORMAL; break;
@@ -3463,13 +3471,13 @@ static void mode_restore_view(h4_mode_id id) {
   }
   active_marker=v->marker_active_idx; previous_marker=v->marker_previous_idx;
   if (id==H4_MODE_ANTENNA_ANALYSIS) antenna_set_graph(antenna_graph());
-  plot_set_measure_mode(id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS?MEASURE_NONE:v->measure);
+  plot_set_measure_mode(id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS || id==H4_MODE_CABLE?MEASURE_NONE:v->measure);
   select_lever_mode(h4_mode_range_for(id)->lever);
   request_to_redraw(REDRAW_ALL|REDRAW_PLOT|REDRAW_MARKER|REDRAW_BACKUP);
 }
 // Dedicated renderers and the Antenna Analysis setup (0046).
 static bool mode_available(h4_mode_id id) {
-  return id==H4_MODE_SWR || id==H4_MODE_MULTI || id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS;
+  return id==H4_MODE_SWR || id==H4_MODE_MULTI || id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS || id==H4_MODE_CABLE;
 }
 static bool mode_apply(h4_mode_id id) {
   if (!mode_available(id) && id!=H4_MODE_PROFI) return false;
@@ -3481,7 +3489,7 @@ static bool mode_apply(h4_mode_id id) {
   if (r.range.start==r.range.stop) set_sweep_frequency(ST_CW,r.range.start);
   else set_sweep_range(r.range.start,r.range.stop);
   if (r.points!=sweep_points) set_sweep_points(r.points);
-  band_last=r.range; band_last_mask=r.mask; band_last_expansion=r.expansion;
+  band_last=r.range; band_last_mask=r.mask; band_last_expansion=id==H4_MODE_CABLE?0:r.expansion;
   band_last_manual=r.manual; band_applied=id!=H4_MODE_PROFI;
   band_visibility.applied=band_visibility.draft=r.show_bands;
   *h4_mode_range_for(id)=r;
@@ -3645,15 +3653,59 @@ static const menuitem_t menu_response[]={
   {MT_SUBMENU,0,"Calibration",menu_cal},
   {MT_NEXT,0,NULL,NULL}
 };
+// Keep Cable Analysis setup at the same stack depth as the other modes.
+// Cable-specific selectors reuse the dormant profile's scale/limit bytes.
+static const menuitem_t menu_mode_cable[];
+static UI_FUNCTION_ADV_CALLBACK(cable_selector_acb) {
+  h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE);
+  uint8_t *v=data?&r->swr_limit:&r->swr_scale;
+  if (!b) {*v=!*v;return;}
+  plot_printf(b->label,sizeof(b->label),data?"Termination\n%s":"Measure\n%s",
+              data?(*v?"SHORT":"OPEN"):(*v?"Velocity factor":"Cable length"));
+}
+static UI_FUNCTION_ADV_CALLBACK(cable_value_acb) {
+  (void)data;
+  bool known=h4_mode_range_for(H4_MODE_CABLE)->swr_scale!=0;
+  if (!b) {menu_keyboard_acb(known?KM_CABLE_LEN:KM_CABLE_VF,NULL);return;}
+  if (!known) plot_printf(b->label,sizeof(b->label),"Velocity factor\n%.1f%%",h4_cable_vf_percent(velocity_factor,h4_mode_range_for(H4_MODE_CABLE)));
+  else if (real_cable_len>0) plot_printf(b->label,sizeof(b->label),"Known length\n%.4F" S_METRE,real_cable_len);
+  else strcpy(b->label,"Known length\nNot set");
+}
+static UI_FUNCTION_ADV_CALLBACK(cable_range_acb) {
+  if (!b) {menu_keyboard_acb(data,NULL);return;}
+  plot_printf(b->label,sizeof(b->label),"%s\n%q" S_Hz,data==KM_START?"Start":"Stop",
+              get_sweep_frequency(data==KM_START?ST_START:ST_STOP));
+}
+static const menuitem_t menu_cable_range[]={
+  {MT_ADV_CALLBACK,KM_START,"Start",cable_range_acb},
+  {MT_ADV_CALLBACK,KM_STOP,"Stop",cable_range_acb},
+  {MT_CALLBACK,0,"Back",menu_back_cb},
+  {MT_NEXT,0,NULL,NULL}
+};
+static UI_FUNCTION_CALLBACK(cable_back_cb) {
+  (void)data;
+  mode_disk_save(true);
+  menu_set_submenu(menu_mode_cable);
+}
+static UI_FUNCTION_CALLBACK(cable_pending_cb) {
+  if (data==0) mode_disk_save(true);
+  ui_message_box("Cable Tools", "Coming later", 1000);
+}
+static UI_FUNCTION_ADV_CALLBACK(cable_measure_acb) {
+  (void)data;
+  if (!b) {mode_disk_save(true);cable_open();return;}
+  plot_printf(b->label,sizeof(b->label),"Measure cable\nCH0-Cable-%s",
+              h4_mode_range_for(H4_MODE_CABLE)->swr_limit?"SHORT":"OPEN");
+}
 static const menuitem_t menu_mode_cable_actions[]={
-  {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
-  {MT_ADV_CALLBACK,KM_VELOCITY_FACTOR,"Velocity factor\n%d%%%%",menu_keyboard_acb},
-  {MT_ADV_CALLBACK,KM_ACTUAL_CABLE_LEN,"Known cable length",menu_keyboard_acb},
-  {MT_SUBMENU,0,"Sweep",menu_grid_sweep},
-  {MT_SUBMENU,0,"Markers",menu_marker},
+  {MT_SUBMENU,0,"Frequency range",menu_cable_range},
+  {MT_ADV_CALLBACK,0,"Measure",cable_selector_acb},
+  {MT_ADV_CALLBACK,0,"Velocity factor",cable_value_acb},
+  {MT_ADV_CALLBACK,1,"Termination",cable_selector_acb},
+  {MT_ADV_CALLBACK,0,"Measure cable",cable_measure_acb},
+  {MT_CALLBACK,0,"Back",cable_back_cb},
   {MT_SUBMENU,0,"Calibration",menu_cal},
-  {MT_CALLBACK,0,"Plot",menu_grid_exit_cb},
-  {MT_NEXT,0,NULL,menu_back}
+  {MT_NEXT,0,NULL,NULL}
 };
 static const menuitem_t menu_mode_tdr_actions[]={
   {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
@@ -3666,9 +3718,11 @@ static const menuitem_t menu_mode_tdr_actions[]={
   {MT_NEXT,0,NULL,menu_back}
 };
 static const menuitem_t menu_mode_cable[]={
-  {MT_CALLBACK,H4_MODE_CABLE,"Cable length\nS11 native analysis",menu_mode_open_cb},
-  {MT_CALLBACK,H4_MODE_TDR,"TDR\nBandpass transform",menu_mode_open_cb},
-  {MT_NEXT,0,NULL,menu_back}
+  {MT_CALLBACK,H4_MODE_CABLE,"Cable Analysis\nLength / VF / Z0",menu_mode_open_cb},
+  {MT_CALLBACK,1,"TDR\nComing later",cable_pending_cb},
+  {MT_CALLBACK,1,"Cable Loss\nComing later",cable_pending_cb},
+  {MT_CALLBACK,0,"Back",menu_back_cb},
+  {MT_NEXT,0,NULL,NULL}
 };
 // Flash profiles are written only by explicit Apply or Plot in the UI thread.
 // CPU-only staging record; SD transfers use the DMA-accessible SPI buffer.
@@ -3938,7 +3992,7 @@ menu_move_top(void)
 
 #ifdef H4_GRID_MENU
 static bool launcher_available(int i) {
-  return i==0 || i==1 || i==2 || i==3 || i==6 || i==7;
+  return i>=0 && i<8 && i!=5;
 }
 #endif
 static void menu_invoke(int item) {
@@ -4116,6 +4170,13 @@ static void grid_fill(int x, int y, int w, int h, pixel_t color) {
   lcd_fill(x, y, w, h);
 }
 
+// Standard Breeze tile: shared by menus and dedicated modal screens.
+static void grid_tile_frame(int x,int y,int w,int h,pixel_t bg,bool focused) {
+  int border=focused?2:1;
+  grid_fill(x,y,w,h,focused?GRID_HIGHLIGHT:GRID_BORDER);
+  grid_fill(x+border,y+border,w-2*border,h-2*border,bg);
+}
+
 // UI 0.2.1: proportional 4-bit antialiased glyphs, generated offline.
 #include "fonts/h4_smooth_generated.h"
 
@@ -4199,7 +4260,8 @@ static void aa_line(const aa_font_t *font, const unsigned char *p,
 
 static void grid_text(int center, int mid_y, const char *text,
                       const aa_font_t *font, int width, pixel_t fg, pixel_t bg) {
-  if (aa_width(font,text)>width) font=&aa_font_13;
+  if (aa_width(font,text)>width)
+    font=font==&aa_font_22 && aa_width(&aa_font_17,text)<=width?&aa_font_17:&aa_font_13;
   const unsigned char *p=(const unsigned char *)text, *end=p;
   while (*end) ++end;
   int w=aa_line_width(font,p,end);
@@ -4215,6 +4277,18 @@ static const aa_font_t *band_tile_font(const char *text, int width, int height) 
   return &aa_font_13;
 }
 
+// Narrow file-browser rows retain their native fallback if a name cannot fit.
+static bool breeze_browser_label(int x,int y,int w,int h,const char *text,pixel_t fg,pixel_t bg) {
+  for (const unsigned char *p=(const unsigned char *)text; *p; ++p)
+    if (*p<32 || *p>126) return false;
+  const aa_font_t *font=band_tile_font(text,w-8,h-4);
+  if (font->height>h-4 || aa_width(font,text)>w-8) return false;
+  grid_text(x+w/2,y+h/2,text,font,w-8,fg,bg);
+  // FatFs shares spi_buffer; complete the last glyph DMA before reading SD.
+  lcd_bulk_finish();
+  return true;
+}
+
 // Shared H4 status header: same layout and battery mapping as Antenna Tune.
 #define BREEZE_HEADER_BG GRID_HEADER
 #define BREEZE_HEADER_RULE (breeze_theme.rule)
@@ -4225,11 +4299,12 @@ static const aa_font_t *band_tile_font(const char *text, int width, int height) 
 #define BREEZE_STATUS_RED (breeze_theme.cal_off)
 #define BREEZE_BAT_RED (breeze_theme.battery_low)
 enum { BREEZE_CAL_OFF, BREEZE_CAL_OK, BREEZE_CAL_INT, BREEZE_CAL_PWR };
-// Full SOLT includes measured isolation under this UI policy. Existing flags
-// retain the computed O/S/T terms after Done; default coefficients set by
-// cal_done() do not set these flags. Do not change calibration or saved data.
+// Full SOLT includes measured isolation under this UI policy. Cable Analysis
+// is S11-only: require measured OSL instead. Existing flags retain the
+// computed O/S/T terms after Done; default coefficients do not set them.
 static bool breeze_cal_complete(void) {
-  const unsigned required=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_EX;
+  unsigned required=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER;
+  if (mode_active!=H4_MODE_CABLE) required|=CALSTAT_ET|CALSTAT_EX;
   return (cal_status&required)==required && cal_sweep_points>=2 && cal_sweep_points<=SWEEP_POINTS_MAX &&
          cal_frequency0>=FREQUENCY_MIN && cal_frequency0<=cal_frequency1;
 }
@@ -4347,14 +4422,14 @@ static void grid_draw(uint32_t mask) {
     grid_fill(r.x,r.y,r.w,r.h,edge);
     grid_fill(r.x+border,r.y+border,r.w-2*border,r.h-2*border,bg);
     if (i>=6) {
-      grid_text(r.x+r.w/2,r.y+r.h/2,title,&aa_font_17,r.w-12,GRID_TEXT,bg);
+      grid_text(r.x+r.w/2,r.y+r.h/2,title,band_tile_font(title,r.w-12,r.h-4),r.w-12,GRID_TEXT,bg);
       continue;
     }
     foreground_color=!enabled?GRID_SECONDARY:active?GRID_GREEN:GRID_HIGHLIGHT;
     background_color=bg;
     lcd_blitBitmap(r.x+(r.w-32)/2,r.y+14,32,24,mode_icons[i]);
-    grid_text(r.x+r.w/2,r.y+70,title,&aa_font_17,r.w-12,enabled?GRID_TEXT:GRID_SECONDARY,bg);
-    grid_text(r.x+r.w/2,r.y+91,subtitle,&aa_font_13,r.w-12,GRID_SECONDARY,bg);
+    grid_text(r.x+r.w/2,r.y+70,title,band_tile_font(title,r.w-12,22),r.w-12,enabled?GRID_TEXT:GRID_SECONDARY,bg);
+    grid_text(r.x+r.w/2,r.y+91,subtitle,&aa_font_17,r.w-12,GRID_SECONDARY,bg);
   }
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
@@ -4381,6 +4456,18 @@ static bool sub_is_band_range(void) {
 }
 static sub_rect_t sub_rect(int index, int count) {
   const menuitem_t *menu=menu_stack[menu_current_level];
+  if (menu==menu_mode_cable_actions) {
+    if (!index) return (sub_rect_t){6,37,468,65};
+    return (sub_rect_t){6+235*((index-1)%2),107+70*((index-1)/2),233,65};
+  }
+  if (menu==menu_mode_cable) {
+    if (index<3) return (sub_rect_t){6,37+70*index,468,65};
+    return (sub_rect_t){6,247,233,65};
+  }
+  if (menu==menu_cable_range) {
+    if (index<2) return (sub_rect_t){6+235*index,37,233,65};
+    return (sub_rect_t){6,247,233,65};
+  }
   if (menu==menu_theme) {
     // Four preview tiles, page controls, reload, Back/Apply at the bottom.
     if (index<4) return (sub_rect_t){7+235*(index%2),37+67*(index/2),231,62};
@@ -4438,7 +4525,7 @@ static const char *sub_title(void) {
   if (m==menu_swr || m==menu_response || m==menu_mode_actions || m==menu_mode_cable_actions || m==menu_mode_tdr_actions)
     return mode_names[mode_active];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
-    {menu_mode_cable,"Cable tools"},
+    {menu_mode_cable,"Cable tools"}, {menu_cable_range,"Frequency range"},
     {menu_stimulus,"Frequency"}, {menu_display,"Display"},
     {menu_band_range,"Band range"}, {band_picker,"Select bands"},
     {menu_marker,"Markers"}, {menu_cal,"Calibration"},
@@ -4543,42 +4630,47 @@ static void sub_pretty_label(char *out, unsigned capacity, const char *in, bool 
   out[n]=0;
 }
 
-// Choose a font for each line independently. If vertical space is tight,
-// retain the larger font on the earliest fitting lines (normally the title).
-static void sub_label(sub_rect_t r, const char *text, int left, int right, pixel_t bg, pixel_t fg) {
+// One font policy for all Breeze menu buttons: 22, then 17, then 13.
+// Reserve the smallest font for every remaining line, then spend the
+// available vertical space on the earliest fitting lines (normally title).
+static const aa_font_t *sub_line_font(const unsigned char *p,const unsigned char *end,int width,int extra) {
+  if (extra>=aa_font_22.height-aa_font_13.height && aa_line_width(&aa_font_22,p,end)<=width)
+    return &aa_font_22;
+  if (extra>=aa_font_17.height-aa_font_13.height && aa_line_width(&aa_font_17,p,end)<=width)
+    return &aa_font_17;
+  return &aa_font_13;
+}
+static void sub_label(sub_rect_t r, const char *text, int left, int right, pixel_t bg, pixel_t fg, pixel_t value_fg) {
   const unsigned char *p=(const unsigned char *)text;
   int lines=get_lines_count(text), width=right-left, height=r.h-4;
-  int small_h=aa_font_13.height, large_h=aa_font_17.height;
-  int gap=2;
+  int small_h=aa_font_13.height, gap=2;
   if (lines>1 && lines*small_h+(lines-1)*gap>height) {
     gap=(height-lines*small_h)/(lines-1);
     if (gap<0) gap=0;
   }
   int base=lines*small_h+(lines-1)*gap;
-  int large_limit=(height-base)/(large_h-small_h);
-  if (large_limit<0) large_limit=0;
-  int large_count=0;
+  int extra=height-base;
+  if (extra<0) extra=0;
+  int remaining=extra;
   for (const unsigned char *q=p; *q;) {
     const unsigned char *end=q;
     while (*end && *end!='\n') ++end;
-    if (aa_line_width(&aa_font_17,q,end)<=width && large_count<large_limit)
-      ++large_count;
+    remaining-=sub_line_font(q,end,width,remaining)->height-small_h;
     q=*end ? end+1 : end;
   }
-  int y=r.y+(r.h-base-large_count*(large_h-small_h))/2;
+  int y=r.y+(r.h-base-extra+remaining)/2;
   if (y<r.y+2) y=r.y+2;
+  bool tinted=fg!=value_fg;
   while (*p) {
     const unsigned char *end=p;
     while (*end && *end!='\n') ++end;
-    const aa_font_t *font=&aa_font_13;
-    if (large_count && aa_line_width(&aa_font_17,p,end)<=width) {
-      font=&aa_font_17;
-      --large_count;
-    }
+    const aa_font_t *font=sub_line_font(p,end,width,extra);
+    extra-=font->height-small_h;
     if (y+font->height>r.y+r.h-2) break;
     int w=aa_line_width(font,p,end);
     int x=left+(w<width ? (width-w)/2 : 0);
     aa_line(font,p,end,x,y,right,&fg,bg);
+    if (tinted) fg=value_fg;
     p=*end ? end+1 : end;
     y+=font->height+gap;
   }
@@ -4635,11 +4727,11 @@ static void sub_draw(uint32_t mask) {
       plot_printf(b.label,sizeof(b.label),"%s\n" R_LINK_COLOR "%.6q" S_Hz,m->label,get_sweep_frequency(freq_types[m-menu_stimulus]));
       text=b.label;
     }
-    bool back=m->reference==(const void *)menu_back_cb ||
+    bool back=m->reference==(const void *)menu_back_cb || m->reference==(const void *)cable_back_cb ||
               (m->reference==(const void *)menu_band_page_cb && m->data==0) ||
               (m==&menu_theme[7]);
     bool custom=b.bg!=LCD_MENU_COLOR && b.bg!=LCD_MENU_ACTIVE_COLOR;
-    bool arrow=b.icon<0 && m->type==MT_SUBMENU && m!=&menu_swr[5] && m!=&menu_response[5];
+    bool arrow=b.icon<0 && m->type==MT_SUBMENU && m!=&menu_swr[5] && m!=&menu_response[5] && m!=&menu_mode_cable_actions[0] && m!=&menu_mode_cable_actions[6];
     // Calibration callbacks return native palette indices, not raw pixels.
     // Translate the interpolation stripe without changing the callback/Profi.
     pixel_t stripe=custom?breeze_tile_stripe(b.bg):0;
@@ -4658,7 +4750,7 @@ static void sub_draw(uint32_t mask) {
       // Keep dynamic value lines and all printf/control sequences intact.
       bool plain = strcmp(text,m->label)==0 && !strchr(text,'%') && !strchr(text,2);
       sub_pretty_label(pretty,sizeof(pretty),text,plain,plain);
-      if (plain && aa_width(&aa_font_17,pretty)>right-left)
+      if (plain && aa_width(&aa_font_22,pretty)>right-left)
         sub_pretty_label(pretty,sizeof(pretty),text,plain,false);
     }
     // Dedicated modes: show the applied sweep, not the selected band names.
@@ -4670,7 +4762,11 @@ static void sub_draw(uint32_t mask) {
     if (m==&menu_swr[0] || m==&menu_response[0]) {
       sub_sweep_label(pretty,sizeof(pretty),right-left);
     }
-    if (m==&menu_response[1] || m==&menu_response[2])
+    if (m==&menu_mode_cable_actions[0])
+      plot_printf(pretty,sizeof(pretty),"Frequency range\n%q" S_Hz " - %q" S_Hz,get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP));
+    if (m==&menu_response[1] || m==&menu_response[2] || m==&menu_mode_cable_actions[1] ||
+        m==&menu_mode_cable_actions[2] || m==&menu_mode_cable_actions[3] || m==&menu_mode_cable_actions[4] ||
+        m==&menu_cable_range[0] || m==&menu_cable_range[1] || menu_stack[menu_current_level]==menu_mode_cable)
       plot_printf(pretty,sizeof(pretty),"%s",text);
     if (m->reference==(const void *)menu_band_select_acb) {
       // Three lines in the 64-byte render/cache buffer. All names that fit
@@ -4709,10 +4805,7 @@ static void sub_draw(uint32_t mask) {
       bg=band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
       fg=band_state==2?GRID_BAND_SELECTED_TEXT:GRID_BAND_UNSELECTED_TEXT;
     }
-    pixel_t edge=focused ? GRID_HIGHLIGHT : GRID_BORDER;
-    int border=focused ? 2 : 1;
-    grid_fill(r.x,r.y,r.w,r.h,edge);
-    grid_fill(r.x+border,r.y+border,r.w-2*border,r.h-2*border,bg);
+    grid_tile_frame(r.x,r.y,r.w,r.h,bg,focused);
     if (custom) grid_fill(r.x+2,r.y+2,4,r.h-4,stripe);
     if (b.icon>=0) {
       foreground_color=GRID_GREEN; background_color=bg;
@@ -4721,10 +4814,14 @@ static void sub_draw(uint32_t mask) {
       foreground_color=GRID_HIGHLIGHT; background_color=bg;
       lcd_drawchar(S_RARROW[0],right+4,r.y+(r.h-FONT_GET_HEIGHT)/2);
     }
-    if (m==&menu_swr[3] || m==&menu_response[3]) grid_text(240,r.y+r.h/2,pretty,&aa_font_22,440,GRID_TEXT,bg);
-    else if (band_state)
+    if (band_state)
       grid_text((left+right)/2,r.y+r.h/2,pretty,band_tile_font(pretty,right-left,r.h-4),right-left,fg,bg);
-    else sub_label(r,pretty,left,right,bg,fg);
+    else {
+      // Cable setup values are normal theme text, not a success indication.
+      // Only explanatory connection hints / launcher descriptions are secondary.
+      pixel_t value_fg=(m==&menu_mode_cable_actions[4] || menu_stack[menu_current_level]==menu_mode_cable)?GRID_SECONDARY:fg;
+      sub_label(r,pretty,left,right,bg,fg,value_fg);
+    }
   }
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
@@ -4741,6 +4838,9 @@ static void menu_draw(uint32_t mask) {
   int layout=grid?101:sub_is_band_range()?SUB_BAND_LAYOUT:
              menu_stack[menu_current_level]==menu_swr || menu_stack[menu_current_level]==menu_response?102:
              menu_stack[menu_current_level]==menu_theme?103:
+             menu_stack[menu_current_level]==menu_mode_cable_actions?105:
+             menu_stack[menu_current_level]==menu_mode_cable?106:
+             menu_stack[menu_current_level]==menu_cable_range?107:
              menu_stack[menu_current_level]==menu_config && current_menu_get_count()==11?104:current_menu_get_count();
   const char *title=grid?"Measurements":sub_title();
   bool full=!grid_menu_visible || menu_drawn_layout<0;
@@ -5003,6 +5103,23 @@ static const keypads_t keypads_percent[] = { //
   { 0x32, KP_EMPTY },
 };
 
+#ifdef H4_GRID_MENU
+#define KP_CABLE 254u
+// Same numeric keys; the two right-column actions occupy two rows each.
+static const keypads_t keypads_cable_vf[] = {
+  {14, NUM_KEYBOARD},
+  {0x13,KP_PERIOD},{0x03,KP_0},{0x02,KP_1},{0x12,KP_2},{0x22,KP_3},
+  {0x01,KP_4},{0x11,KP_5},{0x21,KP_6},{0x00,KP_7},{0x10,KP_8},{0x20,KP_9},
+  {0x30,KP_CABLE},{0x32,KP_PERCENT},{0x23,KP_BS}
+};
+static const keypads_t keypads_cable_len[] = {
+  {13, NUM_KEYBOARD},
+  {0x13,KP_PERIOD},{0x03,KP_0},{0x02,KP_1},{0x12,KP_2},{0x22,KP_3},
+  {0x01,KP_4},{0x11,KP_5},{0x21,KP_6},{0x00,KP_7},{0x10,KP_8},{0x20,KP_9},
+  {0x33,KP_X1},{0x23,KP_BS}
+};
+#endif
+
 static const keypads_t keypads_float[] = {
   { 16, NUM_KEYBOARD },     // 14 + 2 buttons NUM keyboard (4x4 size)
   { 0x13, KP_PERIOD },
@@ -5103,7 +5220,11 @@ static const keypads_t keypads_text[] = {
 };
 #endif
 
-enum {KEYPAD_FREQ, KEYPAD_UFLOAT, KEYPAD_PERCENT, KEYPAD_FLOAT, KEYPAD_MFLOAT, KEYPAD_MKUFLOAT, KEYPAD_NFLOAT, KEYPAD_TEXT};
+enum {KEYPAD_FREQ, KEYPAD_UFLOAT, KEYPAD_PERCENT, KEYPAD_FLOAT, KEYPAD_MFLOAT, KEYPAD_MKUFLOAT, KEYPAD_NFLOAT, KEYPAD_TEXT
+#ifdef H4_GRID_MENU
+  , KEYPAD_CABLE_VF, KEYPAD_CABLE_LEN
+#endif
+};
 static const keypads_t *keypad_type_list[] = {
   [KEYPAD_FREQ]   = keypads_freq,   // frequency input
   [KEYPAD_UFLOAT] = keypads_ufloat, // unsigned float input
@@ -5112,7 +5233,11 @@ static const keypads_t *keypad_type_list[] = {
   [KEYPAD_MFLOAT]   = keypads_mfloat,  //   signed milli/micro float input
   [KEYPAD_MKUFLOAT] = keypads_mkufloat,// unsigned milli/kilo float input
   [KEYPAD_NFLOAT] = keypads_nfloat, // signed micro/nano/pico float input
-  [KEYPAD_TEXT]   = keypads_text    // text input
+  [KEYPAD_TEXT]   = keypads_text,   // text input
+#ifdef H4_GRID_MENU
+  [KEYPAD_CABLE_VF] = keypads_cable_vf,
+  [KEYPAD_CABLE_LEN] = keypads_cable_len,
+#endif
 };
 
 // Get value from keyboard functions
@@ -5129,7 +5254,16 @@ UI_KEYBOARD_CALLBACK(input_freq) {
     if (data == ST_STEP) b->p1.f = (float)get_sweep_frequency(ST_SPAN) / (sweep_points - 1);
     return;
   }
-  set_sweep_frequency(data, keyboard_get_freq());
+  freq_t f=keyboard_get_freq();
+#ifdef H4_GRID_MENU
+  if (!profi_active && mode_active==H4_MODE_CABLE && (data==ST_START || data==ST_STOP)) {
+    freq_t a=data==ST_START?f:get_sweep_frequency(ST_START);
+    freq_t z=data==ST_STOP?f:get_sweep_frequency(ST_STOP);
+    if (a>=FREQUENCY_MIN && z<=FREQUENCY_MAX && a<z) set_sweep_range(a,z);
+    return;
+  }
+#endif
+  set_sweep_frequency(data, f);
 }
 
 UI_KEYBOARD_CALLBACK(input_var_delay) {
@@ -5204,8 +5338,24 @@ UI_KEYBOARD_CALLBACK(input_s21_offset) {
 UI_KEYBOARD_CALLBACK(input_velocity) {
   (void)data;
   if (b) {b->p1.u = velocity_factor; return;}
-  velocity_factor = keyboard_get_uint();
+  uint32_t vf=keyboard_get_uint();
+#ifdef H4_GRID_MENU
+  if (!profi_active && mode_active==H4_MODE_CABLE && (vf==0 || vf>100)) return;
+#endif
+  velocity_factor = vf;
 }
+
+#ifdef H4_GRID_MENU
+static void input_cable_vf(uint16_t data,button_t *b) {
+  (void)data;
+  h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE);
+  if (b) {b->p1.f=h4_cable_vf_percent(velocity_factor,r);return;}
+  unsigned tenth=cable_vf_input_tenth(kp_buf);
+  if (!tenth) return;
+  velocity_factor=tenth/10u;
+  r->vf=velocity_factor;r->expansion=tenth%10u;
+}
+#endif
 
 #ifdef __S11_CABLE_MEASURE__
 extern float real_cable_len;
@@ -5216,7 +5366,11 @@ UI_KEYBOARD_CALLBACK(input_cable_len) {
     plot_printf(b->label, sizeof(b->label), "%s\n " R_LINK_COLOR "%.4F%s", "CABLE LENGTH", real_cable_len, S_METRE);
     return;
   }
-  real_cable_len = keyboard_get_float();
+  float len=keyboard_get_float();
+#ifdef H4_GRID_MENU
+  if (!profi_active && mode_active==H4_MODE_CABLE && !(len>0 && len<=1e9f)) return;
+#endif
+  real_cable_len = len;
 }
 #endif
 
@@ -5348,6 +5502,8 @@ static void input_band_range(uint16_t data, button_t *b) {
 
 const keypads_list keypads_mode_tbl[KM_NONE] = {
 #ifdef H4_GRID_MENU
+[KM_CABLE_VF]       = {KEYPAD_CABLE_VF, 0, "Velocity factor", input_cable_vf},
+[KM_CABLE_LEN]      = {KEYPAD_CABLE_LEN,0, "Cable length", input_cable_len},
 [KM_BAND_EXPANSION] = {KEYPAD_PERCENT, KM_BAND_EXPANSION, "EXPANSION", input_band_range},
 [KM_BAND_START] = {KEYPAD_FREQ, KM_BAND_START, "BAND START", input_band_range},
 [KM_BAND_STOP] = {KEYPAD_FREQ, KM_BAND_STOP, "BAND STOP", input_band_range},
@@ -5433,6 +5589,7 @@ static const char *h4_key_label(unsigned ch, char text[2]) {
   case KP_X1: return keypads == keypads_freq ? "Hz" : "OK";
   case KP_ENTER: return "OK";
   case KP_PERCENT: return "%";
+  case KP_CABLE: return "Cable";
   default: return "";
   }
 }
@@ -5448,7 +5605,9 @@ static void keypad_draw_button(int id) {
   int x=p->x_offs+(keypads->buttons[id].pos>>4)*p->width+3;
   int y=p->y_offs+(keypads->buttons[id].pos&15)*p->height+2;
   int w=p->width-6, h=p->height-4;
+  if (keypads==keypads_cable_vf && (ch==KP_CABLE || ch==KP_PERCENT)) h+=p->height;
   bool action=keypads->type==NUM_KEYBOARD ? (ch>=KP_k && ch<=KP_PERCENT) : ch==(unsigned char)S_ENTER[0];
+  if (ch==KP_CABLE) action=true;
   pixel_t bg=id==selection?GRID_SELECTED:action?GRID_EXIT:GRID_TILE;
   pixel_t edge=id==selection?GRID_HIGHLIGHT:GRID_BORDER;
   int border=id==selection?2:1;
@@ -5509,9 +5668,9 @@ static void draw_numeric_area_frame(void) {
   sub_pretty_label(title,sizeof(title),keypads_mode_tbl[keypad_mode].name,true,true);
   breeze_header_begin(title,36);
   grid_fill(H4_KEY_CLEAR_X,H4_KEY_HEADER_Y,92,H4_KEY_HEADER_H,GRID_TILE);
-  grid_text(H4_KEY_CLEAR_X+46,66,"Clear",&aa_font_17,84,GRID_TEXT,GRID_TILE);
+  grid_text(H4_KEY_CLEAR_X+46,66,"Clear",&aa_font_22,84,GRID_TEXT,GRID_TILE);
   grid_fill(H4_KEY_CANCEL_X,H4_KEY_HEADER_Y,94,H4_KEY_HEADER_H,GRID_EXIT);
-  grid_text(H4_KEY_CANCEL_X+47,66,"Cancel",&aa_font_17,86,GRID_TEXT,GRID_EXIT);
+  grid_text(H4_KEY_CANCEL_X+47,66,"Cancel",&aa_font_22,86,GRID_TEXT,GRID_EXIT);
   grid_fill(6,42,270,48,GRID_BORDER);
   grid_fill(7,43,268,46,GRID_TILE);
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
@@ -5631,8 +5790,12 @@ static int num_keypad_click(int c, int kp_index) {
     if (kp_buf[0] == '-') {for (i = 0; i < NUMINPUT_LEN; i++) kp_buf[i] = kp_buf[i+1]; --kp_index;}
     else                  {for (i = NUMINPUT_LEN; i > 0; i--) kp_buf[i] = kp_buf[i-1]; kp_buf[0] = '-'; if (kp_index < maxlength) ++kp_index;}
   } else if (kp_index < maxlength) {
-    if (c <= KP_9)
+    if (c <= KP_9) {
+#ifdef H4_GRID_MENU
+      if (keypads==keypads_cable_vf && kp_index>period_pos()+1) return K_CONTINUE;
+#endif
       kp_buf[kp_index++] = '0' + c;
+    }
     else if (c == KP_PERIOD && kp_index == period_pos() && maxlength == NUMINPUT_LEN) // append period if there are no period and for num input (skip for date/time)
       kp_buf[kp_index++] = '.';
   }
@@ -5707,8 +5870,15 @@ static void keypad_finish(int result) {
   ui_mode_normal();
 }
 
+#ifdef H4_GRID_MENU
+#include "cable_picker.inc"
+#endif
+
 static void keypad_click(int key) {
   int c = keypads->buttons[key].c;  // !!! Use key + 1 (zero key index used or size define)
+#ifdef H4_GRID_MENU
+  if (keypads==keypads_cable_vf && c==KP_CABLE) {cable_picker_open();return;}
+#endif
   int index = strlen(kp_buf);
   int result = keypads->type == NUM_KEYBOARD ? num_keypad_click(c, index) : txt_keypad_click(c, index);
   if (result != K_CONTINUE) keypad_finish(result);
@@ -5732,7 +5902,12 @@ static void ui_keypad_touch(int touch_x, int touch_y) {
 #ifdef H4_GRID_MENU
   // Gaps between visible buttons are not active.
   int dx=(touch_x-p->x_offs)%p->width, dy=(touch_y-p->y_offs)%p->height;
-  if (!profi_active && (dx<3 || dx>=p->width-3 || dy<2 || dy>=p->height-2)) return;
+  if (!profi_active && keypads==keypads_cable_vf && touch_x>=p->x_offs+3*p->width) {
+    // Two tall buttons have no inactive seam at the middle of either button.
+    int tall_y=(touch_y-p->y_offs)%(2*p->height);
+    if (dx<3 || dx>=p->width-3 || tall_y<2 || tall_y>=2*p->height-2) return;
+    touch_y=p->y_offs+((touch_y-p->y_offs)/(2*p->height))*2*p->height+2;
+  } else if (!profi_active && (dx<3 || dx>=p->width-3 || dy<2 || dy>=p->height-2)) return;
 #endif
   // Calculate key position from touch x and y
   touch_x-= p->x_offs; touch_x/= p->width;
@@ -6018,14 +6193,17 @@ static void ui_normal_touch(int touch_x, int touch_y) {
 //================================== end normal plot input ============================================
 
 #ifdef NANOVNA_F303
-bool ui_tune_active(void) {return ui_mode==UI_TUNE || ui_mode==UI_MULTI || ui_mode==UI_RESPONSE;}
+bool ui_tune_active(void) {return ui_mode==UI_TUNE || ui_mode==UI_MULTI || ui_mode==UI_RESPONSE || ui_mode==UI_CABLE;}
 #endif
 #ifdef H4_GRID_MENU
 #define BREEZE_RESPONSE_UI 1
+#define BREEZE_CABLE_UI 1
 static bool response_frame(bool completed);
+static bool cable_frame(bool completed);
 #include "breeze_graph.inc"
 #include "antenna_tune.inc"
 #include "frequency_response.inc"
+#include "cable_analysis.inc"
 #elif defined(NANOVNA_F303)
 bool ui_tune_frame(bool completed) {(void)completed;return false;}
 #endif
@@ -6038,6 +6216,8 @@ static const struct {
   [UI_TUNE] = {tune_lever,tune_touch},
   [UI_MULTI] = {multi_lever,multi_touch},
   [UI_RESPONSE] = {response_lever,response_touch},
+  [UI_CABLE] = {cable_lever,cable_touch},
+  [UI_CABLE_PICKER] = {cable_picker_lever,cable_picker_touch},
 #endif
   [UI_NORMAL ] = {ui_normal_lever , ui_normal_touch},
   [UI_MENU   ] = {ui_menu_lever   , ui_menu_touch},
@@ -6079,14 +6259,14 @@ void breeze_ui_usb_show(bool storage, bool card, const char *status) {
   pixel_t msc_bg=storage?GRID_EXIT:GRID_TILE;
   grid_fill(8,46,464,80,cdc_bg);
   grid_text(240,72,"Serial / CDC",&aa_font_22,448,GRID_TEXT,cdc_bg);
-  grid_text(240,105,storage?"Inactive":"Active - PC control",&aa_font_17,448,GRID_SECONDARY,cdc_bg);
+  grid_text(240,105,storage?"Inactive":"Active - PC control",&aa_font_22,448,GRID_SECONDARY,cdc_bg);
   grid_fill(8,134,464,80,msc_bg);
   grid_text(240,160,"Mass Storage",&aa_font_22,448,card||storage?GRID_TEXT:GRID_SECONDARY,msc_bg);
-  grid_text(240,193,storage?status:card?"Access to microSD":"microSD unavailable",&aa_font_17,448,GRID_SECONDARY,msc_bg);
+  grid_text(240,193,storage?status:card?"Access to microSD":"microSD unavailable",&aa_font_22,448,GRID_SECONDARY,msc_bg);
   if (storage) {
     grid_fill(8,222,464,80,GRID_TILE);
     grid_text(240,248,"Cancel",&aa_font_22,448,GRID_TEXT,GRID_TILE);
-    grid_text(240,282,"Eject in Windows first",&aa_font_13,448,GRID_SECONDARY,GRID_TILE);
+    grid_text(240,282,"Eject in Windows first",&aa_font_22,448,GRID_SECONDARY,GRID_TILE);
   } else {
     grid_text(240,248,"Unplug USB to return",&aa_font_17,448,GRID_SECONDARY,GRID_BG);
     grid_text(240,282,status,&aa_font_13,448,GRID_SECONDARY,GRID_BG);
@@ -6157,7 +6337,7 @@ void ui_process(void) {
   if (operation_requested&OP_TOUCH)
     ui_process_touch();
 #ifdef H4_GRID_MENU
-  if (!profi_active && (ui_mode==UI_MENU || ui_mode==UI_KEYPAD
+  if (!profi_active && (ui_mode==UI_MENU || ui_mode==UI_KEYPAD || ui_mode==UI_CABLE_PICKER
 #ifdef __SD_FILE_BROWSER__
       || ui_mode==UI_BROWSER
 #endif

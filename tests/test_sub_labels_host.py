@@ -36,15 +36,15 @@ static freq_t get_sweep_frequency(int i){return sweep[i];}
 formatter=fmt[fmt.index('// Enable [flags]'):]
 metrics=part(ui,'static const aa_glyph_t *aa_glyph(', 'static pixel_t aa_mix(')+part(ui,'static int aa_line_width(', 'static void aa_line(')+part(ui,'static int get_lines_count(', 'static void ensure_selection(')
 stub=r'''
-static int rendered, heights[16], ys[16], widths[16], clipped;
+static int rendered, heights[16], ys[16], widths[16], colors[16], clipped;
 static void aa_line(const aa_font_t *font,const unsigned char *p,const unsigned char *end,int x,int y,int right,pixel_t *fg,pixel_t bg){
  (void)fg;(void)bg;assert(rendered<16);int w=aa_line_width(font,p,end);
- heights[rendered]=font->height;ys[rendered]=y;widths[rendered]=w;rendered++;
+ colors[rendered]=*fg;heights[rendered]=font->height;ys[rendered]=y;widths[rendered]=w;rendered++;
  if(x+w>right)clipped++;
 }
 static void reset(void){rendered=clipped=0;}
 '''
-layout=part(ui,'// Choose a font for each line independently.', 'static void sub_draw(')
+layout=part(ui,'// One font policy for all Breeze menu buttons:', 'static void sub_draw(')
 main=r'''
 static void check(uint32_t a,uint32_t b,int width){
  char label[64], native[64];sweep[0]=a;sweep[1]=b;
@@ -53,8 +53,8 @@ static void check(uint32_t a,uint32_t b,int width){
  if(aa_width(&aa_font_13,strchr(native,'\n')+1)<=width)assert(!strcmp(label,native));
  assert(strlen(label)<sizeof(label));
  assert(aa_width(&aa_font_13,strchr(label,'\n')+1)<=width);
- reset();sub_label((sub_rect_t){0,0,width+16,64},label,8,width+8,0,1);
- assert(rendered==2&&!clipped&&heights[0]==18&&ys[0]>=2&&ys[1]>=ys[0]+heights[0]&&ys[1]+heights[1]<=62);
+ reset();sub_label((sub_rect_t){0,0,width+16,64},label,8,width+8,0,1,1);
+ assert(rendered==2&&!clipped&&heights[0]==22&&ys[0]>=2&&ys[1]>=ys[0]+heights[0]&&ys[1]+heights[1]<=62);
  printf("%s (%d px at 13; rendered %d/%d)\n",label,aa_width(&aa_font_13,strchr(label,'\n')+1),heights[0],heights[1]);
 }
 int main(void){
@@ -72,13 +72,13 @@ int main(void){
  sweep[0]=999999999;sweep[1]=1000000000;
  sub_sweep_label(label,sizeof(label),w);
  assert(strstr(label,"999.999999MHz-1.000000000GHz")||strstr(label,"999999999 - 1000000000 Hz"));
- reset();sub_label((sub_rect_t){0,0,230,64},"Bands / range\nWWWWWWWWWWWWWWWWWW",8,222,0,1);
- assert(rendered==2&&!clipped&&heights[0]==18&&heights[1]==15);
- reset();sub_label((sub_rect_t){0,0,230,50},"C0: 101p\nStart 50kHz\nStop 900MHz",8,222,0,1);
+ reset();sub_label((sub_rect_t){0,0,230,64},"Bands / range\nWWWWWWWWWWWWWWWWWW",8,222,0,1,1);
+ assert(rendered==2&&!clipped&&heights[0]==22&&heights[1]==15);
+ reset();sub_label((sub_rect_t){0,0,230,50},"C0: 101p\nStart 50kHz\nStop 900MHz",8,222,0,1,1);
  assert(rendered==3&&!clipped&&ys[2]+heights[2]<=48);
- reset();sub_label((sub_rect_t){0,0,466,82},"Bands\n40m + 30m + 20m\n7.000 000 MHz - 14.350 000 MHz",8,458,0,1);
- assert(rendered==3&&!clipped&&heights[0]==18&&heights[1]==18&&heights[2]==18);
- // Band range and Select bands keep their existing 17/13 px sizes.
+ reset();sub_label((sub_rect_t){0,0,466,82},"Bands\n40m + 30m + 20m\n7.000 000 MHz - 14.350 000 MHz",8,458,0,1,1);
+ assert(rendered==3&&!clipped&&heights[0]==22&&heights[1]==22&&heights[2]==22);
+ // Band range uses the same maximum-fit policy; preserve exact frequencies.
  // Bound every possible native representation through 2 GHz by the
  // largest digit width and the GHz format (10 digits per endpoint).
  int worst13=20*digit+aa_width(&aa_font_13,".   GHz - .   GHz");
@@ -89,12 +89,29 @@ int main(void){
  plot_printf(full,sizeof(full),"%q" S_Hz " - %q" S_Hz,1999999999u,2000000000u);
  assert(strlen(full)==37&&aa_width(&aa_font_13,full)<=256);
  plot_printf(tile,sizeof(tile),"Bands\nTest\n%s",full);
- reset();sub_label((sub_rect_t){0,0,466,82},tile,8,458,0,1);
- assert(rendered==3&&!clipped&&heights[0]==18&&heights[1]==18&&heights[2]==18);
+ reset();sub_label((sub_rect_t){0,0,466,82},tile,8,458,0,1,1);
+ assert(rendered==3&&!clipped&&heights[0]==22&&heights[1]==22&&heights[2]==22);
  plot_printf(tile,sizeof(tile),"Stop\n%q" S_Hz,1999999999u);
- reset();sub_label((sub_rect_t){0,0,231,60},tile,8,223,0,1);
- assert(rendered==2&&!clipped&&heights[0]==18&&heights[1]==18);
+ reset();sub_label((sub_rect_t){0,0,231,60},tile,8,223,0,1,1);
+ assert(rendered==2&&!clipped&&heights[0]==22&&heights[1]==22);
  printf("Native range worst-case width: %d / 256 px (13), %d / 450 px (17)\n",worst13,worst17);
+ reset();sub_label((sub_rect_t){6,107,233,65},"Measure\nVelocity factor",14,231,0,1,1);
+ assert(rendered==2&&!clipped&&heights[0]==22&&heights[1]==22&&ys[1]+heights[1]<=170&&colors[0]==1&&colors[1]==1);
+ reset();sub_label((sub_rect_t){241,177,233,65},"Measure cable\nCH0 - Cable - SHORT",249,466,0,1,2);
+ assert(rendered==2&&!clipped&&heights[0]==22&&ys[1]+heights[1]<=240&&colors[0]==1&&colors[1]==2);
+ reset();sub_label((sub_rect_t){6,247,233,65},"Back",14,231,0,1,2);
+ assert(rendered==1&&!clipped&&heights[0]==22);
+ // Width and height force the same 22 -> 17 -> 13 policy, with no overflow.
+ reset();sub_label((sub_rect_t){0,0,231,23},"Back",8,223,0,1,1);
+ assert(rendered==1&&!clipped&&heights[0]==18&&ys[0]>=2&&ys[0]+heights[0]<=21);
+ reset();sub_label((sub_rect_t){0,0,231,19},"Back",8,223,0,1,1);
+ assert(rendered==1&&!clipped&&heights[0]==15&&ys[0]==2);
+ reset();sub_label((sub_rect_t){0,0,231,40},"Measure\nCable length",8,223,0,1,1);
+ assert(rendered==2&&!clipped&&heights[0]==18&&heights[1]==15&&ys[1]+heights[1]<=38);
+ reset();sub_label((sub_rect_t){0,0,468,65},"Frequency range\n100 kHz - 100 MHz",8,460,0,1,1);
+ assert(rendered==2&&!clipped&&colors[0]==1&&colors[1]==1&&heights[0]==22&&heights[1]==22);
+ reset();sub_label((sub_rect_t){0,0,233,65},"Velocity factor\n69.5%",8,225,0,1,1);
+ assert(rendered==2&&!clipped&&colors[0]==1&&colors[1]==1&&heights[0]==22&&heights[1]==22);
  puts("Per-line font and original frequency formatting tests passed.");
 }
 '''

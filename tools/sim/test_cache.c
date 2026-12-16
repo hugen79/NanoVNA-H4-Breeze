@@ -111,7 +111,10 @@ int main(void){
   for(size_t i=0;i<sizeof(breeze_plot_memory);++i)
     assert(((const unsigned char *)&breeze_plot_memory)[i]==0);
   memset(trace_index,0xa5,sizeof(trace_index));plot_cache_set_antenna();test_blocked();
-  plot_cache_set_native(false);assert(!plot_cache_antenna_owned());assert(plot_cache_breeze_owned() && !plot_cache_response_owned());
+  plot_cache_set_cable();assert(plot_cache_cable_owned() && !plot_cache_breeze_owned() && !plot_cache_antenna_owned());
+  for(size_t i=0;i<sizeof(breeze_plot_memory);++i)assert(((const unsigned char *)&breeze_plot_memory)[i]==0);
+  memset(trace_index,0xa5,sizeof(trace_index));plot_cache_set_cable();test_blocked();
+  plot_cache_set_native(false);assert(!plot_cache_antenna_owned() && !plot_cache_cable_owned());assert(plot_cache_breeze_owned() && !plot_cache_response_owned());
   for(size_t i=0;i<sizeof(breeze_plot_memory);++i)
     assert(((const unsigned char *)&breeze_plot_memory)[i]==0);
   memset(trace_index,0xa5,sizeof(trace_index));plot_cache_set_native(false);

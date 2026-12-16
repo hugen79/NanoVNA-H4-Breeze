@@ -85,8 +85,10 @@ static void browser_draw_button(int idx, const char *txt) {
   b.border = (idx == selection) ? BROWSER_BUTTON_BORDER|BUTTON_BORDER_FALLING : BROWSER_BUTTON_BORDER|BUTTON_BORDER_RISE;
   if (txt == NULL) b.border|= BUTTON_BORDER_NO_FILL;
 #ifdef H4_GRID_MENU
-  if (!breeze_browser_button(btn.x,btn.y,btn.w,btn.h,b.border&BUTTON_BORDER_WIDTH_MASK,
-       idx==selection,idx==FILE_BUTTON_DEL && (browser_mode&BROWSER_DELETE),txt!=NULL))
+  if (breeze_browser_button(btn.x,btn.y,btn.w,btn.h,b.border&BUTTON_BORDER_WIDTH_MASK,
+       idx==selection,idx==FILE_BUTTON_DEL && (browser_mode&BROWSER_DELETE),txt!=NULL)) {
+    if (!txt || breeze_browser_label(btn.x,btn.y,btn.w,btn.h,txt,foreground_color,background_color)) return;
+  } else
 #endif
     ui_draw_button(btn.x, btn.y, btn.w, btn.h, &b);
   if (txt) lcd_printf(btn.x + btn.ofs, btn.y + (btn.h - FONT_STR_HEIGHT) / 2, txt);
