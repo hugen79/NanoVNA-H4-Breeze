@@ -25,6 +25,7 @@ band = [part(ui, 'static H4_UI_CCM_ZERO h4_band_t band_sd', '// Use the original
         part(ui, 'static UI_FUNCTION_ADV_CALLBACK(tune_setting)', 'static const menuitem_t menu_mode_actions[]='),
         part(ui, 'static unsigned antenna_graph(void)', 'static unsigned mode_marker_index'),
         part(ui, 'static unsigned response_graph(void)', '// Keep Cable Analysis setup'),
+        part(ui, '// Cable Loss shares the existing keypads', 'static const menuitem_t menu_mode_tdr_actions[]='),
         part(ui, 'static int get_lines_count(', 'static void ensure_selection'),
         part(ui, '#define SUB_X 7', 'static const char *sub_title'),
         part(ui, '// One font policy for all Breeze menu buttons:', 'static void sub_draw')]

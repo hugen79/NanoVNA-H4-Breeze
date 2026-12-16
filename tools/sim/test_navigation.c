@@ -63,6 +63,7 @@ static void breeze_show_launcher(void);
 static void menu_push_submenu(const menuitem_t *);
 static void menu_set_submenu(const menuitem_t *);
 static const menuitem_t menu_profi[];
+static bool loss_menu_disabled(const menuitem_t *m){(void)m;return false;}
 #include "navigation_shared.inc"
 int main(void){
   breeze_show_launcher();

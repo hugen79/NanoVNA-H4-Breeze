@@ -47,20 +47,20 @@ and does not store the cable name. See [Cable Analysis](Breeze-0.8.0-cable-analy
   read or written, and are not migrated or deleted automatically. The band
   table is still loaded independently from the versioned bands.ini; see
   [Band Manager](H4-band-manager.md).
-- C0-C2 are shared. Breeze Save/Recall update only calibration data; native
+- C0-C1 are shared. Breeze Save/Recall update only calibration data; native
   Profi Save/Recall keep their original full-record behavior. Profiles refer
   to a slot and correction options, never coefficients. Save a newly measured
-  calibration into C0-C2 before switching modes; unsaved coefficients cannot
+  calibration into C0-C1 before switching modes; unsaved coefficients cannot
   be retained across modes. Incompatible or missing calibration is not applied.
 - Global Settings and the original CONFIG/RTC persistence remain unchanged.
   `Settings > Expert settings > Reset` offers four confirmed operations:
-  Reset HW CONFIG (CONFIG only), Clear calibration (all C0-C2 records),
+  Reset HW CONFIG (CONFIG only), Clear calibration (all C0-C1 records),
   Reset profiles (both Breeze A/B pages and `profiles.bin` on the mounted SD),
   Factory reset (all internal saved settings, five measurement backup registers
   and `profiles.bin`). Each restarts the device. The clock/calendar, bands.ini
   and all other SD files are untouched. A removed card cannot be reset; a card
   that does not respond to initialization cannot be distinguished from absence.
-  Clearing C0-C2 also removes the native parameters saved in those records;
+  Clearing C0-C1 also removes the native parameters saved in those records;
   retained Breeze profiles referencing empty slots cannot apply calibration.
   The original protected console `clearconfig 1234` retains its existing
   CONFIG + calibration erase behavior and manual restart requirement.
@@ -89,11 +89,12 @@ access while the computer owns the card.
 
 ## Flash format and recovery
 
-The two pages at 0x08032800 and 0x08033000 are 2048 bytes each. A record is
+The two pages at 0x08036800 and 0x08037000 are 2048 bytes each. A record is
 1720 bytes: six 32-bit header words (magic, version, record size, sequence,
 band hash, last active mode), nine 188-byte Breeze profiles, and a final
 CRC-32/ISO-HDLC word. It contains no Profi record. Each profile is a 68-byte
-range and a 120-byte view. Future incompatible layouts must bump the version;
+range and a 120-byte view. Version 2 rejects previous slot mappings and version-1 records; the existing
+recovery path creates defaults without migration. Future incompatible layouts must bump the version;
 there is no legacy decoding or migration. The reader validates version, size,
 CRC and field ranges before installing anything. Changed band tables clear
 stored selection masks while retaining the explicit sweep endpoints.

@@ -156,9 +156,10 @@ typedef uint32_t freq_t;
 typedef struct {char label[64];int icon;} button_t;
 enum { MT_ADV_CALLBACK, MT_CALLBACK, MT_SUBMENU, MT_NEXT };
 typedef struct {int type;uint16_t data;const char *label;const void *reference;} menuitem_t;
-enum { KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP };
+enum { KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP, KM_CABLE_LEN, KM_CABLE_VF };
+#define S_METRE "m"
 static unsigned menu_current_level;
-static const menuitem_t menu_swr[], menu_response[], menu_band_range[];
+static const menuitem_t menu_swr[], menu_response[], menu_band_range[], menu_mode_loss_actions[], menu_loss_length[];
 static const menuitem_t menu_mode_cable_actions[]={{MT_NEXT,0,NULL,NULL}}, menu_mode_cable[]={{MT_NEXT,0,NULL,NULL}}, menu_cable_range[]={{MT_NEXT,0,NULL,NULL}};
 static const menuitem_t menu_theme[]={{MT_NEXT,0,NULL,NULL}}, menu_config[]={{MT_NEXT,0,NULL,NULL}};
 // The host UI does not expose destructive resets; these identities let it
@@ -221,12 +222,15 @@ static void mode_disk_save(bool force){
 }
 static uint32_t get_sweep_frequency(int type){return type==ST_START?sweep_start:sweep_stop;}
 static void menu_move_back(bool draw){(void)draw;if(menu_current_level)--menu_current_level;menu_invalidate_display();}
-static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(false);menu_stack[0]=(mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS)?menu_response:menu_swr;host_cal=false;host_launcher=false;editing=-1;}
+static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(false);menu_stack[0]=(mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS)?menu_response:mode_active==H4_MODE_CABLE_LOSS?menu_mode_loss_actions:menu_swr;host_cal=false;host_launcher=false;editing=-1;}
 static void menu_draw(int mask);
 static void touch_wait_release(void){}
 static uint16_t btn_wait_release(void){return 0;}
 static int simulated_mv=3980;
 static int adc_vbat_read(void){return simulated_mv;}
+#define BREEZE_ADAPTIVE_SD 1
+#define CH_CFG_ST_FREQUENCY 1000u
+#include "breeze_cable_adaptive.h"
 #include "header_shared.inc"
 static bool save_ppm(const char *path){
   FILE *fp=fopen(path,"wb"); if(!fp){perror(path);return false;}
@@ -238,6 +242,7 @@ static bool save_ppm(const char *path){
   }
   return fclose(fp)==0;
 }
+static void cable_back_cb(uint16_t data){(void)data;menu_move_back(false);}
 static unsigned host_screen_captures;
 static void h4_capture_screen(void){if(save_ppm("breeze-screenshot.ppm")){++host_screen_captures;puts("Saved breeze-screenshot.ppm");}}
 #include "band_shared.inc"
@@ -245,6 +250,20 @@ static void h4_capture_screen(void){if(save_ppm("breeze-screenshot.ppm")){++host
 #define BREEZE_CABLE_UI 1
 #include "breeze_graph.inc"
 #include "antenna_tune.inc"
+/* Hardware boundary only: exercise the exact shared adaptive UI branches. */
+static unsigned host_sd_status=BR_SD_ABSENT,host_sd_searches,host_sd_points=76,host_sd_ms=350;
+static float host_sd_length=20;
+static unsigned breeze_sd_cable_search(bool measure_vf,float known,breeze_cable_result_t *r,uint16_t *samples) {
+  ++host_sd_searches;*samples=host_sd_points;
+  *r=(breeze_cable_result_t){.status=BR_CABLE_CHECK_RANGE};
+  if(host_sd_status==BR_SD_USED) {
+    host_ticks+=host_sd_ms; // demonstration clock, not a measured hardware duration
+    *r=(breeze_cable_result_t){.quarter_hz=2473288,.length_m=host_sd_length,.vf_percent=66,
+      .z0_ohm=50,.delay_ns=101.08,.valid=15,.termination=BR_CABLE_TERM_OPEN,.status=BR_CABLE_OK};
+    if(measure_vf)r->length_m=known;else r->vf_percent=known;
+  }
+  return host_sd_status;
+}
 #include "frequency_response.inc"
 #include "cable_analysis.inc"
 /* Host storage and input adapters. Band logic and tile geometry above come from ui.c. */
@@ -299,7 +318,7 @@ static void menu_draw(int mask){
     for(int i=0;i<12;++i){int x=7+(i%3)*157,y=83+(i/3)*58;grid_fill(x,y,152,53,GRID_TILE);grid_text(x+76,y+26,keys[i],&aa_font_22,148,GRID_TEXT,GRID_TILE);}return;
   }
   if(host_cal){breeze_header_begin("Calibration (simulated)",36);grid_text(240,95,(cal_status&CALSTAT_APPLY)?"Correction enabled":"Correction disabled",&aa_font_22,460,GRID_TEXT,GRID_BG);grid_text(240,145,"Click to toggle simulated CAL",&aa_font_17,460,GRID_TEXT,GRID_BG);grid_text(240,280,"Back",&aa_font_22,460,GRID_TEXT,GRID_BG);return;}
-  const char *title=m==menu_response?(mode_active==H4_MODE_ANTENNA_ANALYSIS?"Antenna analysis":"Frequency response"):m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
+  const char *title=m==menu_mode_loss_actions?"Cable Loss":m==menu_loss_length?"Cable length":m==menu_response?(mode_active==H4_MODE_ANTENNA_ANALYSIS?"Antenna analysis":"Frequency response"):m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
   if(m==band_picker){
     breeze_header_begin("",36);breeze_header_title(title,10,320);
     char range[48];plot_printf(range,sizeof(range),"%qHz - %qHz",band_draft.start,band_draft.stop);
@@ -309,12 +328,13 @@ static void menu_draw(int mask){
   int count=menu_count(m);
   for(int i=0;i<count;++i){sub_rect_t r=sub_rect(i,count);button_t b={.icon=BUTTON_ICON_NONE};
     const menuitem_t *item=m+i;
-    bool disabled=m==menu_response && i==2 && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3;
+    bool disabled=loss_menu_disabled(item) || (m==menu_response && i==2 && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3);
     if(item->type==MT_ADV_CALLBACK)((void(*)(uint16_t,button_t*))item->reference)(item->data,&b);
     else snprintf(b.label,sizeof(b.label),"%s",item->type==MT_NEXT?"Back":item->label);
     if((m==menu_swr || m==menu_response) && i==0)sub_sweep_label(b.label,sizeof(b.label),r.w-16);
-    if((m==menu_swr || m==menu_response) && i==5)strcpy(b.label,"Calibration\nSimulated");
-    bool back=item->type==MT_NEXT || item->reference==(const void*)menu_back_cb || (item->reference==(const void*)menu_band_page_cb && item->data==0);
+    if((m==menu_swr || m==menu_response || m==menu_mode_loss_actions) && i==5)strcpy(b.label,"Calibration\nSimulated");
+    if(m==menu_mode_loss_actions && i==0)plot_printf(b.label,sizeof(b.label),"Frequency range\n%qHz - %qHz",sweep_start,sweep_stop);
+    bool back=item->type==MT_NEXT || item->reference==(const void*)menu_back_cb || item->reference==(const void*)cable_back_cb || (item->reference==(const void*)menu_band_page_cb && item->data==0);
     pixel_t bg=back?GRID_EXIT:GRID_TILE,fg=disabled?GRID_SECONDARY:GRID_TEXT;
     unsigned band_state=band_tile_state(item);
     if(band_state){
@@ -326,7 +346,7 @@ static void menu_draw(int mask){
     if((m==menu_swr || m==menu_response) && i==3)grid_text(240,r.y+r.h/2,"Plot",&aa_font_22,440,GRID_TEXT,bg);
     else if(band_state)
       grid_text(r.x+r.w/2,r.y+r.h/2,b.label,band_tile_font(b.label,r.w-16,r.h-4),r.w-16,fg,bg);
-    else sub_label(r,b.label,r.x+(b.icon>=0?27:8),r.x+r.w-8,bg,fg,fg);
+    else sub_label(r,b.label,r.x+(b.icon>=0?27:8),r.x+r.w-8,bg,fg,m==menu_mode_loss_actions && i==3?GRID_SECONDARY:fg);
   }
 }
 static void select_band(int i){
@@ -375,7 +395,7 @@ static void click(int x,int y){
   if(editing>=0){if(x>=7 && x<478 && y>=83 && y<315){const int keys[]={7,8,9,4,5,6,1,2,3,10,0,11};edit_key(keys[(y-83)/58*3+(x-7)/157]);}return;}
   if(host_cal){if(y>240)host_cal=false;else cal_status^=CALSTAT_APPLY;menu_draw(-1);return;}
   const menuitem_t *m=menu_stack[menu_current_level];int i=sub_hit_test(x,y,menu_count(m));if(i<0)return;
-  if(m==menu_response && i==2 && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3)return;
+  if(loss_menu_disabled(m+i) || (m==menu_response && i==2 && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3))return;
   const menuitem_t *item=m+i;
   if(item->type==MT_ADV_CALLBACK)((void(*)(uint16_t,button_t*))item->reference)(item->data,NULL);
   else if(item->type==MT_CALLBACK)((void(*)(uint16_t))item->reference)(item->data);
@@ -1039,14 +1059,14 @@ static void test_cable_screen(void) {
   h4_mode_range saved=*p;
   mode_active=H4_MODE_CABLE;set_sweep_range(100000,100000000);sweep_points=401;
   cal_frequency0=sweep_start;cal_frequency1=sweep_stop;cal_sweep_points=sweep_points;
-  cal_power=current_props._power;cal_status=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER;
+  cal_power=current_props._power;cal_status=SIM_FULL_CAL;
   p->swr_scale=0;p->swr_limit=1;p->expansion=5;velocity_factor=66; // ignored old SHORT selector
   cable_open();assert(ui_mode==UI_CABLE && plot_cache_cable_owned());
   cable_test_samples(false,12.48f,0.665f);ui_tune_frame(true);
   breeze_cable_workspace_t *w=&breeze_plot_memory.cable;
   assert(!w->ready && !w->fresh && w->cal==CABLE_CAL_OK);
-  assert(breeze_cal_state()==BREEZE_CAL_OK); // Cable uses OSL in the same header
-  mode_active=H4_MODE_RESPONSE;assert(breeze_cal_state()==BREEZE_CAL_OFF);mode_active=H4_MODE_CABLE;
+  assert(breeze_cal_state()==BREEZE_CAL_OK);
+  cal_status&=~CALSTAT_ET;assert(breeze_cal_state()==BREEZE_CAL_OFF);cal_status=SIM_FULL_CAL;
   ui_tune_frame(false);assert(!w->ready);
   ui_tune_frame(true);assert(w->ready && w->result.valid==15);
   assert(fabsf(w->result.length_m-12.48f)<0.02f && fabsf(w->result.z0_ohm-50)<0.5f);
@@ -1150,7 +1170,7 @@ static void test_cable_screen(void) {
   cal_power++;ui_tune_frame(true);assert(w->cal==CABLE_CAL_POWER && !w->ready && !w->result.valid);
   assert(!strcmp(cable_termination(),"Unknown"));
   cal_power--;cal_status&=~CALSTAT_APPLY;ui_tune_frame(true);assert(w->cal==CABLE_CAL_BAD && !w->ready);
-  cal_status=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER;cal_sweep_points=201;
+  cal_status=SIM_FULL_CAL;cal_sweep_points=201;
   p->swr_scale=1;p->swr_limit=0;real_cable_len=12.48f; // ignored old OPEN selector
   cable_test_samples(true,12.48f,0.66f);ui_tune_frame(false);assert(w->discard && !w->ready && w->cal==CABLE_CAL_INT);
   ui_tune_frame(true);assert(!w->ready && !w->discard);ui_tune_frame(true);
@@ -1161,7 +1181,120 @@ static void test_cable_screen(void) {
   cable_touch(60,298);assert(ui_mode==UI_MENU && plot_cache_breeze_owned());
   *p=saved;cal_status=flags;cal_power=power;cal_frequency0=f0;cal_frequency1=f1;cal_sweep_points=calpoints;
   sweep_points=oldpoints;velocity_factor=oldvf;real_cable_len=oldlen;
-  puts("Cable result UI: OSL / sweep freshness / length / VF / details / three buttons / Save / Back / calibration rejection: PASS");
+  puts("Cable result UI: SOLT / sweep freshness / length / VF / details / three buttons / Save / Back / calibration rejection: PASS");
+}
+static void test_loss_screen(void) {
+  const int oldflags=cal_status,oldpower=cal_power,oldpoints=sweep_points,oldvf=velocity_factor;
+  const uint32_t olda=cal_frequency0,oldb=cal_frequency1;
+  const int oldcalpoints=cal_sweep_points;const float oldlen=real_cable_len;
+  h4_mode_range *p=h4_mode_range_for(H4_MODE_CABLE_LOSS),saved=*p;
+  h4_mode_defaults(p);p->swr_scale=H4_LENGTH_NONE;p->swr_limit=0;
+  host_open_mode(H4_MODE_CABLE_LOSS);set_sweep_range(100000,100000000);sweep_points=401;
+  cal_frequency0=sweep_start;cal_frequency1=sweep_stop;cal_sweep_points=sweep_points;cal_power=current_props._power;cal_status=SIM_FULL_CAL;
+  velocity_factor=66;real_cable_len=12.48f;
+  menu_draw(-1);assert(save_ppm("build/cable-loss-setup.ppm"));
+  click(350,140);assert(menu_stack[menu_current_level]==menu_loss_length);
+  assert(loss_menu_disabled(&menu_loss_length[1])&&loss_menu_disabled(&menu_loss_length[2]));
+  click(240,70);assert(p->swr_scale==H4_LENGTH_MANUAL && !loss_menu_disabled(&menu_loss_length[1]) && loss_menu_disabled(&menu_loss_length[2]));
+  click(240,70);assert(p->swr_scale==H4_LENGTH_AUTO && loss_menu_disabled(&menu_loss_length[1]) && !loss_menu_disabled(&menu_loss_length[2]));
+  assert(save_ppm("build/cable-loss-length.ppm"));
+  click(120,280);assert(menu_stack[menu_current_level]==menu_mode_loss_actions);
+  cable_test_samples(false,12.48f,.66f);
+  response_open();response_frame(true);response_frame(true);
+  breeze_response_workspace_t *w=&breeze_plot_memory.response;
+  assert(w->ready && w->loss_length_attempted && fabsf(w->loss_length-12.48f)<.1f);
+  response_back();p->swr_limit=1;
+  for(int i=0;i<sweep_points;++i){
+    double phase=-6.283185307179586*12.48*getFrequency(i)/(299792458.0*.66);
+    double a=pow(10.0,-(0.5+4.0*i/(sweep_points-1))/20.0);
+    measured[1][i][0]=a*cos(phase);measured[1][i][1]=a*sin(phase);
+  }
+  response_open();response_frame(true);response_frame(true);
+  assert(w->ready && w->loss_length_attempted && fabsf(w->loss_length-12.48f)<.05f);
+  assert(fabsf(w->value[0][0]-.5f)<.01f && fabsf(w->value[0][400]-4.5f)<.01f);
+  assert(save_ppm("build/cable-loss-s21.ppm"));
+  response_touch(420,298);assert(w->memory_menu);response_memory_action(0);assert(w->memory_valid);response_memory_action(3);
+  response_zoom();assert(w->zoom==2);response_frame(true);assert(w->loss_length_attempted);
+  response_back();assert(sweep_start==100000&&sweep_stop==100000000);
+  p->swr_scale=H4_LENGTH_NONE;response_open();response_frame(true);response_frame(true);assert(w->ready && w->loss_length==0);
+  cal_status&=~CALSTAT_ET;response_frame(true);assert(!w->ready && !w->loss_length);
+  response_back();
+  p->swr_scale=H4_LENGTH_MANUAL;cal_status=SIM_FULL_CAL;response_open();response_frame(true);response_frame(true);assert(w->ready && fabsf(w->loss_length-12.48f)<.01f);response_back();
+  char text[28];response_loss_length_text(text,"Est. length: ",.1012f);
+  assert(!strcmp(text,"Est. length: 101.2 mm"));
+  response_loss_length_text(text,"Length: ",12.48f);assert(!strcmp(text,"Length: 12.480 m"));
+  p->swr_scale=H4_LENGTH_AUTO;p->swr_limit=1;
+  for(int i=0;i<sweep_points;++i){
+    double phase=-6.283185307179586*.1012*getFrequency(i)/(299792458.0*.66);
+    double a=pow(10.0,-(.0284+.004*sin(i*.2))/20.0);
+    measured[1][i][0]=a*cos(phase);measured[1][i][1]=a*sin(phase);
+  }
+  response_open();response_frame(true);response_frame(true);
+  assert(w->ready && fabsf(w->loss_length-.1012f)<.0005f);
+  w->axis[0].lo=-.75f;w->axis[0].hi=.75f;
+  response_background();response_graph_draw();
+  for(unsigned c=0;c<2;++c)for(int i=0;i<=6;++i){
+    float factor=c?100.0f/w->loss_length:1.0f;
+    response_loss_tick(text,(-.75f+.25f*i)*factor,.25f*factor,c?60:46);
+    assert(aa_width(&aa_font_13,text)<=(c?60:46)-4);
+    int y=FR_Y+(FR_H-1)*i/6;bool ink=false;
+    for(int row=y-6;row<=y+6;++row)for(int x=c?FR_X+FR_W:0;x<(c?LCD_WIDTH:FR_X);++x)
+      if(frame[row][x]!=breeze_theme.background)ink=true;
+    assert(ink);
+  }
+  assert(save_ppm("build/cable-loss-short.ppm"));response_back();
+  *p=saved;cal_status=oldflags;cal_power=oldpower;sweep_points=oldpoints;velocity_factor=oldvf;real_cable_len=oldlen;cal_frequency0=olda;cal_frequency1=oldb;cal_sweep_points=oldcalpoints;
+  puts("Cable Loss UI: length menu / disabled states / S11 and S21 / manual and none / zoom / memory / full calibration: PASS");
+}
+static void test_adaptive_sd_ui(void) {
+  h4_mode_range *p=h4_mode_range_for(H4_MODE_CABLE),saved=*p;
+  unsigned oldflags=cal_status;int oldvf=velocity_factor;
+  p->swr_scale=0;velocity_factor=66;cal_status=0;
+  host_sd_status=BR_SD_USED;unsigned searches=host_sd_searches;
+  mode_active=H4_MODE_CABLE;cable_open();ui_tune_frame(false);
+  breeze_cable_workspace_t *w=&breeze_plot_memory.cable;
+  assert(w->ready&&w->sd_search==BR_SD_USED&&w->cal==CABLE_CAL_INT&&w->points==76&&w->result.length_m==20);
+  assert(breeze_header_cal==BREEZE_CAL_INT&&ui_cable_adaptive_idle());
+  assert(host_sd_searches==searches+1);
+  assert(save_ppm("build/cable-adaptive-sd.ppm"));
+  // Repeated acquisition updates the live report without resetting focus.
+  w->focus=1;cable_buttons();host_sd_length=1.052f;host_sd_points=126;host_sd_ms=288;
+  ui_tune_frame(false);assert(host_sd_searches==searches+2);
+  assert(w->ready&&w->result.length_m==1.052f&&w->points==126&&w->elapsed_ms==288&&w->focus==1);
+  assert(!(sweep_mode&SWEEP_ONCE));
+  // Incremental live footer and report equal a clean full redraw.
+  memcpy(reference,frame,sizeof(frame));cable_background();assert(!memcmp(reference,frame,sizeof(frame)));
+  cable_touch(240,298);assert(w->details&&ui_cable_adaptive_idle());
+  host_sd_length=16.063f;host_sd_points=84;host_sd_ms=206;
+  ui_tune_frame(false);assert(w->details&&w->result.length_m==16.063f&&host_sd_searches==searches+3);
+  host_sd_status=BR_SD_ABORTED;ui_tune_frame(false);
+  assert(w->details&&w->result.length_m==16.063f&&w->sd_search==BR_SD_USED);
+  host_sd_status=BR_SD_USED;cable_touch(60,298);cable_touch(60,298);
+  assert(ui_mode==UI_MENU&&!ui_cable_adaptive_idle());
+  host_sd_status=BR_SD_ERROR;cable_open();ui_tune_frame(false);
+  assert(w->sd_search==BR_SD_ERROR&&!w->result.valid&&breeze_header_cal==BREEZE_CAL_OFF);
+  assert(!strcmp(cable_status(),"SD CAL error"));
+  searches=host_sd_searches;ui_tune_frame(false);assert(host_sd_searches==searches);
+  host_ticks+=250;host_sd_status=BR_SD_USED;ui_tune_frame(false);
+  assert(host_sd_searches==searches+1&&w->result.valid&&w->sd_search==BR_SD_USED);
+  host_sd_status=BR_SD_ABSENT;ui_tune_frame(false);
+  assert(!ui_cable_adaptive_idle()&&!w->ready&&(sweep_mode&SWEEP_ONCE));
+  cable_touch(60,298);
+  host_sd_length=20;host_sd_points=76;host_sd_ms=350;
+  *p=saved;p=h4_mode_range_for(H4_MODE_CABLE_LOSS);saved=*p;
+  p->swr_scale=H4_LENGTH_AUTO;p->swr_limit=0;mode_active=H4_MODE_CABLE_LOSS;
+  set_sweep_range(100000,100000000);sweep_points=401;
+  cal_frequency0=sweep_start;cal_frequency1=sweep_stop;cal_sweep_points=sweep_points;cal_power=current_props._power;cal_status=SIM_FULL_CAL;
+  host_sd_status=BR_SD_USED;searches=host_sd_searches;
+  response_open();response_frame(false);breeze_response_workspace_t *v=&breeze_plot_memory.response;
+  assert(v->loss_length_attempted&&v->loss_sd==BR_SD_USED&&v->loss_length==20&&!v->ready);
+  assert(host_sd_searches==searches+1);cable_test_samples(false,20,.66f);response_frame(true);
+  assert(v->ready&&v->loss_length==20&&host_sd_searches==searches+1);
+  response_back();host_sd_status=BR_SD_ERROR;response_open();response_frame(false);
+  assert(v->loss_length_attempted&&v->loss_sd==BR_SD_ERROR&&v->loss_length==0);
+  response_frame(true);assert(v->ready&&v->loss_length==0);response_back();
+  *p=saved;host_sd_status=BR_SD_ABSENT;cal_status=oldflags;velocity_factor=oldvf;
+  puts("Adaptive SD UI: cyclic Analysis / footer / Details / cancellation / Back / retry / Quick fallback / one-shot Loss: PASS");
 }
 static int selftest(void){
   test_graph_primitives();
@@ -1334,6 +1467,8 @@ static int selftest(void){
   puts("Frequency Response: 3 graphs / center M1 / touch / zoom / owner / scale menu / shared policies / Apply and Back: PASS");
   test_antenna_setup();
   test_cable_screen();
+  test_loss_screen();
+  test_adaptive_sd_ui();
   printf("UI redraw / Band Manager / RF models: %s\n",ok?"PASS":"FAIL");return ok?0:1;
 }
 #ifndef HEADLESS

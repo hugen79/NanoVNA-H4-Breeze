@@ -247,6 +247,9 @@ static THD_FUNCTION(Thread1, arg)
 #ifdef BREEZE_USB
         !breeze_usb_storage_active() &&
 #endif
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+        !ui_cable_adaptive_idle() &&
+#endif
         (sweep_mode&(SWEEP_ENABLE|SWEEP_ONCE))) {
       completed = sweep(true, mask);
       sweep_mode&=~SWEEP_ONCE;
@@ -1288,6 +1291,28 @@ static bool sweep(bool break_on_operation, uint16_t mask)
   palSetPad(GPIOC, GPIOC_LED);
   return p_sweep == sweep_points;
 }
+
+#if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
+/* Single calibrated S11 sample for the isolated SD experiment. No changes
+ * to sweep frequencies, current_props, native calibration or DSP settings. */
+bool breeze_measure_sd_s11(freq_t hz,float terms[CAL_TYPE_COUNT][2],float out[2],bool first) {
+  if(operation_requested)return false;
+  float data[4];
+  int delay=set_frequency(hz);
+  tlv320aic3204_select(0);
+  DSP_START(delay+(first?DELAY_SWEEP_START:0));
+  DSP_WAIT;
+  calculate_gamma(data);
+  apply_CH0_error_term(data,terms);
+  out[0]=data[0];out[1]=data[1];
+  RESET_SWEEP;
+  return !operation_requested;
+}
+void breeze_measure_sd_finish(void) {
+  memset(measured,0,sizeof measured);
+  RESET_SWEEP;
+}
+#endif
 
 #ifdef ENABLED_DUMP_COMMAND
 VNA_SHELL_FUNCTION(cmd_dump)

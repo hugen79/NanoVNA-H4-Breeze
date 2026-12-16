@@ -1,5 +1,24 @@
 # Breeze changelog
 
+## 0.8.0 development
+
+- 0055c: repeat adaptive Cable Analysis searches, update changed fields and
+  dynamic footer without full-screen redraw, preserve Details/focus and handle
+  cancelled searches. Cable Loss still determines length once per entry.
+
+- 0055b: experimental adaptive S11 length/VF search, two existing-format
+  SD calibrations (CABLOW.CAL and CABHIGH.CAL), overlapping frequency bands,
+  original checksum verification and read-only coefficient block cache in
+  the existing measured array. No changes to C0/C1, active calibration or
+  Flash map. Cable Analysis snapshot reports point count and elapsed time;
+  Cable Loss S11 Auto reuses the result and runs its ordinary loss sweep.
+  S21 and legacy Quick fallback remain available. Target testing required.
+
+- 0054l: reclaim 16 KiB Flash by reducing internal calibration slots from
+  three to two. Relocate A/B and calibration slots, keep CONFIG fixed,
+  reject old internal calibration checksum and profile version; no migration.
+  SD .cal format, 401 points, SRAM and CCM unchanged.
+
 ## 0.7.0
 
 - 0045: shared graph pixel, segment, background and marker primitives.

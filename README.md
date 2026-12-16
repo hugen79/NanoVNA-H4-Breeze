@@ -9,6 +9,14 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 ![](doc/NanoVNA-H-2.jpg)
 
 
+## Breeze 0.8.0 development — Flash layout (0054l)
+
+- Two internal calibration slots C0/C1, 401 points unchanged. Firmware limit
+  218 KiB (223232 bytes), up 16 KiB. A/B profile pages moved; CONFIG unchanged.
+- Recalibrate and re-enter profile settings after update. Old internal
+  calibrations and version-1 profiles are rejected, without migration.
+  SD calibration files and other user files are unchanged. See [Flash layout](doc/H4-flash-layout.md).
+
 ## Breeze 0.7.0 (NanoVNA-H4 only)
 
 - Antenna Analysis with four views: R + X, SWR + X, impedance magnitude +

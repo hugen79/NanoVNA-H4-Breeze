@@ -103,6 +103,46 @@ static void cable_tests(void) {
   breeze_cable_analyze(span,401,v,50,true,0,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
   puts("Cable analysis: OPEN/SHORT, 25/50/75 ohm, length/VF/delay, exact crossing, loss, range and invalid samples: PASS");
 }
+static void cable_loss_tests(breeze_response_workspace_t *w) {
+  const h4_range_t range={100000,100000000};
+  float v[BR_POINTS_MAX][2];
+  float a=powf(10.0f,-3.0f/20.0f), b=powf(10.0f,-3.0f/10.0f);
+  eq(breeze_cable_loss((float[2]){a,0},true),3.0f);
+  eq(breeze_cable_loss((float[2]){b,0},false),3.0f);
+  eq(breeze_cable_loss((float[2]){1,0},true),0);
+  assert(breeze_cable_loss((float[2]){1.01f,0},true)<0);
+  union {float f;uint32_t u;} invalid={.f=breeze_cable_loss((float[2]){0,0},true)};
+  assert((invalid.u&0x7f800000u)==0x7f800000u);
+  const unsigned counts[]={51,101,201,301,401};
+  for(unsigned k=0;k<5;++k) {
+    unsigned n=counts[k];
+    breeze_response_sweep_t sw={range,n,BR_GRAPH_LOSS_S21};
+    const float length=12.48f;
+    for(unsigned i=0;i<n;++i) {
+      double phase=-6.283185307179586*length*breeze_response_frequency(&sw,i)/(299792458.0*.66);
+      v[i][0]=a*cos(phase);v[i][1]=a*sin(phase);
+    }
+    float result=breeze_cable_s21_length(range,n,v,66);
+    cable_near(result,length,.0005f);
+    assert(breeze_cable_s21_limit(range,n,66)>result);
+    v[n/2][0]=v[n/2][1]=0;
+    assert(!breeze_cable_s21_length(range,n,v,66));
+  }
+  const unsigned n=101;
+  breeze_response_sweep_t sw={range,n,BR_GRAPH_LOSS_S21};
+  float limit=breeze_cable_s21_limit(range,n,66);
+  for(unsigned i=0;i<n;++i) {
+    double phase=-6.283185307179586*(limit*.95)*breeze_response_frequency(&sw,i)/(299792458.0*.66);
+    v[i][0]=cos(phase);v[i][1]=sin(phase);
+  }
+  assert(!breeze_cable_s21_length(range,n,v,66));
+  assert(breeze_response_begin(w,range,101,BR_GRAPH_LOSS_S21));
+  for(unsigned i=0;i<101;++i)w->value[0][i]=i*.05f;
+  breeze_response_commit(w);assert(breeze_response_store(w,0));assert(!breeze_response_store(w,1));
+  assert(breeze_response_memory_compatible(BR_GRAPH_LOSS_S21,BR_GRAPH_LOSS_S21,0));
+  assert(!breeze_response_memory_compatible(BR_GRAPH_LOSS_S21,BR_GRAPH_LOSS_S11,0));
+  puts("Cable Loss: one-way dB / S21 phase slope / weak signal / phase limit / memory: PASS");
+}
 static void filter_sample(breeze_response_workspace_t *w,const float *db,unsigned n) {
   assert(breeze_response_begin(w,(h4_range_t){100,100*n},n,BR_GRAPH_S21_PHASE));
   memcpy(w->value[0],db,n*sizeof(float));
@@ -155,7 +195,7 @@ static void filter_tests(breeze_response_workspace_t *w) {
 static void antenna_tests(breeze_response_workspace_t *w) {
   // Two crossings: a high-resistance one and one close to 50 ohm.
   float v[][2]={{0.7f,-0.1f},{0.7f,0.1f},{0.1f,0.1f},{0.1f,-0.1f},{0.05f,-0.02f}};
-  for(unsigned g=BR_GRAPH_RX;g<BR_GRAPH_TOTAL;++g) {
+  for(unsigned g=BR_GRAPH_RX;g<=BR_GRAPH_SMITH;++g) {
     assert(breeze_response_begin(w,(h4_range_t){100,500},5,g));
     breeze_response_commit(w);w->marker=2;
     breeze_response_analyze_antenna(w,v,50);
@@ -304,6 +344,7 @@ int main(void) {
   assert(breeze_response_begin(w,base,4,BR_GRAPH_RX));assert(!breeze_response_memory_at(w,base.start,&v));
   puts("Antenna axes, capture, memory compatibility and filter isolation: PASS");
   cable_tests();
+  cable_loss_tests(w);
   antenna_tests(w);
   detail_tests();
   int sx,sy;

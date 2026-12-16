@@ -34,13 +34,14 @@ typedef struct {
   breeze_multi_state_t multi;
 } breeze_swr_workspace_t;
 
-/* Only the Cable Analysis owner can use this completed-result snapshot. */
+/* Only the Cable Analysis owner can use these completed-result snapshots. */
 typedef struct {
-  breeze_cable_result_t result;
+  breeze_cable_result_t result,sd_result;
   h4_range_t range;
   float known,reference;
+  uint32_t elapsed_ms,sd_finished;
   uint16_t points, termination_x;
-  uint8_t cal, focus;
+  uint8_t cal, focus, sd_search;
   bool measure_vf,details,fresh,ready,discard;
 } breeze_cable_workspace_t;
 

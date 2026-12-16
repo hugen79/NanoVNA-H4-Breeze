@@ -11,7 +11,7 @@ $(BUILD)/shared.inc: extract.py $(ROOT)/ui.c $(ROOT)/plot.c $(ROOT)/chprintf.c
 	python3 extract.py $(BUILD)/shared.inc
 $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(BUILD)/navigation_shared.inc $(BUILD)/cache_shared.inc: $(BUILD)/shared.inc
 	test -f $@ || python3 extract.py $(BUILD)/shared.inc
-DEPS := breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/breeze_graph.inc $(ROOT)/antenna_tune.inc $(ROOT)/frequency_response.inc $(ROOT)/cable_analysis.inc $(ROOT)/breeze_response.c $(ROOT)/breeze_theme.h $(ROOT)/breeze_plot_memory.h $(ROOT)/breeze_response.h $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c
+DEPS := breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/breeze_graph.inc $(ROOT)/antenna_tune.inc $(ROOT)/frequency_response.inc $(ROOT)/cable_analysis.inc $(ROOT)/breeze_response.c $(ROOT)/breeze_theme.h $(ROOT)/breeze_plot_memory.h $(ROOT)/breeze_response.h $(ROOT)/breeze_cable_adaptive.h $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c
 $(BUILD)/breeze_sim: $(DEPS)
 	$(CC) $(CFLAGS) $(COMMON) $$(pkg-config --cflags sdl2) breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c -o $@ $$(pkg-config --libs sdl2) -lm
 $(BUILD)/breeze_headless: $(DEPS)
@@ -29,7 +29,7 @@ $(BUILD)/test_profiles: $(ROOT)/tests/test_mode_store.c $(ROOT)/mode_store.c $(R
 $(BUILD)/test_bands: $(ROOT)/tests/test_bands.c $(ROOT)/bands.c $(ROOT)/bands.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(COMMON) $(ROOT)/tests/test_bands.c $(ROOT)/bands.c -o $@
-$(BUILD)/test_response: test_response.c $(ROOT)/breeze_response.c $(ROOT)/breeze_response.h $(ROOT)/breeze_plot_memory.h
+$(BUILD)/test_response: test_response.c $(ROOT)/breeze_response.c $(ROOT)/breeze_response.h $(ROOT)/breeze_cable_adaptive.h $(ROOT)/breeze_plot_memory.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(COMMON) -DSWEEP_POINTS_MAX=401 -ffast-math test_response.c $(ROOT)/breeze_response.c -o $@ -lm
 $(BUILD)/test_bot: $(ROOT)/tests/test_breeze_bot.c $(ROOT)/breeze_bot.c $(ROOT)/breeze_bot.h
@@ -54,6 +54,7 @@ test: $(BUILD)/test_bot $(BUILD)/test_response $(BUILD)/test_bands headless $(BU
 	python3 $(ROOT)/tests/test_theme_menu_host.py
 	python3 $(ROOT)/tests/test_theme_render_host.py
 	python3 $(ROOT)/tests/test_cal_flash_host.py
+	python3 $(ROOT)/tests/test_cable_adaptive_sd_host.py
 	python3 $(ROOT)/tests/test_breeze_csd_host.py
 	python3 $(ROOT)/tests/test_breeze_usb_host.py
 	$(BUILD)/test_bot

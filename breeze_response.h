@@ -9,9 +9,9 @@
 
 typedef enum {
   BR_GRAPH_S21_SWR, BR_GRAPH_S21_S11, BR_GRAPH_S21_PHASE, BR_GRAPH_COUNT,
-  BR_GRAPH_RX=BR_GRAPH_COUNT, BR_GRAPH_SWR_X, BR_GRAPH_Z_PHASE, BR_GRAPH_SMITH, BR_GRAPH_TOTAL
+  BR_GRAPH_RX=BR_GRAPH_COUNT, BR_GRAPH_SWR_X, BR_GRAPH_Z_PHASE, BR_GRAPH_SMITH, BR_GRAPH_LOSS_S11, BR_GRAPH_LOSS_S21, BR_GRAPH_TOTAL
 } breeze_response_graph_t;
-typedef enum {BR_VALUE_DB, BR_VALUE_SWR, BR_VALUE_PHASE, BR_VALUE_R, BR_VALUE_X, BR_VALUE_Z} breeze_value_kind_t;
+typedef enum {BR_VALUE_DB, BR_VALUE_SWR, BR_VALUE_PHASE, BR_VALUE_R, BR_VALUE_X, BR_VALUE_Z, BR_VALUE_LOSS} breeze_value_kind_t;
 breeze_value_kind_t breeze_response_kind(unsigned graph,unsigned channel);
 bool breeze_response_memory_compatible(unsigned stored,unsigned live,unsigned channel);
 typedef enum {
@@ -73,8 +73,16 @@ typedef struct {
   bool smith_restore_bottom, smith_labels_valid, smith_label_memory;
   char smith_label[3][32];
   uint32_t s11_touch_ticks;
+  float loss_length;
+  bool loss_length_attempted;
+  uint8_t loss_cal, loss_sd;
 } breeze_response_workspace_t;
 
+/* Positive one-way attenuation; invalid samples return NaN. */
+float breeze_cable_loss(const float s[2], bool transmission);
+/* Conditional on adjacent phase change < pi; returns zero on weak/nonlinear data. */
+float breeze_cable_s21_length(h4_range_t range, unsigned points, const float (*s21)[2], float vf_percent);
+float breeze_cable_s21_limit(h4_range_t range, unsigned points, float vf_percent);
 /* Start with an empty workspace on entry, not on internal menu changes. */
 void breeze_response_open(breeze_response_workspace_t *w, h4_range_t base,
                           uint16_t points);

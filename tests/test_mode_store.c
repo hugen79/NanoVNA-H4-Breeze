@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-static const h4_store_limits limits={1600,2000000000,21,401,0xffff,30,13,8,3};
+static const h4_store_limits limits={1600,2000000000,21,401,0xffff,30,13,8,2};
 static h4_store_record a,b,c;
 int main(void) {
   uint32_t bands=h4_store_band_hash(h4_default_bands,h4_default_band_count);
@@ -36,10 +36,10 @@ int main(void) {
     assert(h4_store_latest(&a,&c,&limits)==&a);
   }
   c=b;c.checksum^=1;assert(h4_store_latest(&a,&c,&limits)==&a);
-  c=b;c.version++;assert(!h4_store_valid(&c,&limits));
+  c=b;c.version=1;assert(!h4_store_valid(&c,&limits));
   c=b;c.size--;assert(!h4_store_valid(&c,&limits));
   r->points=65535;h4_store_pack(&c,3,bands,H4_MODE_SWR);assert(!h4_store_valid(&c,&limits));r->points=401;
-  r->cal_slot=3;h4_store_pack(&c,3,bands,H4_MODE_SWR);assert(!h4_store_valid(&c,&limits));r->cal_slot=1;
+  r->cal_slot=2;h4_store_pack(&c,3,bands,H4_MODE_SWR);assert(!h4_store_valid(&c,&limits));r->cal_slot=1;
   v->tr[0].scale=0;h4_store_pack(&c,3,bands,H4_MODE_SWR);assert(!h4_store_valid(&c,&limits));v->tr[0].scale=.25f;
   h4_mode_range *cable=h4_mode_range_for(H4_MODE_CABLE);
   *cable=*r;cable->swr_scale=0;cable->swr_limit=0;cable->vf=69;cable->expansion=5;

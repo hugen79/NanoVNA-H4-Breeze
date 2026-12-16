@@ -28,7 +28,7 @@ head=r'''
 #define CALSTAT_ES 32
 #define CALSTAT_ER 64
 #define CALSTAT_ET 128
-#define SAVEAREA_MAX 3
+#define SAVEAREA_MAX 2
 #define __USE_BACKUP__ 1
 #define NO_SAVE_SLOT 65535
 #define SWEEP_POINTS_MAX 401
@@ -68,7 +68,7 @@ enum {VNA_MODE_AUTO_NAME,VNA_MODE_SMOOTH,VNA_MODE_SEARCH,VNA_MODE_SHOW_GRID,VNA_
 #define UI_FUNCTION_CALLBACK(n) void n(uint16_t data)
 typedef uint32_t freq_t;
 typedef int menuitem_t;
-static const menuitem_t menu_swr[]={7},menu_response[]={8},menu_mode_actions[]={1},menu_mode_cable_actions[]={2},menu_mode_tdr_actions[]={3},menu_profi[]={4},menu_config[]={5};
+static const menuitem_t menu_swr[]={7},menu_response[]={8},menu_mode_actions[]={1},menu_mode_cable_actions[]={2},menu_mode_loss_actions[]={9},menu_mode_tdr_actions[]={3},menu_profi[]={4},menu_config[]={5};
 const menuitem_t menu_top[]={6};
 static int menu_current_level;
 static const menuitem_t *menu_now=menu_top;
@@ -84,8 +84,8 @@ typedef struct {
  float _cal_data[5][401][2];
 } properties_t;
 static properties_t current_props={._portz=50,._cal_load_r=50};
-static properties_t slots[3];static bool slot_present[3];
-static const properties_t *get_properties(uint32_t id){return id<3&&slot_present[id]?&slots[id]:NULL;}
+static properties_t slots[SAVEAREA_MAX];static bool slot_present[SAVEAREA_MAX];
+static const properties_t *get_properties(uint32_t id){return id<SAVEAREA_MAX&&slot_present[id]?&slots[id]:NULL;}
 #define cal_frequency0 current_props._cal_frequency0
 #define cal_frequency1 current_props._cal_frequency1
 #define cal_sweep_points current_props._cal_sweep_points
@@ -152,7 +152,7 @@ head+=part(native,'// backup_0 bitfield','void update_backup_data(void)')
 head+=part(native,'void update_backup_global_data(uint16_t measurement_mask)', '\n#endif')
 # Exclude menu definitions (the test provides stand-ins), but compile the actual callbacks.
 adapter=part(s,'static H4_UI_CCM_INIT h4_mode_id mode_active','// UI-only limits')
-adapter=adapter.replace('static const menuitem_t menu_swr[], menu_response[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_profi[];','')
+adapter=adapter.replace('static const menuitem_t menu_swr[], menu_response[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_loss_actions[], menu_mode_tdr_actions[], menu_profi[];','')
 # Fake two Flash pages; run the production adapter and codec.
 head+=r'''
 #include "mode_store.h"
@@ -523,6 +523,23 @@ static void cable_profile_check(void){
  assert(mode_active==H4_MODE_CABLE&&r->swr_scale==1&&r->swr_limit==1&&velocity_factor==82&&r->expansion==5&&real_cable_len==12.5f);
  assert(current_props._measure==MEASURE_NONE&&sizeof(h4_store_record)==1720);
  puts("Cable Analysis: defaults, selector persistence, SD reload, native measurement disabled: PASS");
+}
+static void loss_profile_check(void){
+ assert(H4_MODE_CABLE_LOSS==2 && sizeof(h4_store_record)==1720);
+ menu_mode_open_cb(H4_MODE_CABLE_LOSS);
+ h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE_LOSS);
+ assert(mode_active==H4_MODE_CABLE_LOSS && menu_now==menu_mode_loss_actions && !band_visibility.applied);
+ assert(start==100000 && stop==100000000 && velocity_factor==66 && sweep_points==401);
+ assert(r->swr_scale==H4_LENGTH_NONE && r->swr_limit==0 && current_props._measure==MEASURE_NONE);
+ r->swr_scale=H4_LENGTH_AUTO;r->swr_limit=1;
+ strcpy(kp_buf,"69.5");input_cable_vf(0,NULL);
+ real_cable_len=15.0f;mode_disk_save(true);
+ menu_mode_open_cb(H4_MODE_CABLE);assert(velocity_factor==82);
+ menu_mode_open_cb(H4_MODE_CABLE_LOSS);
+ assert(r->swr_scale==H4_LENGTH_AUTO && r->swr_limit==1 && velocity_factor==69 && r->expansion==5 && real_cable_len==15.0f);
+ mode_disk_save(true);mode_active=H4_MODE_NONE;mode_disk_load();
+ assert(mode_active==H4_MODE_CABLE_LOSS && r->swr_scale==H4_LENGTH_AUTO && r->swr_limit==1 && velocity_factor==69 && r->expansion==5);
+ puts("Cable Loss profile: independent method / length mode / VF / SD reload, unchanged record: PASS");
 }
 int main(void){
  band_table=h4_default_bands;band_count=h4_default_band_count;

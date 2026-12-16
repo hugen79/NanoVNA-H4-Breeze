@@ -3,7 +3,7 @@
 #define BREEZE_MODE_STORE_H
 #include "modes.h"
 #define H4_STORE_MAGIC 0x42525046u
-#define H4_STORE_VERSION 1u /* Bump on any persisted layout/semantic change. */
+#define H4_STORE_VERSION 2u /* Bump on any persisted layout/semantic change. */
 #define H4_STORE_PAGE_BYTES 2048u
 typedef struct {
   uint32_t min_freq, max_freq;

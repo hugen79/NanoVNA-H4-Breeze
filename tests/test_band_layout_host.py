@@ -48,7 +48,7 @@ static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, a
 static const menuitem_t menu_reset_settings[]={7},menu_reset_cal[]={8},menu_reset_profiles[]={9},menu_reset_factory[]={10};
 static menuitem_t band_picker[]={4};
 static const menuitem_t menu_grid_sweep[]={13},menu_sweep_points[]={14,18},menu_bandwidth[]={15},menu_power[]={16},menu_cal[]={17};
-static const menuitem_t menu_mode_cable_actions[1],menu_mode_cable[1],menu_cable_range[1];
+static const menuitem_t menu_mode_cable_actions[1],menu_mode_cable[1],menu_cable_range[1],menu_mode_loss_actions[1],menu_loss_length[1];
 static const menuitem_t menu_theme[]={11}, menu_config[]={12};
 static const menuitem_t *menu_stack[1]={menu_band_range};
 static int menu_current_level;

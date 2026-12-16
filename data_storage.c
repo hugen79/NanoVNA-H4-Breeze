@@ -32,10 +32,10 @@ uint16_t lastsaveid = 0;
 #if defined(NANOVNA_F303)
 // New H4 flash layout: reject all old calibration layouts, without migration.
 // This tag affects only internal flash checksums, not the SD .cal format.
-#define CAL_FLASH_CHECKSUM_TAG 0x42344633u
-_Static_assert(BREEZE_PROFILE_FLASH_ADDR == 0x08032800u && BREEZE_PROFILE_FLASH_SIZE == 0x1000u,
+#define CAL_FLASH_CHECKSUM_TAG 0x42344632u
+_Static_assert(BREEZE_PROFILE_FLASH_ADDR == 0x08036800u && BREEZE_PROFILE_FLASH_SIZE == 0x1000u,
                "H4 profile reservation must match linker");
-_Static_assert(SAVEAREA_MAX == 3 && SAVE_PROP_CONFIG_ADDR == 0x08033800u,
+_Static_assert(SAVEAREA_MAX == 2 && SAVE_PROP_CONFIG_ADDR == 0x08037800u,
                "H4 calibration addresses must match STM32F303xC.ld");
 _Static_assert(SAVE_CONFIG_ADDR == 0x0803F800u && FLASH_TOTAL_SIZE == 256u*1024u,
                "H4 config/flash boundary mismatch");
@@ -56,14 +56,16 @@ static uint32_t calibration_slot_area(int id) {
   return SAVE_PROP_CONFIG_ADDR + id * SAVE_PROP_CONFIG_SIZE;
 }
 
-static uint32_t checksum(const void *start, size_t len) {
-  uint32_t *p = (uint32_t*)start;
-  uint32_t value = 0;
+uint32_t caldata_checksum_update(uint32_t value, const void *start, size_t len) {
+  const uint32_t *p = (const uint32_t*)start;
   // align by sizeof(uint32_t)
   len = (len + sizeof(uint32_t)-1)/sizeof(uint32_t);
   while (len-- > 0)
     value = __ROR(value, 31) + *p++;
   return value;
+}
+static uint32_t checksum(const void *start, size_t len) {
+  return caldata_checksum_update(0,start,len);
 }
 
 int config_save(void) {

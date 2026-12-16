@@ -63,7 +63,7 @@ geometry=ui[ui.index('#define SUB_X 7'):ui.index('static const char *sub_title(v
 geometry_head=r'''
 #define LCD_WIDTH 480
 static const menuitem_t menu_band_range[1],menu_reset_settings[1],menu_reset_cal[1],menu_reset_profiles[1],menu_reset_factory[1],menu_swr[1],menu_response[1],menu_config[1];
-static const menuitem_t menu_mode_cable_actions[1],menu_mode_cable[1],menu_cable_range[1];
+static const menuitem_t menu_mode_cable_actions[1],menu_mode_cable[1],menu_cable_range[1],menu_mode_loss_actions[1],menu_loss_length[1];
 static const menuitem_t *menu_stack[1]={menu_theme};
 static const menuitem_t menu_grid_sweep[1],menu_sweep_points[2],menu_bandwidth[1],menu_power[1],menu_cal[1];
 static unsigned menu_current_level;

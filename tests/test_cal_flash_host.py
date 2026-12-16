@@ -103,7 +103,7 @@ static void verify_reset_partitions(void){
     for(unsigned scope=0;scope<4;scope++){
         memset(flash,0xa5,FLASH_TOTAL_SIZE);
         for(unsigned i=0;i<5;i++)rtc[i]=0x100+i;
-        checksum_ok=7;lastsaveid=1;
+        checksum_ok=3;lastsaveid=1;
         unsigned e=erases,r=resets,b=backs,w=writes,sd=sd_resets;
         // Opening and cancelling the confirmation must not erase or reboot.
         assert(menu_clear[scope].data==scope);
@@ -120,7 +120,7 @@ static void verify_reset_partitions(void){
             assert(flash[i]==(addr>=lo[scope]&&addr<hi[scope]?0xff:0xa5));
         }
         bool clears_cal=scope==BREEZE_RESET_CALIBRATION||scope==BREEZE_RESET_FACTORY;
-        assert(checksum_ok==(clears_cal?0:7)&&lastsaveid==(clears_cal?NO_SAVE_SLOT:1));
+        assert(checksum_ok==(clears_cal?0:3)&&lastsaveid==(clears_cal?NO_SAVE_SLOT:1));
         for(unsigned i=0;i<5;i++)assert(rtc[i]==(scope==BREEZE_RESET_FACTORY?0:0x100+i));
     }
     unsigned e=erases,r=resets;
@@ -134,21 +134,21 @@ static void verify_reset_partitions(void){
 int main(void){
     flash=mmap((void*)(uintptr_t)FLASH_START_ADDRESS,FLASH_TOTAL_SIZE,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
     assert(flash==(void*)(uintptr_t)FLASH_START_ADDRESS);
-    assert(SAVEAREA_MAX==3 && SAVE_PROP_CONFIG_ADDR==0x08033800 && SAVE_CONFIG_ADDR==0x0803F800);
-    assert(SAVE_FULL_AREA_SIZE==50*1024 && BREEZE_PROFILE_FLASH_ADDR-FLASH_START_ADDRESS==202*1024 && BREEZE_PROFILE_FLASH_SIZE==4096);
+    assert(SAVEAREA_MAX==2 && SAVE_PROP_CONFIG_ADDR==0x08037800 && SAVE_CONFIG_ADDR==0x0803F800);
+    assert(SAVE_FULL_AREA_SIZE==34*1024 && BREEZE_PROFILE_FLASH_ADDR-FLASH_START_ADDRESS==218*1024 && BREEZE_PROFILE_FLASH_SIZE==4096);
     memset(flash,0xa5,SAVE_PROP_CONFIG_ADDR-FLASH_START_ADDRESS);
     memset(flash+(SAVE_PROP_CONFIG_ADDR-FLASH_START_ADDRESS),0xff,SAVE_FULL_AREA_SIZE);
-    // Simulate intact old 4-slot layout: reject old checksum tag at new physical addresses.
-    for(unsigned i=0;i<3;i++){
+    // Simulate intact old 3-slot layout: reject old checksum tag at new physical addresses.
+    for(unsigned i=0;i<SAVEAREA_MAX;i++){
         properties_t *p=(properties_t*)(uintptr_t)(SAVE_PROP_CONFIG_ADDR+i*SAVE_PROP_CONFIG_SIZE);
         memset(p,0,sizeof(*p));p->magic=PROPERTIES_MAGIC;p->_frequency0=1000000+i;
-        p->checksum=checksum(p,sizeof(*p)-sizeof(p->checksum))^0x42344634u;
+        p->checksum=checksum(p,sizeof(*p)-sizeof(p->checksum))^0x42344633u;
         assert(!get_properties(i)); assert(caldata_recall(i)==1);
     }
     config._brightness=77;config._bandwidth=19;assert(config_save()==0);
     assert(config._bandwidth==19);
     assert(((const config_t *)(uintptr_t)SAVE_CONFIG_ADDR)->_bandwidth==79);
-    for(unsigned i=0;i<3;i++){
+    for(unsigned i=0;i<SAVEAREA_MAX;i++){
         memset(&current_props,0,sizeof(current_props));current_props._frequency0=7000000+i;
         assert(caldata_save(i)==0);assert(lastsaveid==i);
         assert(current_props.checksum==checksum(&current_props,sizeof(current_props)-sizeof(current_props.checksum)));
@@ -156,7 +156,7 @@ int main(void){
         assert(get_properties(i)->checksum==(current_props.checksum^CAL_FLASH_CHECKSUM_TAG));
     }
     checksum_ok=0; // simulate reboot of checksum cache
-    for(unsigned i=0;i<3;i++){
+    for(unsigned i=0;i<SAVEAREA_MAX;i++){
         assert(caldata_recall(i)==0 && lastsaveid==i && current_props._frequency0==7000000+i);
         assert(current_props.checksum==checksum(&current_props,sizeof(current_props)-sizeof(current_props.checksum)));
     }
@@ -198,15 +198,15 @@ int main(void){
     before=current_props;assert(!caldata_recall_only(0));check_equal_except_cal(&current_props,&before);
     assert((current_props._cal_status&CALSTAT_APPLY)&&!(current_props._cal_status&CALSTAT_INTERPOLATED));
     // Empty slot: actual production defaults, not Breeze header, and exact new cal.
-    flash_erase_pages(SAVE_PROP_CONFIG_ADDR+2*SAVE_PROP_CONFIG_SIZE,SAVE_PROP_CONFIG_SIZE);checksum_ok&=~(1u<<2);
-    before=current_props;assert(!caldata_save_only(2));p=get_properties(2);assert(p);
+    flash_erase_pages(SAVE_PROP_CONFIG_ADDR+SAVE_PROP_CONFIG_SIZE,SAVE_PROP_CONFIG_SIZE);checksum_ok&=~(1u<<1);
+    before=current_props;assert(!caldata_save_only(1));p=get_properties(1);assert(p);
     assert(!memcmp(&current_props,&before,offsetof(properties_t,checksum)));
     memset(&current_props,0,sizeof current_props);load_default_properties();
     check_equal_except_cal(p,&current_props);assert(p->_trace[0].enabled&&p->_trace[1].enabled&&p->_trace[2].enabled&&p->_trace[3].enabled);
     assert(!memcmp(p->_cal_data,before._cal_data,sizeof before._cal_data));
     // Invalid ID or damaged slot cannot change active Breeze or erase flash.
     before=current_props;unsigned old_writes=writes,old_erases=erases;
-    assert(caldata_save_only(3)==-1 && caldata_recall_only(3)==1);
+    assert(caldata_save_only(2)==-1 && caldata_recall_only(2)==1);
     assert(!memcmp(&current_props,&before,sizeof before));assert(writes==old_writes&&erases==old_erases);
     current_props._cal_sweep_points=0;before=current_props;
     assert(caldata_save_only(1)==-1);assert(!memcmp(&current_props,&before,sizeof before));
@@ -217,13 +217,13 @@ int main(void){
     before=current_props;assert(caldata_recall_only(1)==1);assert(!memcmp(&current_props,&before,sizeof before));
     printf("Calibration-only Save/Recall passed: %zu byte temporary header; native header preserved; native defaults; incompatible correction disabled.\n",(size_t)CAL_HEADER_BYTES);
     unsigned n=writes,e=erases;
-    for(unsigned i=3;i<8;i++){assert(caldata_save(i)==-1 && !get_properties(i));assert(caldata_recall(i)==1);}
+    for(unsigned i=SAVEAREA_MAX;i<8;i++){assert(caldata_save(i)==-1 && !get_properties(i));assert(caldata_recall(i)==1);}
     assert(caldata_save(UINT32_MAX)==-1 && !get_properties(UINT32_MAX));
     assert(n==writes && e==erases);
     memset(&config,0,sizeof(config));assert(config_recall()==0 && config._brightness==77 && config._bandwidth==79);
     clear_all_config_prop_data();
-    for(unsigned i=0;i<FLASH_TOTAL_SIZE;i++)assert(flash[i]==(i<206*1024?0xa5:0xff));
-    for(unsigned i=0;i<3;i++)assert(!get_properties(i));
+    for(unsigned i=0;i<FLASH_TOTAL_SIZE;i++)assert(flash[i]==(i<222*1024?0xa5:0xff));
+    for(unsigned i=0;i<SAVEAREA_MAX;i++)assert(!get_properties(i));
     assert(config_recall()==-1);
     verify_reset_partitions();
     printf("Flash storage passed: properties %zu bytes, config %zu bytes; old slots rejected; no write/erase in firmware partition.\n",sizeof(properties_t),sizeof(config_t));
@@ -242,13 +242,13 @@ with tempfile.TemporaryDirectory() as d:
         m=part(menus,f'const menuitem_t menu_{name}[] = {{','};')
         processed=subprocess.check_output(cc+['-E','-P','-x','c','-DNANOVNA_F303','-I'+str(d),'-'],input='#include "nanovna.h"\n'+m,text=True,cwd=d)
         ids=re.findall(r'MT_ADV_CALLBACK,\s*(\d+),',processed)
-        assert ids==['0','1','2'],ids
+        assert ids==['0','1'],ids
     # GNU ld accepts the real MEMORY and assertions with a minimal stand-in
     # for ChibiOS rules; intentionally overflow flash0 to verify enforcement.
     (d/'rules.ld').write_text('SECTIONS { .text : { *(.text) } > flash0 }\n')
-    for length in (202*1024,202*1024+4):
+    for length in (218*1024,218*1024+4):
         (d/'size.s').write_text(f'.section .text\n.space {length}\n')
         subprocess.run(cc+['-c',str(d/'size.s'),'-o',str(d/'size.o')],check=True)
         result=subprocess.run(['ld','-T',str(ldscript),'-o',str(d/'test.elf'),str(d/'size.o')],cwd=d,capture_output=True,text=True)
-        assert (result.returncode==0)==(length==202*1024),result.stderr
-    print('Save/Recall menus: 3 slots. Linker allows 202 KiB and rejects overflow.')
+        assert (result.returncode==0)==(length==218*1024),result.stderr
+    print('Save/Recall menus: 2 slots. Linker allows 218 KiB and rejects overflow.')

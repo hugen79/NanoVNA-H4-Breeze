@@ -12,6 +12,44 @@ static bool finite_value(float v) {
   memcpy(&bits,&v,sizeof(bits));
   return (bits & UINT32_C(0x7f800000)) != UINT32_C(0x7f800000);
 }
+float breeze_cable_loss(const float s[2], bool transmission) {
+  if(!finite_value(s[0]) || !finite_value(s[1])) return NAN;
+  float m=s[0]*s[0]+s[1]*s[1];
+  if(!finite_value(m) || m<=0.0f) return NAN;
+  // Negative loss (calibration overshoot) is intentionally not clipped.
+  return -(transmission?10.0f:5.0f)*log10f(m);
+}
+float breeze_cable_s21_limit(h4_range_t range,unsigned points,float vf) {
+  if(points<2 || points>BR_POINTS_MAX || range.stop<=range.start || !(vf>0 && vf<=100))return 0;
+  uint32_t span=range.stop-range.start,n=points-1,step=span/n+(span%n!=0);
+  return 1498962.29f*vf/step;
+}
+float breeze_cable_s21_length(h4_range_t range,unsigned points,const float (*s)[2],float vf) {
+  float limit=breeze_cable_s21_limit(range,points,vf);
+  if(!s || !(limit>0) || range.stop-range.start<points-1 || points<3) return 0;
+  breeze_response_sweep_t sw={range,points,BR_GRAPH_LOSS_S21};
+  // Streaming phase unwrap and centered linear regression (no sample buffer).
+  // Reject a weak transmission, large adjacent rotation and curved phase.
+  float phase=0,sx=0,sy=0,sxx=0,sxy=0,syy=0;
+  for(unsigned i=0;i<points;++i) {
+    float a=s[i][0],b=s[i][1],m=a*a+b*b;
+    if(!finite_value(a)||!finite_value(b)||!finite_value(m)||m<0.0001f||m>1.21f)return 0;
+    if(i) {
+      float p=s[i-1][0],q=s[i-1][1];
+      float d=atan2f(p*b-q*a,p*a+q*b);
+      if(!finite_value(d)||fabsf(d)>2.5f)return 0;
+      phase+=d;
+    }
+    float x=(float)(breeze_response_frequency(&sw,i)-range.start)/(float)(range.stop-range.start)-0.5f;
+    sx+=x;sy+=phase;sxx+=x*x;sxy+=x*phase;syy+=phase*phase;
+  }
+  float n=(float)points,xx=sxx-sx*sx/n,xy=sxy-sx*sy/n;
+  if(!(xx>0))return 0;
+  float slope=xy/xx,variance=(syy-sy*sy/n-xy*slope)/n;
+  if(!finite_value(slope)||!finite_value(variance)||slope>=-0.01f || variance>0.09f)return 0;
+  float length=-slope*477134.52f*vf/(float)(range.stop-range.start);
+  return finite_value(length)&&length>0 && length<limit*0.8f?length:0;
+}
 void breeze_response_open(breeze_response_workspace_t *w,h4_range_t base,
                           uint16_t points) {
   memset(w,0,sizeof(*w));
@@ -36,6 +74,7 @@ void breeze_response_commit(breeze_response_workspace_t *w) {
 }
 bool breeze_response_store(breeze_response_workspace_t *w,unsigned trace_id) {
   if (!w->ready || trace_id>=2 || !valid_sweep(&w->live)) return false;
+  if(w->live.graph>=BR_GRAPH_LOSS_S11 && trace_id!=0)return false;
   if(w->live.graph==BR_GRAPH_SMITH) {
     if(trace_id!=0)return false;
     memcpy(w->smith_memory_im,w->value[1],w->live.points*sizeof(float));
@@ -341,18 +380,20 @@ bool breeze_response_zoom_range(h4_range_t base,uint32_t center,unsigned zoom,
 breeze_value_kind_t breeze_response_kind(unsigned g,unsigned c) {
   static const uint8_t kinds[BR_GRAPH_TOTAL][2]={
     {BR_VALUE_DB,BR_VALUE_SWR},{BR_VALUE_DB,BR_VALUE_DB},{BR_VALUE_DB,BR_VALUE_PHASE},
-    {BR_VALUE_R,BR_VALUE_X},{BR_VALUE_SWR,BR_VALUE_X},{BR_VALUE_Z,BR_VALUE_PHASE},{BR_VALUE_R,BR_VALUE_X}
+    {BR_VALUE_R,BR_VALUE_X},{BR_VALUE_SWR,BR_VALUE_X},{BR_VALUE_Z,BR_VALUE_PHASE},{BR_VALUE_R,BR_VALUE_X},
+    {BR_VALUE_LOSS,BR_VALUE_LOSS},{BR_VALUE_LOSS,BR_VALUE_LOSS}
   };
   return g<BR_GRAPH_TOTAL && c<2?kinds[g][c]:BR_VALUE_DB;
 }
 bool breeze_response_memory_compatible(unsigned stored,unsigned live,unsigned c) {
   if(stored>=BR_GRAPH_TOTAL || live>=BR_GRAPH_TOTAL || c>=2)return false;
+  if(stored>=BR_GRAPH_LOSS_S11 || live>=BR_GRAPH_LOSS_S11)return stored==live && c==0;
   if(stored==BR_GRAPH_SMITH || live==BR_GRAPH_SMITH)return stored==live && c==0;
   return stored==live || (stored<BR_GRAPH_COUNT && live<BR_GRAPH_COUNT && c==0);
 }
 static void axis_defaults(unsigned kind,float *lo,float *hi,float *span) {
   static const float limits[][3]={{-60,0,6},{1,5,0.6f},{-180,180,60},
-                                  {0,300,30},{-150,150,30},{0,300,30}};
+                                  {0,300,30},{-150,150,30},{0,300,30},{0,12,1.2f}};
   *lo=limits[kind][0];*hi=limits[kind][1];*span=limits[kind][2];
 }
 static bool axis_sample(float v,unsigned kind) {
@@ -443,4 +484,100 @@ bool breeze_response_clip(const breeze_response_axis_t *axis,float *x0,float *a,
   if(*a<lo||*a>hi){float v=*a<lo?lo:hi;*x0=ox+dx*((v/m-aa)/(bb-aa));*a=v;}
   if(*b<lo||*b>hi){float v=*b<lo?lo:hi;*x1=ox+dx*((v/m-aa)/(bb-aa));*b=v;}
   return true;
+}
+
+#include "breeze_cable_adaptive.h"
+
+static bool adaptive_read(breeze_cable_read_fn read,void *ctx,unsigned band,uint32_t hz,
+                          float s[2],uint16_t *samples) {
+  ++*samples;
+  return read(ctx,band,hz,s);
+}
+static unsigned adaptive_band(uint32_t hz) {return hz>=BR_CABLE_SD_SWITCH;}
+
+/* Search the first clockwise half-turn, not a later periodic crossing.
+ * Returns false only on acquisition failure; a rejected cable is a valid
+ * search outcome with no measurement flags. No sample history or allocation. */
+bool breeze_cable_adaptive(breeze_cable_read_fn read,void *ctx,bool measure_vf,
+                           float known,breeze_cable_result_t *out,uint16_t *samples) {
+  *samples=0;*out=(breeze_cable_result_t){.status=BR_CABLE_BAD_INPUT};
+  if(!read || !finite_value(known) || known<=0 || (!measure_vf && known>100))return true;
+  uint32_t fa=BR_CABLE_SD_START;
+  float a[2],b[2];
+  if(!adaptive_read(read,ctx,0,fa,a,samples))return false;
+  out->status=BR_CABLE_CHECK_REFLECTION;
+  if(!cable_sample(a))return true;
+  float sign=a[0]<0?-1.0f:1.0f;
+  a[0]*=sign;a[1]*=sign;
+  // Port mismatch can rotate a shorted 93-ohm, 120 m cable beyond
+  // 45 degrees at 50 kHz. Permit up to 60 degrees, then still enforce
+  // start <= quarter-wave / 4 and the first-half-turn checks below.
+  if(a[0]<=0 || fabsf(a[1])>1.7320508f*a[0]) {out->status=BR_CABLE_CHECK_RANGE;return true;}
+  float phase=atan2f(a[1],a[0]);
+  for(;;) {
+    uint32_t fb=fa+(fa+8u)/16u; // 6.25%, nearest integer Hz
+    if(fb>BR_CABLE_SD_STOP)fb=BR_CABLE_SD_STOP;
+    if(fb<=fa){out->status=BR_CABLE_CHECK_RANGE;return true;}
+    if(!adaptive_read(read,ctx,adaptive_band(fb),fb,b,samples))return false;
+    if(!cable_sample(b))return true;
+    b[0]*=sign;b[1]*=sign;
+    float d=atan2f(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1]);
+    phase+=d;
+    if(!finite_value(d)||fabsf(d)>.8f||phase>.2f||phase< -3.8f)return true;
+    if(a[1]<0 && b[1]>=0 && b[0]<-.1f && phase< -2.7f) {
+      // Repeat the entire bracket under ONE calibration. The overlap covers
+      // the 6.25% step and the 2% margin even at the 4.5 MHz switch.
+      uint32_t lo=fa-fa/50u,hi=fb+fb/50u;
+      if(hi>BR_CABLE_SD_STOP)hi=BR_CABLE_SD_STOP;
+      uint32_t mid=lo+(hi-lo)/2u;
+      unsigned band=adaptive_band(mid);
+      if(!band && hi>BR_CABLE_SD_LOW_STOP)band=1;
+      if(band && lo<BR_CABLE_SD_HIGH_START)band=0;
+      if((!band && hi>BR_CABLE_SD_LOW_STOP)||(band && lo<BR_CABLE_SD_HIGH_START))return true;
+      float sx=0,sy=0,sxx=0,sxy=0,syy=0,first=0,last=0;
+      for(unsigned j=0;j<9;++j) {
+        uint32_t f=lo+(uint32_t)(((uint64_t)(hi-lo)*j+4)/8);
+        if(!adaptive_read(read,ctx,band,f,b,samples))return false;
+        if(!cable_sample(b)||sign*b[0]>=-.08f)return true;
+        float x=((float)f-(float)mid)/(float)mid,y=sign*b[1];
+        if(j==0)first=y;
+        if(j==8)last=y;
+        sx+=x;sy+=y;sxx+=x*x;sxy+=x*y;syy+=y*y;
+      }
+      float xx=sxx-sx*sx/9.0f,xy=sxy-sx*sy/9.0f;
+      if(!(xx>0)||!(xy>0)||first>=0||last<=0)return true;
+      float slope=xy/xx,offset=(sy-slope*sx)/9.0f;
+      float root=(float)mid*(1.0f-offset/slope);
+      float variance=(syy-sy*sy/9.0f-xy*slope)/9.0f;
+      float tolerance=fmaxf(.025f,.15f*fabsf(slope*(float)(hi-lo)/(float)mid));
+      if(!finite_value(root)||!finite_value(variance)||root<(float)lo||root>(float)hi||
+         root<4.0f*BR_CABLE_SD_START||variance>tolerance*tolerance)return true;
+      uint32_t post=(uint32_t)(root*1.07f+.5f);
+      if(post>BR_CABLE_SD_STOP||post<=(uint32_t)root){out->status=BR_CABLE_CHECK_RANGE;return true;}
+      if(!adaptive_read(read,ctx,adaptive_band(post),post,b,samples))return false;
+      if(!cable_sample(b)||sign*b[0]>=-.08f||sign*b[1]<=0)return true;
+      // Eighth-wave impedance estimate, using the same model as Quick mode.
+      uint32_t fz=(uint32_t)(root*.5f+.5f);
+      if(!adaptive_read(read,ctx,adaptive_band(fz),fz,b,samples))return false;
+      out->quarter_hz=root;out->delay_ns=250000000.0f/root;
+      out->valid=BR_CABLE_QUARTER;out->termination=sign<0?BR_CABLE_TERM_SHORT:BR_CABLE_TERM_OPEN;
+      out->status=BR_CABLE_OK;
+      float electrical=74948114.5f/root;
+      if(measure_vf) {
+        out->length_m=known;out->valid|=BR_CABLE_LENGTH;
+        float vf=100.0f*known/electrical;
+        if(finite_value(vf)&&vf>0&&vf<=100){out->vf_percent=vf;out->valid|=BR_CABLE_VF;}
+        else out->status=BR_CABLE_CHECK_VF;
+      } else {
+        out->length_m=electrical*known*.01f;out->vf_percent=known;
+        out->valid|=BR_CABLE_LENGTH|BR_CABLE_VF;
+      }
+      if(cable_sample(b)&&sign*b[1]<0) {
+        float den=(1-b[0])*(1-b[0])+b[1]*b[1];
+        if(den>1e-6f){float z=fabsf(100.0f*b[1]/den);if(finite_value(z)&&z>0){out->z0_ohm=z;out->valid|=BR_CABLE_Z0;}}
+      }
+      return true;
+    }
+    fa=fb;a[0]=b[0];a[1]=b[1];
+  }
 }

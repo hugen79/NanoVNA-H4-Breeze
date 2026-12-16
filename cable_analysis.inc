@@ -3,7 +3,7 @@
 #define ca (breeze_plot_memory.cable)
 enum { CABLE_CAL_BAD, CABLE_CAL_POWER, CABLE_CAL_OK, CABLE_CAL_INT };
 
-// Use the shared status policy (OSL in Cable, SOLT in other modes).
+// Use the shared full-calibration status policy.
 static unsigned cable_cal(void) {
   static const uint8_t states[]={CABLE_CAL_BAD,CABLE_CAL_OK,CABLE_CAL_INT,CABLE_CAL_POWER};
   return states[breeze_cal_state()];
@@ -35,7 +35,13 @@ static void cable_buttons(void) {
   }
 }
 static const char *cable_status(void) {
-  if (ca.cal==CABLE_CAL_BAD) return "Calibrate S11 (OPEN / SHORT / LOAD)";
+#ifdef BREEZE_ADAPTIVE_SD
+  if(ca.sd_search==BR_SD_ERROR)return "SD CAL error";
+  if(ca.sd_search==BR_SD_ABORTED)return "Search cancelled";
+  if(ca.sd_search==BR_SD_USED && ca.result.status==BR_CABLE_OK)return "SD CAL INT";
+  if(ca.sd_search==BR_SD_USED && ca.result.status==BR_CABLE_BAD_INPUT)return "Check VF / known length";
+#endif
+  if (ca.cal==CABLE_CAL_BAD) return "Full calibration required";
   if (ca.cal==CABLE_CAL_POWER) return "Calibration power mismatch";
   if (!ca.ready) return "Waiting for completed sweep";
   switch(ca.result.status) {
@@ -43,22 +49,46 @@ static const char *cable_status(void) {
     case BR_CABLE_CHECK_RANGE: return "Check frequency range / points";
     case BR_CABLE_CHECK_REFLECTION: return "Check cable / termination";
     case BR_CABLE_CHECK_VF: return "Check known length (VF)";
-    default: return ca.cal==CABLE_CAL_INT?"S11 OSL interpolated":"S11 OSL calibrated";
+    default: return ca.cal==CABLE_CAL_INT?"SOLT interpolated":"SOLT calibrated";
   }
+}
+static void cable_range_text(char *s,unsigned size) {
+#ifdef BREEZE_ADAPTIVE_SD
+  if(ca.sd_search) {strcpy(s,"50 kHz - 250 MHz");return;}
+#endif
+  plot_printf(s,size,"%qHz - %qHz",ca.range.start,ca.range.stop);
+}
+static void cable_points_text(char *s,unsigned size) {
+#ifdef BREEZE_ADAPTIVE_SD
+  if(ca.sd_search) {plot_printf(s,size,"%u pts / %u ms",ca.points,ca.elapsed_ms);return;}
+#endif
+  plot_printf(s,size,"%u pts",ca.points);
 }
 // Keep the footer between the actual range and point-count labels. The
 // full diagnostic remains available in Details if it does not fit here.
 static void cable_footer_status(const char *status,pixel_t fg) {
-  if (!menu_tile_changed(10,fg,status)) return;
+  bool changed=menu_tile_changed(10,fg,status);
   char s[48];
-  plot_printf(s,sizeof(s),"%qHz - %qHz",ca.range.start,ca.range.stop);
-  int left=8+aa_width(&aa_font_13,s)+6;
-  plot_printf(s,sizeof(s),"%u pts",ca.points);
+  cable_points_text(s,sizeof(s));
+  bool points_changed=menu_tile_changed(15,ca.sd_search,s);
+  if (!changed && !points_changed) return;
+  // The elapsed time and point count vary between live SD searches. Clear
+  // the complete footer before recomputing its three non-overlapping fields.
+  grid_fill(0,266,LCD_WIDTH,16,AT_BG);
   int right=472-aa_width(&aa_font_13,s)-6;
+  at_text(right+6,274,s,&aa_font_13,GRID_SECONDARY,AT_BG);
+  cable_range_text(s,sizeof(s));
+  int left=8+aa_width(&aa_font_13,s)+6;
+  at_text(8,274,s,&aa_font_13,GRID_SECONDARY,AT_BG);
   int width=right-left;
   if (width<=0) return;
   if (aa_width(&aa_font_13,status)>width) {
-    if (ca.cal==CABLE_CAL_BAD) status="Calibrate S11";
+#ifdef BREEZE_ADAPTIVE_SD
+    if(ca.sd_search==BR_SD_ERROR)status="SD CAL err";
+    else if(ca.sd_search==BR_SD_ABORTED)status="Cancelled";
+    else
+#endif
+    if (ca.cal==CABLE_CAL_BAD) status="Full calibration required";
     else if (ca.cal==CABLE_CAL_POWER) status="Power mismatch";
     else if (!ca.ready) status="Waiting...";
     else switch(ca.result.status) {
@@ -66,10 +96,9 @@ static void cable_footer_status(const char *status,pixel_t fg) {
       case BR_CABLE_CHECK_RANGE: status="Check range";break;
       case BR_CABLE_CHECK_REFLECTION: status="Check cable";break;
       case BR_CABLE_CHECK_VF: status="Check VF";break;
-      default: status=ca.cal==CABLE_CAL_INT?"S11 OSL INT":"S11 OSL OK";break;
+      default: status=ca.cal==CABLE_CAL_INT?"SOLT INT":"SOLT OK";break;
     }
   }
-  grid_fill(left,266,width,16,AT_BG);
   if (aa_width(&aa_font_13,status)>width) status="...";
   if (aa_width(&aa_font_13,status)<=width)
     grid_text(left+width/2,274,status,&aa_font_13,width,fg,AT_BG);
@@ -171,16 +200,15 @@ static void cable_background(void) {
     grid_text(360,183,"Impedance Z0 (est.)",&aa_font_17,224,GRID_SECONDARY,AT_BG);
     grid_text(120,225,"Propagation delay",&aa_font_17,224,GRID_SECONDARY,AT_BG);
     grid_text(360,225,"Round-trip delay",&aa_font_17,224,GRID_SECONDARY,AT_BG);
-    char s[48];plot_printf(s,sizeof(s),"%qHz - %qHz",ca.range.start,ca.range.stop);
-    at_text(8,274,s,&aa_font_13,GRID_SECONDARY,AT_BG);
-    plot_printf(s,sizeof(s),"%u pts",ca.points);
-    at_text(472-aa_width(&aa_font_13,s),274,s,&aa_font_13,GRID_SECONDARY,AT_BG);
   }
   cable_buttons();cable_update();
 }
 static void cable_open(void) {
   plot_cache_set_cable();
   memset(&ca,0,sizeof(ca));ca.fresh=true;
+#ifdef BREEZE_ADAPTIVE_SD
+  cable_sd_header=0;
+#endif
   selection=-1;ui_mode=UI_CABLE;grid_menu_visible=false;
   menu_invalidate_display();set_area_size(0,0);
   props_mode&=~(TD_MARKER_TRACK|DOMAIN_MODE);
@@ -189,6 +217,9 @@ static void cable_open(void) {
 static void cable_action(unsigned i) {
   if (i==0) {
     if (ca.details) {ca.details=false;ca.focus=0;cable_background();return;}
+#ifdef BREEZE_ADAPTIVE_SD
+    if(ca.sd_search){cable_sd_header=0;sweep_mode|=SWEEP_ONCE;}
+#endif
     ui_mode=UI_MENU;selection=-1;menu_invalidate_display();mode_open_actions();menu_draw(-1);
   } else if (i==1 && !ca.details) {ca.details=true;ca.focus=0;cable_background();}
   else if (i==(ca.details?1:2)) h4_capture_screen();
@@ -215,6 +246,43 @@ static bool cable_frame(bool completed) {
   float known=measure_vf?real_cable_len:h4_cable_vf_percent(velocity_factor,p),ref=cable_reference();
   h4_range_t range={getFrequency(0),getFrequency(sweep_points-1)};
   unsigned cal=cable_cal();
+#ifdef BREEZE_ADAPTIVE_SD
+  // One search per UI loop, never an inner blocking repeat loop. The main
+  // loop services touch/lever/USB before starting the next acquisition.
+  if(ca.fresh || ca.sd_search) {
+    uint32_t started=chVTGetSystemTimeX();
+    // Avoid hammering the SD card after a persistent I/O/calibration error.
+    if(ca.sd_search==BR_SD_ERROR &&
+       (uint32_t)(started-ca.sd_finished)<MS2ST(250)) {
+      breeze_header_status(false);return true;
+    }
+    uint16_t count=0;
+    unsigned sd=breeze_sd_cable_search(measure_vf,known,&ca.sd_result,&count);
+    if(sd!=BR_SD_ABSENT) {
+      sweep_mode&=~SWEEP_ONCE;
+      // A pending touch/lever event is processed by the next UI loop.
+      // Keep the last complete report while that event is pending.
+      if(sd==BR_SD_ABORTED && !ca.fresh)return true;
+      bool first=ca.fresh;
+      ca.sd_search=sd;ca.range=(h4_range_t){BR_CABLE_SD_START,BR_CABLE_SD_STOP};
+      ca.sd_finished=chVTGetSystemTimeX();
+      ca.elapsed_ms=(uint32_t)(ca.sd_finished-started)/(CH_CFG_ST_FREQUENCY/1000u);
+      ca.result=ca.sd_result;
+      ca.points=count;ca.measure_vf=measure_vf;ca.known=known;ca.reference=50.0f;
+      ca.cal=sd==BR_SD_USED && count?CABLE_CAL_INT:CABLE_CAL_BAD;
+      cable_sd_header=ca.cal==CABLE_CAL_INT?2:1;
+      ca.ready=true;ca.fresh=false;ca.discard=false;
+      if(first){ca.focus=0;cable_background();}
+      else {breeze_header_status(false);cable_update();}
+      return true;
+    }
+    if(ca.sd_search) {
+      // Both files removed / SD unavailable: require a fresh ordinary sweep.
+      ca.sd_search=BR_SD_ABSENT;cable_sd_header=0;ca.fresh=true;
+      completed=false;
+    }
+  }
+#endif
   if (ca.fresh || ca.points!=sweep_points || ca.range.start!=range.start || ca.range.stop!=range.stop ||
       ca.measure_vf!=measure_vf || ca.known!=known || ca.reference!=ref || ca.cal!=cal) {
     ca.range=range;ca.points=sweep_points;ca.measure_vf=measure_vf;
@@ -234,4 +302,9 @@ static bool cable_frame(bool completed) {
   if (!ca.ready && cal>=CABLE_CAL_OK && !(sweep_mode&SWEEP_ENABLE)) sweep_mode|=SWEEP_ONCE;
   return true;
 }
+#ifdef BREEZE_ADAPTIVE_SD
+bool ui_cable_adaptive_idle(void) {
+  return ui_mode==UI_CABLE && plot_cache_cable_owned() && ca.sd_search!=BR_SD_ABSENT;
+}
+#endif
 #undef ca
