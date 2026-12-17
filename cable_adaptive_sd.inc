@@ -1,4 +1,5 @@
-/* Experimental read-only SD calibration source for adaptive S11. Included
+/* SD calibration source for adaptive S11. Normally read-only, except
+ * recovery of an interrupted calibration-pair transaction. Included
  * only in the H4 UI, on the sweep/UI thread. LCD and FatFs share spi_buffer;
  * no screen drawing, capture, or profile writes while a file is open.
  * measured[][] is scratch until a fresh ordinary sweep has completed. */
@@ -10,31 +11,31 @@ _Static_assert(CAB_SD_HEADER<=sizeof(measured),"SD header fits measurement scrat
 _Static_assert(CAB_SD_TERMS*CAB_SD_BLOCK*2*sizeof(float)<=sizeof(measured),"SD block fits measurement scratch");
 _Static_assert(offsetof(properties_t,checksum)%4==0 && CAB_SD_HEADER%4==0 &&
                offsetof(properties_t,checksum)==sizeof(properties_t)-4,"Checksum alignment/layout");
-static const char *const cable_sd_names[]={"CABLOW.CAL","CABHIGH.CAL"};
+
 typedef struct {
   uint32_t start,stop;
   uint16_t base,count;
-  uint8_t band;
-  bool open,first;
+  uint8_t band,verified;
+  bool open,first,transactional;
 } cable_sd_reader_t;
 
-static bool cable_sd_read_exact(void *dst,UINT bytes) {
+static bool cable_sd_read_exact(cable_sd_reader_t *r,void *dst,UINT bytes) {
   UINT n=0;
-  return !operation_requested && f_read(fs_file,dst,bytes,&n)==FR_OK && n==bytes;
+  return (r->transactional || !operation_requested) && f_read(fs_file,dst,bytes,&n)==FR_OK && n==bytes;
 }
 static bool cable_sd_close(cable_sd_reader_t *r) {
   if(!r->open)return true;
   r->open=false;r->count=0;
   return f_close(fs_file)==FR_OK;
 }
-static bool cable_sd_open(cable_sd_reader_t *r,unsigned band) {
+static bool cable_sd_open_named(cable_sd_reader_t *r,unsigned band,const char *name) {
   if(r->open && r->band==band)return true;
-  if(!cable_sd_close(r)||operation_requested)return false;
-  if(f_open(fs_file,cable_sd_names[band],FA_OPEN_EXISTING|FA_READ)!=FR_OK)return false;
+  if(!cable_sd_close(r)||(!r->transactional && operation_requested))return false;
+  if(f_open(fs_file,name,FA_OPEN_EXISTING|FA_READ)!=FR_OK)return false;
   r->open=true;r->band=band;r->count=0;
   if(f_size(fs_file)!=sizeof(properties_t))return false;
   unsigned char *scratch=(unsigned char *)&measured;
-  if(!cable_sd_read_exact(scratch,CAB_SD_HEADER))return false;
+  if(!cable_sd_read_exact(r,scratch,CAB_SD_HEADER))return false;
   // Copy only small fields, not a second 16 KiB properties_t.
   uint32_t magic,start,stop;uint16_t points,status;uint8_t power;float load;
 #define CAB_FIELD(dst,field) memcpy(&(dst),scratch+offsetof(properties_t,field),sizeof(dst))
@@ -46,17 +47,23 @@ static bool cable_sd_open(cable_sd_reader_t *r,unsigned band) {
      stop!=(band?BR_CABLE_SD_STOP:BR_CABLE_SD_LOW_STOP) || points!=SWEEP_POINTS_MAX ||
      (status&required)!=required || power!=current_props._power || load!=50.0f)return false;
   r->start=start;r->stop=stop;
+  if(r->verified&(1u<<band))return true;
   // Same rotate/add checksum as internal Flash, WITHOUT the internal slot tag.
   // Verify the whole existing .cal, including all five error terms and header.
   uint32_t sum=caldata_checksum_update(0,scratch,CAB_SD_HEADER);
   size_t left=offsetof(properties_t,checksum)-CAB_SD_HEADER;
   while(left) {
     UINT n=left>sizeof(measured)?sizeof(measured):left;
-    if(!cable_sd_read_exact(scratch,n))return false;
+    if(!cable_sd_read_exact(r,scratch,n))return false;
     sum=caldata_checksum_update(sum,scratch,n);left-=n;
   }
   uint32_t stored;
-  return cable_sd_read_exact(&stored,sizeof stored) && stored==sum;
+  if(!cable_sd_read_exact(r,&stored,sizeof stored) || stored!=sum)return false;
+  r->verified|=1u<<band;
+  return true;
+}
+static bool cable_sd_open(cable_sd_reader_t *r,unsigned band) {
+  return cable_sd_open_named(r,band,cable_sd_names[band]);
 }
 static bool cable_sd_sample(void *ctx,unsigned band,uint32_t hz,float out[2]) {
   cable_sd_reader_t *r=ctx;
@@ -76,7 +83,7 @@ static bool cable_sd_sample(void *ctx,unsigned band,uint32_t hz,float out[2]) {
     unsigned char *scratch=(unsigned char *)&measured;
     for(unsigned t=0;t<CAB_SD_TERMS;++t) {
       uint32_t offset=CAB_SD_HEADER+((t*SWEEP_POINTS_MAX+base)*2u)*sizeof(float);
-      if(f_lseek(fs_file,offset)!=FR_OK || !cable_sd_read_exact(scratch+t*CAB_SD_BLOCK*2*sizeof(float),count*2*sizeof(float)))return false;
+      if(f_lseek(fs_file,offset)!=FR_OK || !cable_sd_read_exact(r,scratch+t*CAB_SD_BLOCK*2*sizeof(float),count*2*sizeof(float)))return false;
     }
     r->base=base;r->count=count;
   }
@@ -92,16 +99,36 @@ static bool cable_sd_sample(void *ctx,unsigned band,uint32_t hz,float out[2]) {
   r->first=false;
   return ok;
 }
+// Validate both files even if the first quarter-wave is entirely in LOW.
+static bool cable_sd_pair(cable_sd_reader_t *r) {
+  return cable_sd_open(r,1) && cable_sd_open(r,0);
+}
+// Call at setup/plot entry, not from a header repaint. measured is scratch;
+// the caller must arrange a fresh ordinary sweep before using it again.
+static bool breeze_sd_cal_check(void) {
+  if(breeze_usb_storage_active() || operation_requested)return false;
+  lcd_bulk_finish();
+  bool ok=false;
+  if(f_mount(fs_volume,"",1)==FR_OK) {
+    cable_sd_reader_t r={0};
+    ok=cable_cal_recover() && cable_sd_pair(&r);
+    if(!cable_sd_close(&r))ok=false;
+    breeze_measure_sd_finish();
+  }
+  f_mount(NULL,"",0);
+  return ok;
+}
 static unsigned breeze_sd_cable_search(bool measure_vf,float known,breeze_cable_result_t *result,uint16_t *samples) {
   *samples=0;*result=(breeze_cable_result_t){.status=BR_CABLE_CHECK_RANGE};
   if(breeze_usb_storage_active())return BR_SD_ERROR;
   lcd_bulk_finish();
   if(f_mount(fs_volume,"",1)!=FR_OK){f_mount(NULL,"",0);return BR_SD_ABSENT;}
+  if(!cable_cal_recover()){f_mount(NULL,"",0);breeze_measure_sd_finish();return BR_SD_ERROR;}
   FRESULT low=f_stat(cable_sd_names[0],NULL),high=f_stat(cable_sd_names[1],NULL);
   if(low==FR_NO_FILE && high==FR_NO_FILE){f_mount(NULL,"",0);return BR_SD_ABSENT;}
   unsigned ret=BR_SD_ERROR;
   cable_sd_reader_t r={.first=true};
-  if(low==FR_OK && high==FR_OK && !operation_requested) {
+  if(low==FR_OK && high==FR_OK && !operation_requested && cable_sd_pair(&r)) {
     if(breeze_cable_adaptive(cable_sd_sample,&r,measure_vf,known,result,samples))ret=BR_SD_USED;
   }
   if(!cable_sd_close(&r))ret=BR_SD_ERROR;

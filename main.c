@@ -1308,6 +1308,24 @@ bool breeze_measure_sd_s11(freq_t hz,float terms[CAL_TYPE_COUNT][2],float out[2]
   RESET_SWEEP;
   return !operation_requested;
 }
+/* Raw standard sweep, using the native acquisition and calibration bandwidth.
+ * Do not change the active calibration, its source, markers or profile. No
+ * FatFs objects may be live here (sweep can draw its progress on the LCD). */
+bool breeze_measure_sd_standard(freq_t start,freq_t stop,unsigned channel) {
+  if(channel>1)return false;
+  uint16_t points=sweep_points,bw=config._bandwidth;
+  freq_t old_start=getFrequency(0),old_stop=getFrequency(points-1);
+  void (*old_sample)(float *)=sample_func;
+  sample_func=calculate_gamma;
+  sweep_points=SWEEP_POINTS_MAX;
+  set_frequencies(start,stop,sweep_points);
+  if(config._bandwidth<BANDWIDTH_100)config._bandwidth=BANDWIDTH_100;
+  bool ok=sweep(false,channel?SWEEP_CH1_MEASURE:SWEEP_CH0_MEASURE);
+  config._bandwidth=bw;sample_func=old_sample;
+  sweep_points=points;set_frequencies(old_start,old_stop,points);
+  RESET_SWEEP;
+  return ok;
+}
 void breeze_measure_sd_finish(void) {
   memset(measured,0,sizeof measured);
   RESET_SWEEP;
@@ -1760,41 +1778,12 @@ eterm_copy(int dst, int src)
   memcpy(cal_data[dst], cal_data[src], sizeof cal_data[dst]);
 }
 
+#include "breeze_solt_terms.h"
 static void
 eterm_calc_es(void)
 {
-  int i;
-  for (i = 0; i < sweep_points; i++) {
-    // z=1/(jwc*z0) = 1/(2*pi*f*c*z0)  Note: normalized with Z0
-    // s11ao = (z-1)/(z+1) = (1-1/z)/(1+1/z) = (1-jwcz0)/(1+jwcz0)
-    // prepare 1/s11ao for effeiciency
-#if 0
-    float c = 50e-15;
-    //float c = 1.707e-12;
-    float z0 = 50;
-    float z = 2 * VNA_PI * frequencies[i] * c * z0;
-    float sq = 1 + z*z;
-    float s11aor = (1 - z*z) / sq;
-    float s11aoi = 2*z / sq;
-#else
-    float s11aor = 1.0f;
-    float s11aoi = 0.0f;
-#endif
-    // S11mo’= S11mo - Ed
-    // S11ms’= S11ms - Ed
-    float s11or = cal_data[CAL_OPEN][i][0] - cal_data[ETERM_ED][i][0];
-    float s11oi = cal_data[CAL_OPEN][i][1] - cal_data[ETERM_ED][i][1];
-    float s11sr = cal_data[CAL_SHORT][i][0] - cal_data[ETERM_ED][i][0];
-    float s11si = cal_data[CAL_SHORT][i][1] - cal_data[ETERM_ED][i][1];
-    // Es = (S11mo'/s11ao + S11ms’)/(S11mo' - S11ms’)
-    float numr = s11sr + s11or * s11aor - s11oi * s11aoi;
-    float numi = s11si + s11oi * s11aor + s11or * s11aoi;
-    float denomr = s11or - s11sr;
-    float denomi = s11oi - s11si;
-    float d = denomr*denomr+denomi*denomi;
-    cal_data[ETERM_ES][i][0] = (numr*denomr + numi*denomi)/d;
-    cal_data[ETERM_ES][i][1] = (numi*denomr - numr*denomi)/d;
-  }
+  for(int i=0;i<sweep_points;++i)
+    solt_es(cal_data[CAL_OPEN][i],cal_data[CAL_SHORT][i],cal_data[ETERM_ED][i],cal_data[ETERM_ES][i]);
   cal_status &= ~CALSTAT_OPEN;
   cal_status |= CALSTAT_ES;
 }
@@ -1802,27 +1791,8 @@ eterm_calc_es(void)
 static void
 eterm_calc_er(int sign)
 {
-  int i;
-  for (i = 0; i < sweep_points; i++) {
-    // Er = sign*(1-sign*Es)S11ms'
-    float s11sr = cal_data[CAL_SHORT][i][0] - cal_data[ETERM_ED][i][0];
-    float s11si = cal_data[CAL_SHORT][i][1] - cal_data[ETERM_ED][i][1];
-    float esr = cal_data[ETERM_ES][i][0];
-    float esi = cal_data[ETERM_ES][i][1];
-    if (sign > 0) {
-      esr = -esr;
-      esi = -esi;
-    }
-    esr = 1 + esr;
-    float err = esr * s11sr - esi * s11si;
-    float eri = esr * s11si + esi * s11sr;
-    if (sign < 0) {
-      err = -err;
-      eri = -eri;
-    }
-    cal_data[ETERM_ER][i][0] = err;
-    cal_data[ETERM_ER][i][1] = eri;
-  }
+  for(int i=0;i<sweep_points;++i)
+    solt_er(cal_data[CAL_SHORT][i],cal_data[ETERM_ED][i],cal_data[ETERM_ES][i],sign,cal_data[ETERM_ER][i]);
   cal_status &= ~CALSTAT_SHORT;
   cal_status |= CALSTAT_ER;
 }
@@ -1831,17 +1801,8 @@ eterm_calc_er(int sign)
 static void
 eterm_calc_et(void)
 {
-  int i;
-  for (i = 0; i < sweep_points; i++) {
-    // Et = 1/(S21mt - Ex)
-    float etr = cal_data[CAL_THRU][i][0] - cal_data[CAL_ISOLN][i][0];
-    float eti = cal_data[CAL_THRU][i][1] - cal_data[CAL_ISOLN][i][1];
-    float sq = etr*etr + eti*eti;
-    float invr =  etr / sq;
-    float invi = -eti / sq;
-    cal_data[ETERM_ET][i][0] = invr;
-    cal_data[ETERM_ET][i][1] = invi;
-  }
+  for(int i=0;i<sweep_points;++i)
+    solt_et(cal_data[CAL_THRU][i],cal_data[CAL_ISOLN][i],cal_data[ETERM_ET][i]);
   cal_status &= ~CALSTAT_THRU;
   cal_status |= CALSTAT_ET;
 }

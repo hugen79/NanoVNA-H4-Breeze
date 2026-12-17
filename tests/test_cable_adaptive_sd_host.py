@@ -62,6 +62,8 @@ static bool breeze_measure_sd_s11(freq_t hz,float terms[CAL_TYPE_COUNT][2],float
     return true;
 }
 static void breeze_measure_sd_finish(void){++finishes;memset(measured,0,sizeof measured);}
+static const char *const cable_sd_names[]={"CABLOW.CAL","CABHIGH.CAL"};
+static bool cable_cal_recover(void){return true;} // transaction fault tests are separate
 #include "cable_adaptive_sd.inc"
 static void file_sum(unsigned b){files[b].checksum=caldata_checksum_update(0,&files[b],offsetof(properties_t,checksum));}
 static void fixture(void){
@@ -98,7 +100,7 @@ int main(void){
         assert(run(false,vf*100,&r,&n)==BR_SD_USED);if(r.valid!=15){fprintf(stderr,"fail L=%g VF=%g Z=%g short=%d valid=%u status=%u n=%u opens=%u\n",length,vf,z0,shorted,r.valid,r.status,n,opens);abort();}
         assert(r.termination==(shorted?BR_CABLE_TERM_SHORT:BR_CABLE_TERM_OPEN));
         assert(fabs(r.length_m/length-1)<.01);assert(n==points&&n<180);
-        assert(opens<=3&&reads<40);++successes;
+        assert(opens<=4&&reads<48);++successes;
     }
     printf("Adaptive S11: %u lossless length/VF/Z0/OPEN/SHORT combinations, <1%% error: PASS\n",successes);
     unsigned accepted=0,rejected=0;
@@ -111,7 +113,7 @@ int main(void){
     printf("Adaptive lossy model: %u accepted (<1%% error), %u safely rejected\n",accepted,rejected);
     vf=.66;z0=50;shorted=false;loss=0;
     for(unsigned i=0;i<5;++i){double fq=4250000+i*125000;length=299792458.*vf/(4*fq);assert(run(false,66,&r,&n)==BR_SD_USED&&r.valid==15);assert(fabs(r.length_m/length-1)<.01);}
-    length=120;assert(run(false,66,&r,&n)==BR_SD_USED&&r.valid==15&&opens==1);printf("120 m: %u RF points, %u file opens, %u bytes read\n",n,opens,bytes);
+    length=120;assert(run(false,66,&r,&n)==BR_SD_USED&&r.valid==15&&opens==2);printf("120 m: %u RF points, %u file opens, %u bytes read\n",n,opens,bytes);
     length=.4;assert(run(false,66,&r,&n)==BR_SD_USED&&r.valid==15&&opens>=2);printf("0.4 m: %u RF points, %u file opens, %u bytes read\n",n,opens,bytes);
     assert(run(true,.4,&r,&n)==BR_SD_USED&&r.valid==15&&fabs(r.vf_percent-66)<.5);
     matched=true;assert(run(false,66,&r,&n)==BR_SD_USED&&!r.valid);matched=false;
@@ -119,7 +121,9 @@ int main(void){
     assert(run(false,66,&r,&n)==BR_SD_ERROR&&!r.valid);present[1]=true;
     mount_error=true;assert(run(false,66,&r,&n)==BR_SD_ABSENT);mount_error=false;
     files[0]._cal_data[4][300][1]+=1;assert(run(false,66,&r,&n)==BR_SD_ERROR&&!r.valid&&points==0);fixture();
-    files[1]._cal_data[4][300][1]+=1;assert(run(false,66,&r,&n)==BR_SD_ERROR&&!r.valid&&points>0);fixture();
+    files[1]._cal_data[4][300][1]+=1;length=120;
+    assert(!breeze_sd_cal_check());assert(run(false,66,&r,&n)==BR_SD_ERROR&&!r.valid&&points==0);fixture();
+    assert(breeze_sd_cal_check());assert(!memcmp(&current_props,&snapshot,sizeof snapshot));length=.4;
     files[0]._cal_power=1;file_sum(0);assert(run(false,66,&r,&n)==BR_SD_ERROR&&!r.valid);fixture();
     files[0]._cal_status&=~CALSTAT_EX;file_sum(0);assert(run(false,66,&r,&n)==BR_SD_ERROR&&!r.valid);fixture();
     files[0]._cal_frequency0++;file_sum(0);assert(run(false,66,&r,&n)==BR_SD_ERROR&&!r.valid);fixture();

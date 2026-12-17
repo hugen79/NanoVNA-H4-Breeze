@@ -1421,6 +1421,7 @@ void load_default_properties(void);
 #if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
 uint32_t caldata_checksum_update(uint32_t value, const void *start, size_t len);
 bool breeze_measure_sd_s11(freq_t hz, float terms[CAL_TYPE_COUNT][2], float out[2], bool first);
+bool breeze_measure_sd_standard(freq_t start,freq_t stop,unsigned channel);
 void breeze_measure_sd_finish(void);
 bool ui_cable_adaptive_idle(void);
 int caldata_save_only(uint32_t id);

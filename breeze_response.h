@@ -112,16 +112,6 @@ typedef struct {
   uint16_t quarter_index, z0_index; /* lower interpolation endpoints */
   uint8_t valid, status, termination;
 } breeze_cable_result_t;
-/* known = VF in percent when measure_vf=false, physical length (m) otherwise.
- * Far-end OPEN/SHORT is inferred and reported only after acceptance of a
- * quarter-wave crossing; otherwise termination remains UNKNOWN.
- * delay_ns is one-way; round-trip delay is twice this value. Z0 is an estimate
- * from |X| at the eighth-wave frequency, not a precision open/short pair. */
-void breeze_cable_analyze(h4_range_t range, unsigned points,
-                          const float (*s11)[2], float reference_ohm,
-                          bool measure_vf, float known,
-                          breeze_cable_result_t *out);
-
 /* Map a finite passive reflection coefficient to a circular display.
  * Positive imaginary part is above the horizontal axis. */
 bool breeze_smith_xy(float re,float im,int cx,int cy,int radius,int *x,int *y);

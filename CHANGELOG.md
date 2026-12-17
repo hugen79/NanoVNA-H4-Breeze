@@ -2,6 +2,21 @@
 
 ## 0.8.0 development
 
+- 0057b: dual-range cable SOLT backend, ten raw sweeps with the native
+  minimum calibration averaging, bounded 128-point blocks in measured[],
+  shared native ideal SOLT equations, original .cal layout/checksum.
+  Stage both TMP files and verify before replacing CAL, journal + backups
+  for recovery at next cable access. Do not overwrite active calibration or
+  C0/C1. Backend host tests; dedicated UI and target validation pending 0057c.
+
+- 0057a: require the two SD cable calibrations for adaptive S11 length/VF,
+  verify both full checksums before RF sampling, remove the Breeze fixed-grid
+  fallback. Independent Cable Analysis CAL / CAL CA; Cable Loss CAL CA
+  takes precedence over ordinary CAL states. No changes to native Profi
+  estimator, calibration slots or file format. S21 Auto and ordinary loss
+  in dB remain available with valid main calibration. Add living user guide
+  notes; automatic two-range calibration and its separate menu are pending.
+
 - 0056e: center the single-line Calibration caption in graphical mode setup;
   hide only CAL on the Measurements launcher, keep the battery indicator.
   Breeze SOLT skips Done in RAM in the shared menu; Back takes its place. Preserve

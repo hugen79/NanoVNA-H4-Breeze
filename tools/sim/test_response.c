@@ -8,100 +8,8 @@
 #undef trace
 static breeze_plot_memory_t scratch;
 static void eq(float a,float b) {assert(fabsf(a-b)<0.001f);}
-/* Independent transmission-line model: propagate the reflection coefficient
- * relative to the line impedance, then transform to the port reference.
- * attenuation_np is one-way loss in nepers, constant for this test model. */
-static void cable_fixture(float (*v)[2],h4_range_t range,unsigned points,
-                          double fq,double z0,double ref,bool shorted,double attenuation_np) {
-  breeze_response_sweep_t sweep={range,points,BR_GRAPH_S21_SWR};
-  double k=(z0-ref)/(z0+ref), magnitude=exp(-2.0*attenuation_np)*(shorted?-1.0:1.0);
-  for(unsigned i=0;i<points;++i) {
-    double angle=-3.14159265358979323846*breeze_response_frequency(&sweep,i)/fq;
-    double a=magnitude*cos(angle),b=magnitude*sin(angle);
-    // gamma_port = (k + gamma_line)/(1 + k*gamma_line)
-    double d=(1+k*a)*(1+k*a)+k*k*b*b;
-    v[i][0]=(float)(((k+a)*(1+k*a)+k*b*b)/d);
-    v[i][1]=(float)(b*(1-k*k)/d);
-  }
-}
 static void cable_near(float actual,float expected,float rel) {
   assert(fabsf(actual-expected)<=fabsf(expected)*rel);
-}
-static void cable_tests(void) {
-  float v[BR_POINTS_MAX][2],before[BR_POINTS_MAX][2];
-  breeze_cable_result_t r;
-  const h4_range_t span={100000,100000000};
-  const double fq=299792458.0*0.66/(4*12.48);
-  for(unsigned shorted=0;shorted<2;++shorted) {
-    for(unsigned z=25;z<=75;z+=25) {
-      cable_fixture(v,span,401,fq,z,50,shorted,0);
-      memcpy(before,v,sizeof(v));
-      breeze_cable_analyze(span,401,v,50,false,66,&r);
-      assert(r.status==BR_CABLE_OK && r.valid==15);
-      assert(r.termination==(shorted?BR_CABLE_TERM_SHORT:BR_CABLE_TERM_OPEN));
-      cable_near(r.quarter_hz,fq,0.005f);
-      cable_near(r.length_m,12.48f,0.005f);
-      cable_near(r.delay_ns,12.48f/(299792458.0f*.66f)*1e9f,.005f);
-      cable_near(r.z0_ohm,z,.03f);
-      assert(r.quarter_index>r.z0_index);
-      assert(!memcmp(v,before,sizeof(v)));
-      breeze_cable_analyze(span,401,v,50,true,12.48,&r);
-      assert(r.status==BR_CABLE_OK && r.valid==15);
-      assert(r.termination==(shorted?BR_CABLE_TERM_SHORT:BR_CABLE_TERM_OPEN));
-      cable_near(r.vf_percent,66,.005f);
-    }
-  }
-  // Exact crossing and interpolation on a narrow, finely spaced sweep.
-  const h4_range_t exact={100000,8100000};
-  cable_fixture(v,exact,401,4000000,50,50,false,0);
-  // 4 MHz lies exactly on index 195.
-  v[195][1]=0;
-  breeze_cable_analyze(exact,401,v,50,false,66,&r);
-  assert(r.valid==15);cable_near(r.quarter_hz,4000000,0.000001f);
-  cable_near(r.z0_ohm,50,.001f);
-  const unsigned counts[]={51,101,201,301,401};
-  for(unsigned k=0;k<sizeof(counts)/sizeof(counts[0]);++k) {
-    unsigned n=counts[k];
-    cable_fixture(v,exact,n,4000000,50,50,false,0);
-    breeze_cable_analyze(exact,n,v,50,false,66,&r);
-    assert(r.valid==15);cable_near(r.quarter_hz,4000000,.005f);
-    cable_near(r.z0_ohm,50,.03f);
-  }
-  // Non-50-ohm reference and lossy cable: quick Z0 is an approximation.
-  cable_fixture(v,span,401,fq,75,75,false,.1);
-  breeze_cable_analyze(span,401,v,75,false,66,&r);
-  assert(r.valid==15);cable_near(r.length_m,12.48f,.005f);
-  cable_near(r.z0_ohm,75,.05f);
-  // A length implying VF>100% cannot be reported as a measured VF.
-  breeze_cable_analyze(span,401,v,75,true,100,&r);
-  assert(r.status==BR_CABLE_CHECK_VF && !(r.valid&BR_CABLE_VF) && (r.valid&BR_CABLE_QUARTER));
-  // Too coarse, truncated, too high a starting frequency (later lobe),
-  // and a long cable whose first crossing is below the scan start.
-  const h4_range_t truncated={100000,2000000}, late={8100000,20000000};
-  cable_fixture(v,span,51,fq,50,50,false,0);
-  breeze_cable_analyze(span,51,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
-  cable_fixture(v,truncated,201,fq,50,50,false,0);
-  breeze_cable_analyze(truncated,201,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
-  cable_fixture(v,late,401,fq,50,50,false,0);
-  breeze_cable_analyze(late,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
-  cable_fixture(v,span,401,40000,50,50,false,0);
-  breeze_cable_analyze(span,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
-  // A matched load does not establish an OPEN or SHORT termination.
-  memset(v,0,sizeof(v));
-  breeze_cable_analyze(span,401,v,50,false,66,&r);
-  assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
-  // Missing/corrupt, weak, flat and nonphysical data must not fabricate a result.
-  cable_fixture(v,span,401,fq,50,50,false,0);
-  uint32_t nan=0x7fc00000u;memcpy(&v[3][0],&nan,4);
-  breeze_cable_analyze(span,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
-  cable_fixture(v,span,401,fq,50,50,false,2);
-  breeze_cable_analyze(span,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
-  for(unsigned i=0;i<401;++i){v[i][0]=1;v[i][1]=0;}
-  breeze_cable_analyze(span,401,v,50,false,66,&r);assert(!r.valid && r.termination==BR_CABLE_TERM_UNKNOWN);
-  breeze_cable_analyze(span,402,v,50,false,66,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
-  breeze_cable_analyze(span,401,v,50,false,101,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
-  breeze_cable_analyze(span,401,v,50,true,0,&r);assert(r.status==BR_CABLE_BAD_INPUT && !r.valid);
-  puts("Cable analysis: OPEN/SHORT, 25/50/75 ohm, length/VF/delay, exact crossing, loss, range and invalid samples: PASS");
 }
 static void cable_loss_tests(breeze_response_workspace_t *w) {
   const h4_range_t range={100000,100000000};
@@ -343,7 +251,6 @@ int main(void) {
   }
   assert(breeze_response_begin(w,base,4,BR_GRAPH_RX));assert(!breeze_response_memory_at(w,base.start,&v));
   puts("Antenna axes, capture, memory compatibility and filter isolation: PASS");
-  cable_tests();
   cable_loss_tests(w);
   antenna_tests(w);
   detail_tests();

@@ -434,7 +434,6 @@ static void response_rect_graph_draw(void) {
     else if(r->swr_scale!=H4_LENGTH_NONE) {
       if(fr.loss_length>0)response_loss_length_text(analysis_labels[analysis_rows++],r->swr_scale==H4_LENGTH_AUTO?"Est. length: ":"Length: ",fr.loss_length);
 #ifdef BREEZE_ADAPTIVE_SD
-      else if(fr.loss_sd==BR_SD_ERROR)strcpy(analysis_labels[analysis_rows++],"SD CAL error");
       else if(fr.loss_sd==BR_SD_ABORTED)strcpy(analysis_labels[analysis_rows++],"Search cancelled");
 #endif
       else strcpy(analysis_labels[analysis_rows++],fr.loss_length_attempted||r->swr_scale==H4_LENGTH_MANUAL?"Length unavailable":"Measuring length...");
@@ -656,6 +655,9 @@ static void response_open(void) {
   if(response_is_antenna())plot_cache_set_antenna();else plot_cache_set_response();
   breeze_response_open(&fr,response_range(),sweep_points);
   if(response_is_antenna())fr.antenna_saved_analysis=antenna_analysis();
+#ifdef BREEZE_ADAPTIVE_SD
+  if(response_is_loss())cable_sd_header=2;
+#endif
   selection=-1;ui_mode=UI_RESPONSE;grid_menu_visible=false;
   menu_invalidate_display();set_area_size(0,0);
   props_mode&=~(TD_MARKER_TRACK|DOMAIN_MODE);
@@ -946,7 +948,7 @@ static bool response_sd_length(const h4_mode_range *loss) {
      (fr.loss_cal!=BREEZE_CAL_OK && fr.loss_cal!=BREEZE_CAL_INT))return false;
   breeze_cable_result_t cable;uint16_t count;
   unsigned sd=breeze_sd_cable_search(false,h4_cable_vf_percent(velocity_factor,loss),&cable,&count);
-  if(sd==BR_SD_ABSENT)return false;
+  if(sd!=BR_SD_ABORTED)cable_sd_header=sd==BR_SD_USED;
   fr.loss_sd=sd;fr.loss_length_attempted=true;
   fr.loss_length=sd==BR_SD_USED && (cable.valid&BR_CABLE_LENGTH)?cable.length_m:0;
   if(!(fr.loss_length>=.001f && fr.loss_length<=1e9f))fr.loss_length=0;
@@ -957,6 +959,13 @@ static bool response_sd_length(const h4_mode_range *loss) {
 #endif
 static bool response_frame(bool completed) {
   if (!response_owned()) {response_open();return true;}
+#ifdef BREEZE_ADAPTIVE_SD
+  if(response_is_loss() && cable_sd_header==2) {
+    cable_sd_header=breeze_sd_cal_check();
+    completed=false;
+    sweep_mode|=SWEEP_ONCE;
+  }
+#endif
   if(fr.scale_menu){breeze_header_status(false);return true;}
   h4_range_t range=response_range();
   const h4_mode_range *loss=response_is_loss()?h4_mode_range_for(H4_MODE_CABLE_LOSS):NULL;
@@ -1014,11 +1023,7 @@ static bool response_frame(bool completed) {
           else if(loss->swr_scale==H4_LENGTH_AUTO) {
             float vf=h4_cable_vf_percent(velocity_factor,loss);
             if(loss->swr_limit)fr.loss_length=breeze_cable_s21_length(range,sweep_points,measured[1],vf);
-            else {
-              breeze_cable_result_t cable;
-              breeze_cable_analyze(range,sweep_points,measured[0],response_z0(),false,vf,&cable);
-              if(cable.valid&BR_CABLE_LENGTH)fr.loss_length=cable.length_m;
-            }
+            // S11 Auto length is provided exclusively by response_sd_length().
           }
           if(!(fr.loss_length>=0.001f && fr.loss_length<=1e9f))fr.loss_length=0;
           length_changed=true;

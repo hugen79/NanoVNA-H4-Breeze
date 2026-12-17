@@ -37,12 +37,11 @@ typedef struct {
 /* Only the Cable Analysis owner can use these completed-result snapshots. */
 typedef struct {
   breeze_cable_result_t result,sd_result;
-  h4_range_t range;
-  float known,reference;
+  float known;
   uint32_t elapsed_ms,sd_finished;
   uint16_t points, termination_x;
-  uint8_t cal, focus, sd_search;
-  bool measure_vf,details,fresh,ready,discard;
+  uint8_t focus, sd_search;
+  bool measure_vf,details,fresh,ready;
 } breeze_cable_workspace_t;
 
 typedef union {

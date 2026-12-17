@@ -239,3 +239,51 @@ read errors, boundary, cancellation, unchanged active properties, same
 fresh normal Loss sweep. On-device timing, stack headroom, accuracy and ARM
 binary size still need measurement. Host RF-point counts and SD byte counts
 are not hardware speed measurements.
+
+
+## 0057a — Mandatory independent cable calibration pair
+
+The 0055b Quick fallback described above is historical and is no longer
+available in Breeze. Both CABLOW.CAL and CABHIGH.CAL are required for
+Cable Analysis and for S11 Auto length in Cable Loss. The pair is checked
+on entering cable setup/plot; the adaptive search validates both full files
+before any RF sample, even for a long cable whose search stays within LOW.
+The already verified file header is reused within one search; no additional
+coefficient buffer. The native Profi cable algorithm is not changed.
+
+Cable Analysis shows green CAL for a valid pair, inverse red CAL CA for
+missing/unusable files. It does not depend on the ordinary calibration.
+Cable Loss gives CAL CA priority when the pair is unusable, and otherwise
+retains its ordinary CAL OFF/OK/INT/PWR status. Ordinary full calibration
+is still required for the loss plot. Without the pair, S11 Auto length and
+dB/100 m are unavailable, but total loss in dB can still be displayed.
+S11 Manual/Not set and S21 modes keep their algorithms. Status in a running
+Cable Loss plot is cached from entry/automatic length search, not read on
+header redraw; reopen Plot after SD changes. The independent dual-range
+SOLT procedure and menu are not implemented yet (0057b/c).
+
+Full validation of HIGH on every adaptive search adds SD traffic compared
+with the previous LOW-only fast path. Host checks confirm the two checksums
+are verified before RF, but hardware cycle time remains to be measured.
+
+
+## 0057b — Independent dual SOLT backend
+
+- Native acquisition, ideal SOLT equations shared with the main calibration;
+  never use `current_props._cal_data` as scratch. Restore the original grid,
+  points, bandwidth and sample function after each raw standard sweep.
+- Each standard is collected in LOW then HIGH into two full-size TMP files.
+  The 128-point / five-complex-term block needs 5120 bytes of the existing
+  6416-byte measured array. No second coefficient buffer. No open FatFs file
+  or mount during a raw sweep. Session bookkeeping is six bytes (alignment
+  may increase the section footprint).
+- After all standards, finalize in-place, reject nonfinite/degenerate data,
+  compute native rotate/add checksum, verify both TMP files and only then
+  publish a journal (`CABPAIR.NEW` renamed to `CABPAIR.TXN`). Back up old CAL
+  files, install both new files, verify both, delete journal, then backups.
+  Recovery runs on the next cable calibration check or search and rolls back
+  a pending transaction. A damaged journal fails closed; FAT corruption and
+  media loss cannot be made atomic by this protocol.
+- Backend only. 0057c must wire begin/collect/done/discard to the separate menu,
+  manage input/USB/media interruption and refresh status; do not expose service
+  files as ordinary selectable calibration files. Target tests still required.

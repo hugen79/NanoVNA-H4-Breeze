@@ -73,6 +73,9 @@ static void menu_set_submenu(const menuitem_t *);
 static const menuitem_t menu_profi[];
 static bool loss_menu_disabled(const menuitem_t *m){(void)m;return false;}
 static bool cal_pick_disabled(const menuitem_t *m){(void)m;return false;}
+static const menuitem_t menu_cable_calibration[]={{0,0,NULL,NULL}};
+static void cable_cal_menu_abandon(void){}
+static bool cable_cal_menu_disabled(const menuitem_t *m){(void)m;return false;}
 #include "navigation_shared.inc"
 static void menu_back_cb(uint16_t d){(void)d;menu_move_back(false);}
 static void solt_navigation_check(void){

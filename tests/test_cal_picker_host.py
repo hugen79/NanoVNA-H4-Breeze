@@ -1,0 +1,113 @@
+"""Compile the actual calibration picker against mock FatFs and real file layout."""
+from pathlib import Path
+import os, re, shlex, subprocess, tempfile
+root=Path(__file__).resolve().parents[1]
+h=(root/'nanovna.h').read_text(); storage=(root/'data_storage.c').read_text()
+def part(s,a,b):
+    start=s.index(a); return s[start:s.index(b,start)]
+head='''#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <string.h>
+#include <assert.h>
+#include <stdio.h>
+typedef uint32_t freq_t;
+'''
+for name in ['SWEEP_POINTS_MAX','CAL_TYPE_COUNT','MAX_PALETTE','PROPERTIES_MAGIC']:
+    head+=re.search(r'^#define '+name+r'\s+.*$',h,re.M).group()+'\n'
+head+='\n'.join(re.findall(r'^#define CALSTAT_.*$',h,re.M))+'\n'
+head+=part(h,'#define STORED_TRACES','void set_trace_type(')
+head+='static inline uint32_t __ROR(uint32_t x,unsigned n){return (x>>n)|(x<<(32-n));}\n'
+head+=part(storage,'uint32_t caldata_checksum_update(', '\nstatic uint32_t checksum(')
+test=r'''
+#define H4_UI_CCM_ZERO
+#define FF_LFN_BUF 32
+#define FREQUENCY_MIN 600u
+#define FREQUENCY_MAX 2000000000u
+#define FA_READ 1
+#define AM_DIR 16
+#define NO_SAVE_SLOT 255
+#define ST_START 0
+#define ST_STOP 1
+#define REDRAW_CAL_STATUS 1
+#define REDRAW_PLOT 2
+#define SWEEP_ONCE 4
+typedef unsigned UINT;
+typedef enum {FR_OK,FR_DISK_ERR,FR_NO_FILE} FRESULT;
+typedef struct {int unused;} FATFS,FIL;
+typedef struct {unsigned index;} DIR;
+typedef struct {unsigned fsize;unsigned fattrib;char fname[FF_LFN_BUF+1];} FILINFO;
+static FATFS volume;static FIL file;
+#define fs_volume (&volume)
+#define fs_file (&file)
+static uint32_t spi_buffer[1024];
+properties_t current_props;static properties_t files[10],snapshot;
+#define cal_frequency0 current_props._cal_frequency0
+#define cal_frequency1 current_props._cal_frequency1
+#define cal_sweep_points current_props._cal_sweep_points
+#define cal_power current_props._cal_power
+#define cal_status current_props._cal_status
+static unsigned lastsaveid,sweep_mode,redraws,updates,position,bytes;
+static int active=-1;
+static bool mounted,usb,no_card,dir_error,short_coeff,enhanced;
+static const char *names[]={"notes.txt","A.CAL","B.cal","wrong-size.cal","C.CaL","D.CAL","broken.cal","E.CAL","F.CAL","subdir.cal"};
+static unsigned sizes[10],attrs[10];
+static bool breeze_usb_storage_active(void){return usb;}
+static void lcd_bulk_finish(void){assert(!mounted);}
+static FRESULT f_mount(FATFS *obj,const char *p,int n){(void)p;(void)n;assert(active<0);mounted=obj!=NULL;return obj&&no_card?FR_DISK_ERR:FR_OK;}
+static FRESULT f_opendir(DIR *d,const char *p){(void)p;assert(mounted);d->index=0;return FR_OK;}
+static FRESULT f_readdir(DIR *d,FILINFO *i){assert(mounted&&active<0);if(dir_error)return FR_DISK_ERR;if(d->index>=10){i->fname[0]=0;return FR_OK;}unsigned k=d->index++;strcpy(i->fname,names[k]);i->fsize=sizes[k];i->fattrib=attrs[k];return FR_OK;}
+static FRESULT f_closedir(DIR *d){(void)d;assert(active<0);return FR_OK;}
+static FRESULT f_open(FIL *f,const char *p,int flags){(void)f;assert(mounted&&active<0&&flags==FA_READ);for(int i=0;i<10;++i)if(!strcmp(p,names[i])){active=i;position=0;return FR_OK;}return FR_NO_FILE;}
+static FRESULT f_close(FIL *f){(void)f;assert(active>=0);active=-1;return FR_OK;}
+static unsigned f_size(FIL *f){(void)f;assert(active>=0);return sizes[active];}
+static FRESULT f_read(FIL *f,void *dst,unsigned n,unsigned *got){(void)f;assert(active>=0&&position+n<=sizes[active]);if(short_coeff&&dst==current_props._cal_data)--n;memcpy(dst,(char*)&files[active]+position,n);position+=n;*got=n;bytes+=n;return FR_OK;}
+static FRESULT f_lseek(FIL *f,unsigned off){(void)f;assert(active>=0&&off<=sizes[active]);position=off;return FR_OK;}
+static void request_to_redraw(unsigned mask){redraws|=mask;}
+static uint32_t get_sweep_frequency(unsigned t){return t==ST_START?current_props._frequency0:current_props._frequency1;}
+static void breeze_apply_global_enhanced(void){cal_status=(cal_status&~CALSTAT_ENHANCED_RESPONSE)|(enhanced?CALSTAT_ENHANCED_RESPONSE:0);}
+static char cal_source_name[FF_LFN_BUF+1];
+static void ui_calibration_source_clear(void){cal_source_name[0]=0;}
+static int load_properties(unsigned id){assert(!mounted&&id==NO_SAVE_SLOT);lastsaveid=id;ui_calibration_source_clear();++updates;return 0;}
+#include "breeze_calibration_picker.inc"
+static void seal(unsigned i){files[i].checksum=caldata_checksum_update(0,&files[i],offsetof(properties_t,checksum));}
+static void fixture(void){
+    for(unsigned i=0;i<10;++i){properties_t *p=&files[i];memset(p,0,sizeof *p);p->magic=PROPERTIES_MAGIC;
+      p->_cal_frequency0=50000+i*10000;p->_cal_frequency1=900000000-i*1000000;p->_cal_sweep_points=401;p->_cal_power=2;p->_cal_load_r=50;
+      p->_cal_status=CALSTAT_APPLY|CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_ED|CALSTAT_EX;
+      p->_frequency0=600;p->_frequency1=12345;p->_sweep_points=301;p->_power=3;
+      p->_cal_data[4][400][1]=(float)i+1;seal(i);sizes[i]=sizeof *p;
+    }
+    sizes[3]--;files[6].magic=0;attrs[9]=AM_DIR;
+    current_props._frequency0=1000000;current_props._frequency1=30000000;current_props._power=2;current_props._sweep_points=101;
+    current_props._mode=0x5a5a;current_props._portz=75;lastsaveid=1;enhanced=true;
+}
+int main(void){
+    fixture();snapshot=current_props;cal_pick_scan();assert(!mounted&&active<0&&cal_pick.count==4&&cal_pick.more&&!cal_pick.error);
+    assert(!strcmp(cal_pick.row[0].name,"A.CAL")&&!strcmp(cal_pick.row[1].name,"B.cal")&&!strcmp(cal_pick.row[2].name,"C.CaL")&&!strcmp(cal_pick.row[3].name,"D.CAL"));
+    assert(cal_pick.row[0].start==60000&&cal_pick.row[0].stop==899000000);
+    assert(bytes==6*CAL_PICK_HEADER&&!memcmp(&current_props,&snapshot,sizeof snapshot));
+    ++cal_pick.page;cal_pick_scan();assert(cal_pick.count==2&&!cal_pick.more&&!strcmp(cal_pick.row[0].name,"E.CAL")&&!strcmp(cal_pick.row[1].name,"F.CAL"));
+    --cal_pick.page;cal_pick_scan();assert(cal_pick.count==4&&cal_pick.more);
+    assert(cal_pick_load("A.CAL")&&updates==1&&lastsaveid==NO_SAVE_SLOT&&sweep_mode==SWEEP_ONCE);
+    assert(!strcmp(cal_source_name,"A.CAL"));
+    assert(current_props._frequency0==snapshot._frequency0&&current_props._frequency1==snapshot._frequency1&&current_props._sweep_points==101&&current_props._power==2&&current_props._mode==0x5a5a&&current_props._portz==75);
+    assert(cal_frequency0==files[1]._cal_frequency0&&cal_frequency1==files[1]._cal_frequency1&&cal_sweep_points==401&&cal_power==2&&current_props._cal_data[4][400][1]==2&&(cal_status&CALSTAT_APPLY)&&(cal_status&CALSTAT_ENHANCED_RESPONSE));
+    files[2]._cal_power=3;seal(2);assert(cal_pick_load("B.cal")&&!(cal_status&CALSTAT_APPLY)&&(cal_status&CALSTAT_ENHANCED_RESPONSE)&&current_props._power==2);
+    assert(!strcmp(cal_source_name,"B.cal"));
+    snapshot=current_props;files[4]._cal_data[4][400][1]+=1;assert(!cal_pick_load("C.CaL")&&!memcmp(&current_props,&snapshot,sizeof snapshot));
+    assert(!cal_pick_load("wrong-size.cal")&&!cal_pick_load("broken.cal")&&!cal_pick_load("missing.cal"));
+    assert(!memcmp(&current_props,&snapshot,sizeof snapshot));
+    assert(!strcmp(cal_source_name,"B.cal"));
+    short_coeff=true;assert(!cal_pick_load("D.CAL")&&!(cal_status&CALSTAT_APPLY)&&lastsaveid==NO_SAVE_SLOT&&redraws);short_coeff=false;assert(!cal_source_name[0]);
+    no_card=true;cal_pick.page=1;cal_pick_scan();assert(cal_pick.error&&!cal_pick.count&&!cal_pick.more&&!cal_pick.page&&!mounted);no_card=false;
+    dir_error=true;cal_pick_scan();assert(cal_pick.error&&!cal_pick.count&&!mounted);dir_error=false;
+    usb=true;cal_pick_scan();assert(cal_pick.error&&!cal_pick.count&&!mounted&&!cal_pick_load("A.CAL"));usb=false;
+    cal_pick_scan();assert(cal_pick.count==4&&cal_pick.more);
+    printf("Load calibration: paged headers / extensions / original checksum / read errors / preserved profile / incompatible power / USB: PASS; page cache %zu bytes on host\n",sizeof cal_pick);
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+    d=Path(d);(d/'test.c').write_text(head+test)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O2','-Wall','-Wextra','-Werror','-I'+str(root),str(d/'test.c'),'-o',str(d/'test')],check=True)
+    subprocess.run([str(d/'test')],check=True)
