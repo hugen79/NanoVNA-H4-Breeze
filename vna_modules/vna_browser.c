@@ -124,13 +124,19 @@ static void browser_open_file(int sel) {
   if (f_mount(fs_volume, "", 1) != FR_OK) return;
 repeat:
   cnt = sel;
-  if (sd_open_dir(&dj, "", file_opt[keypad_mode].ext) != FR_OK) return;  // open dir
+  if (sd_open_dir(&dj, keypad_mode==FMT_CAL_FILE?BREEZE_CAL_DIR:"", file_opt[keypad_mode].ext) != FR_OK) return;  // open dir
   while (sd_findnext(&dj, &fno) == FR_OK && cnt != 0) cnt--;         // skip cnt files
   f_closedir(&dj);
-  if (cnt != 0) return;
+  if (cnt != 0 || !fno.fname[0]) return;
+  char path[BREEZE_CAL_PATH_SIZE];
+  const char *filename=fno.fname;
+  if(keypad_mode==FMT_CAL_FILE) {
+    if(!breeze_cal_path(path,filename))return;
+    filename=path;
+  }
 
   // Delete file if in delete mode
-  if (browser_mode & BROWSER_DELETE) {f_unlink(fno.fname); return;}
+  if (browser_mode & BROWSER_DELETE) {f_unlink(filename); return;}
 
   // Load file, get load function
   file_load_cb_t load = file_opt[keypad_mode].load;
@@ -142,7 +148,7 @@ repeat:
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
 #endif
 
-  if (f_open(fs_file, fno.fname, FA_READ) != FR_OK) return;
+  if (f_open(fs_file, filename, FA_READ) != FR_OK) return;
   //  START_PROFILE;
   const char *error = load(fs_file, &fno, keypad_mode);
   f_close(fs_file);
@@ -194,7 +200,7 @@ static void browser_draw_page(int page) {
   DIR dj;
   // Mount SD card and open directory
   if (f_mount(fs_volume, "", 1) != FR_OK ||
-      sd_open_dir(&dj, "", file_opt[keypad_mode].ext) != FR_OK) {
+      sd_open_dir(&dj, keypad_mode==FMT_CAL_FILE?BREEZE_CAL_DIR:"", file_opt[keypad_mode].ext) != FR_OK) {
     ui_message_box("ERROR", "NO CARD", 2000);
     ui_mode_normal();
     return;

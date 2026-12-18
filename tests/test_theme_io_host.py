@@ -43,14 +43,14 @@ static unsigned fail_at,read_cap;
 static bool breeze_usb_storage_active(void){return usb;}
 static void lcd_bulk_finish(void){assert(!mounted);}
 static FRESULT f_mount(void *v,const char *path,int now){(void)path;(void)now;assert(!usb);if(v){++mounts;mounted=available;return available?FR_OK:FR_NOT_READY;}assert(!opened);mounted=false;++unmounts;return FR_OK;}
-static FRESULT f_open(void *f,const char *path,int flags){(void)f;assert(mounted&&!opened&&!strcmp(path,"themes.ini"));++opens;if(open_error)return FR_DISK_ERR;if(flags&FA_CREATE_NEW){if(exists)return FR_EXIST;exists=true;len=0;writing=true;}else{if(!exists)return FR_NO_FILE;writing=false;}pos=0;opened=true;return FR_OK;}
+static FRESULT f_open(void *f,const char *path,int flags){(void)f;assert(mounted&&!opened&&!strcmp(path,"/Settings/themes.ini"));++opens;if(open_error)return FR_DISK_ERR;if(flags&FA_CREATE_NEW){if(exists)return FR_EXIST;exists=true;len=0;writing=true;}else{if(!exists)return FR_NO_FILE;writing=false;}pos=0;opened=true;return FR_OK;}
 static FRESULT f_read(void *f,void *buf,unsigned n,UINT *got){(void)f;assert(opened&&!writing);++reads;if(read_error&&pos>=fail_at)return FR_DISK_ERR;if(n>read_cap)n=read_cap;if(n>len-pos)n=len-pos;memcpy(buf,card+pos,n);pos+=n;*got=n;return FR_OK;}
 static FRESULT f_lseek(void *f,unsigned off){(void)f;assert(opened&&!writing&&off==0);++rewinds;if(seek_error)return FR_DISK_ERR;pos=off;return FR_OK;}
 static FRESULT f_write(void *f,const void *buf,unsigned n,UINT *got){(void)f;assert(opened&&writing&&pos+n<sizeof(card));++writes;if(write_error){*got=n? n-1:0;return FR_OK;}memcpy(card+pos,buf,n);pos+=n;len=pos;*got=n;return FR_OK;}
 static FRESULT f_close(void *f){(void)f;assert(opened);++closes;opened=false;return close_error?FR_DISK_ERR:FR_OK;}
-static FRESULT f_stat(const char *p,void *info){(void)info;assert(!strcmp(p,"themes.bak"));return FR_NO_FILE;}
+static FRESULT f_stat(const char *p,void *info){(void)info;assert(!strcmp(p,"/Settings/themes.bak"));return FR_NO_FILE;}
 static FRESULT f_rename(const char *a,const char *b){(void)a;(void)b;assert(0);return FR_DISK_ERR;}
-static FRESULT f_unlink(const char *p){assert(mounted&&!opened&&!strcmp(p,"themes.ini"));++deletes;exists=false;len=0;return FR_OK;}
+static FRESULT f_unlink(const char *p){assert(mounted&&!opened&&!strcmp(p,"/Settings/themes.ini"));++deletes;exists=false;len=0;return FR_OK;}
 static void reset_card(const char *s){assert(!mounted&&!opened);available=true;usb=false;exists=s!=NULL;len=s?strlen(s):0;if(s)memcpy(card,s,len);pos=mounts=unmounts=opens=reads=writes=deletes=closes=rewinds=0;read_error=close_error=seek_error=write_error=open_error=false;fail_at=0;read_cap=128;}
 static void check_default(void){const breeze_theme_t p=BREEZE_THEME_DEFAULT;
 #define CHECK(n,r,g,b) assert(breeze_theme.n==p.n);

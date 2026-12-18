@@ -74,7 +74,7 @@ void breeze_response_commit(breeze_response_workspace_t *w) {
 }
 bool breeze_response_store(breeze_response_workspace_t *w,unsigned trace_id) {
   if (!w->ready || trace_id>=2 || !valid_sweep(&w->live)) return false;
-  if(w->live.graph>=BR_GRAPH_LOSS_S11 && trace_id!=0)return false;
+  if((w->live.graph>=BR_GRAPH_LOSS_S11 || w->live.graph==BR_GRAPH_S21_ONLY) && trace_id!=0)return false;
   if(w->live.graph==BR_GRAPH_SMITH) {
     if(trace_id!=0)return false;
     memcpy(w->smith_memory_im,w->value[1],w->live.points*sizeof(float));
@@ -243,7 +243,7 @@ bool breeze_response_memory_at(const breeze_response_workspace_t *w,uint32_t f,
   if (s->graph==BR_GRAPH_SMITH || !w->memory_valid || !w->memory_visible || !valid_sweep(s) ||
       f<s->range.start || f>s->range.stop || !value) return false;
   /* A saved second trace is meaningful only on the matching vertical scale.
-   * S21 LogMag always has the same scale in all three graph combinations. */
+   * S21 LogMag always has the same scale in all Frequency Response modes. */
   if (!breeze_response_memory_compatible(s->graph,w->live.graph,w->stored_trace)) return false;
   unsigned lo=0,hi=s->points-1;
   while (lo<hi) {
@@ -288,7 +288,7 @@ bool breeze_response_zoom_range(h4_range_t base,uint32_t center,unsigned zoom,
 #define BR_AXIS_LIMIT 1000000.0f
 breeze_value_kind_t breeze_response_kind(unsigned g,unsigned c) {
   static const uint8_t kinds[BR_GRAPH_TOTAL][2]={
-    {BR_VALUE_DB,BR_VALUE_SWR},{BR_VALUE_DB,BR_VALUE_DB},{BR_VALUE_DB,BR_VALUE_PHASE},
+    {BR_VALUE_DB,BR_VALUE_SWR},{BR_VALUE_DB,BR_VALUE_DB},{BR_VALUE_DB,BR_VALUE_PHASE},{BR_VALUE_DB,BR_VALUE_DB},
     {BR_VALUE_R,BR_VALUE_X},{BR_VALUE_SWR,BR_VALUE_X},{BR_VALUE_Z,BR_VALUE_PHASE},{BR_VALUE_R,BR_VALUE_X},
     {BR_VALUE_LOSS,BR_VALUE_LOSS},{BR_VALUE_LOSS,BR_VALUE_LOSS}
   };
@@ -296,6 +296,7 @@ breeze_value_kind_t breeze_response_kind(unsigned g,unsigned c) {
 }
 bool breeze_response_memory_compatible(unsigned stored,unsigned live,unsigned c) {
   if(stored>=BR_GRAPH_TOTAL || live>=BR_GRAPH_TOTAL || c>=2)return false;
+  if(c && (stored==BR_GRAPH_S21_ONLY || live==BR_GRAPH_S21_ONLY))return false;
   if(stored>=BR_GRAPH_LOSS_S11 || live>=BR_GRAPH_LOSS_S11)return stored==live && c==0;
   if(stored==BR_GRAPH_SMITH || live==BR_GRAPH_SMITH)return stored==live && c==0;
   return stored==live || (stored<BR_GRAPH_COUNT && live<BR_GRAPH_COUNT && c==0);

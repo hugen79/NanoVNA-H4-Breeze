@@ -19,14 +19,14 @@
  */
 MEMORY
 {
-    flash0  : org = 0x08000000, len = 218k
+    flash0  : org = 0x08000000, len = 234k
     flash1  : org = 0x00000000, len = 0
     flash2  : org = 0x00000000, len = 0
     flash3  : org = 0x00000000, len = 0
     flash4  : org = 0x00000000, len = 0
     flash5  : org = 0x00000000, len = 0
-    flash6  : org = 0x08036800, len = 4k /* reserved Breeze profiles */
-    flash7  : org = 0x08037800, len = 34k
+    flash6  : org = 0x0803A800, len = 4k /* reserved Breeze profiles */
+    flash7  : org = 0x0803B800, len = 18k
     ram0    : org = 0x20000000, len = 40k
     ram1    : org = 0x00000000, len = 0
     ram2    : org = 0x00000000, len = 0
@@ -95,9 +95,9 @@ SECTIONS
     } > CALDATA_FLASH
 }
 
-/* Firmware, reserved A/B profile pages, two calibration slots and config. */
+/* Firmware, reserved A/B profile pages, one calibration slot and config. */
 ASSERT(ORIGIN(flash0) + LENGTH(flash0) == ORIGIN(flash6), "H4 firmware/profile boundary mismatch")
-ASSERT(ORIGIN(flash6) == 0x08036800 && LENGTH(flash6) == 0x1000, "H4 profile layout mismatch")
+ASSERT(ORIGIN(flash6) == 0x0803A800 && LENGTH(flash6) == 0x1000, "H4 profile layout mismatch")
 ASSERT(ORIGIN(flash6) + LENGTH(flash6) == ORIGIN(flash7), "H4 profile/calibration boundary mismatch")
-ASSERT(ORIGIN(flash7) == 0x08037800 && LENGTH(flash7) == 0x8800, "H4 calibration layout mismatch")
+ASSERT(ORIGIN(flash7) == 0x0803B800 && LENGTH(flash7) == 0x4800, "H4 calibration layout mismatch")
 ASSERT(ORIGIN(flash7) + LENGTH(flash7) == 0x08040000, "H4 flash end mismatch")

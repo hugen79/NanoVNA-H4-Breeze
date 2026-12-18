@@ -8,6 +8,7 @@
 #include "bands.h"
 #include "breeze_response.h"
 #include "cable_presets.h"
+#include "breeze_tdr.h"
 
 typedef struct { uint16_t x, y; } breeze_plot_index_t;
 typedef struct {
@@ -44,12 +45,27 @@ typedef struct {
   bool measure_vf,details,fresh,ready;
 } breeze_cable_workspace_t;
 
+/* TDR acquisition, published result and memory trace coexist within the
+ * existing union. Only a successful acquisition replaces the live snapshot. */
+typedef struct {
+  breeze_tdr_workspace_t scan;
+  breeze_tdr_plan_t plan, stored;
+  float live[BR_TDR_SAMPLES], memory[BR_TDR_SAMPLES];
+  char marker_labels[2][3][24]; // raster label scratch, not additional SRAM
+  float start;
+  uint32_t retry_at;
+  uint16_t marker;
+  uint8_t window, zoom, focus;
+  bool ready, stale, failed, controls, memory_menu, memory_valid, memory_visible;
+} breeze_tdr_ui_workspace_t;
+
 typedef union {
   breeze_plot_index_t native[5][SWEEP_POINTS_MAX]; // 4 traces + Stored Trace
   breeze_swr_workspace_t swr;
   breeze_response_workspace_t response;
   breeze_cable_workspace_t cable;
   h4_cable_picker_t cable_picker;
+  breeze_tdr_ui_workspace_t tdr;
 } breeze_plot_memory_t;
 
 _Static_assert(sizeof(breeze_plot_memory_t)==8020, "H4 shared plot memory size");
@@ -59,5 +75,6 @@ _Static_assert(BR_POINTS_MAX==SWEEP_POINTS_MAX, "Response point capacity matches
 _Static_assert(sizeof(breeze_response_workspace_t)<=sizeof(breeze_plot_memory_t), "Response workspace fits");
 _Static_assert(sizeof(breeze_cable_workspace_t)<=sizeof(breeze_plot_memory_t), "Cable workspace fits");
 _Static_assert(sizeof(h4_cable_picker_t)<=sizeof(breeze_plot_memory_t), "Cable picker fits");
+_Static_assert(sizeof(breeze_tdr_ui_workspace_t)<=sizeof(breeze_plot_memory_t), "TDR workspace fits");
 extern breeze_plot_memory_t breeze_plot_memory;
 #endif

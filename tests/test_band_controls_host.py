@@ -81,9 +81,9 @@ int main(void){
  assert(band_tile_state(&control)==0);
  first.data=band_count;assert(band_tile_state(&first)==0);
  menuitem_t show={MT_CALLBACK,0,"Show bands",menu_show_bands_cb};
- assert(band_tile_state(&show)==2);
- menu_show_bands_cb(0);assert(band_tile_state(&show)==1 && band_visibility.applied);
- menu_show_bands_cb(0);assert(band_tile_state(&show)==2);
+ assert(band_tile_state(&show)==0 && band_visibility.draft);
+ menu_show_bands_cb(0);assert(band_tile_state(&show)==0 && !band_visibility.draft && band_visibility.applied);
+ menu_show_bands_cb(0);assert(band_tile_state(&show)==0 && band_visibility.draft);
  puts("Band tile states / no checkbox / Show bands draft: PASS");
  menu_band_item_acb(4,NULL);menu_band_item_acb(5,NULL);menu_band_item_acb(6,NULL);assert(band_selected_count()>0);
  expect(4900000,18655000);assert(!band_manual);

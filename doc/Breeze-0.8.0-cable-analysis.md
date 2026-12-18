@@ -3,7 +3,7 @@
 - Cable length keypad: remove kilo (`k`) and milli (`m`); enter metres with OK. Native Profi is unchanged.
 - Velocity factor: one decimal percent (1.0–100.0), both manual and measured;
   enter `%` to accept. Cable and `%` each span half of the right column.
-- Copy the supplied `doc/cables.ini` to the root of microSD. It contains
+- Copy the supplied `doc/cables.ini` to `/Settings/` on microSD. It contains
   quoted cable names and dimensionless velocity factors, e.g. `"RG-316", 0.695`.
   The picker reads six valid entries per page in file order. A selected preset
   immediately confirms the VF via the normal keypad callback and returns to

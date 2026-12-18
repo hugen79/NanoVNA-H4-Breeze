@@ -6,22 +6,22 @@ COMMON := -std=gnu11 -Wall -Wextra -Wno-unused-function -Wno-unused-const-variab
 .PHONY: all headless test clean
 all: $(BUILD)/breeze_sim
 headless: $(BUILD)/breeze_headless
-$(BUILD)/shared.inc: extract.py $(ROOT)/ui.c $(ROOT)/plot.c $(ROOT)/chprintf.c
+$(BUILD)/shared.inc: $(ROOT)/breeze_icons.h extract.py $(ROOT)/ui.c $(ROOT)/plot.c $(ROOT)/chprintf.c
 	mkdir -p $(BUILD)
 	python3 extract.py $(BUILD)/shared.inc
-$(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(BUILD)/navigation_shared.inc $(BUILD)/cache_shared.inc: $(BUILD)/shared.inc
+$(BUILD)/launcher_shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(BUILD)/navigation_shared.inc $(BUILD)/cache_shared.inc: $(BUILD)/shared.inc
 	test -f $@ || python3 extract.py $(BUILD)/shared.inc
-DEPS := breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/breeze_graph.inc $(ROOT)/antenna_tune.inc $(ROOT)/frequency_response.inc $(ROOT)/cable_analysis.inc $(ROOT)/cable_calibration_menu.inc $(ROOT)/breeze_response.c $(ROOT)/breeze_theme.h $(ROOT)/breeze_plot_memory.h $(ROOT)/breeze_response.h $(ROOT)/breeze_cable_adaptive.h $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c
+DEPS := breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/launcher_shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/breeze_graph.inc $(ROOT)/antenna_tune.inc $(ROOT)/frequency_response.inc $(ROOT)/cable_analysis.inc $(ROOT)/cable_tdr_setup.inc $(ROOT)/breeze_tdr.c $(ROOT)/cable_calibration_menu.inc $(ROOT)/breeze_response.c $(ROOT)/breeze_theme.h $(ROOT)/breeze_plot_memory.h $(ROOT)/breeze_tdr.h $(ROOT)/breeze_response.h $(ROOT)/breeze_cable_adaptive.h $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c
 $(BUILD)/breeze_sim: $(DEPS)
-	$(CC) $(CFLAGS) $(COMMON) $$(pkg-config --cflags sdl2) breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c -o $@ $$(pkg-config --libs sdl2) -lm
+	$(CC) $(CFLAGS) $(COMMON) $$(pkg-config --cflags sdl2) breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c $(ROOT)/breeze_tdr.c -o $@ $$(pkg-config --libs sdl2) -lm
 $(BUILD)/breeze_headless: $(DEPS)
-	$(CC) $(CFLAGS) $(COMMON) -DHEADLESS breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c -o $@ -lm
+	$(CC) $(CFLAGS) $(COMMON) -DHEADLESS breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c $(ROOT)/breeze_tdr.c -o $@ -lm
 $(BUILD)/test_rf: test_rf.c sim_rf.c sim_rf.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(COMMON) test_rf.c sim_rf.c -o $@ -lm
 $(BUILD)/test_navigation: test_navigation.c $(BUILD)/navigation_shared.inc
 	$(CC) $(CFLAGS) $(COMMON) test_navigation.c -o $@
-$(BUILD)/test_cache: test_cache.c $(BUILD)/cache_shared.inc $(ROOT)/breeze_plot_memory.h
+$(BUILD)/test_cache: test_cache.c $(BUILD)/cache_shared.inc $(ROOT)/breeze_plot_memory.h $(ROOT)/breeze_tdr.h
 	$(CC) $(CFLAGS) $(COMMON) test_cache.c -o $@
 $(BUILD)/test_profiles: $(ROOT)/tests/test_mode_store.c $(ROOT)/mode_store.c $(ROOT)/mode_store.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/bands.c $(ROOT)/bands.h
 	mkdir -p $(BUILD)
@@ -54,6 +54,7 @@ test: $(BUILD)/test_bot $(BUILD)/test_response $(BUILD)/test_bands headless $(BU
 	python3 $(ROOT)/tests/test_theme_menu_host.py
 	python3 $(ROOT)/tests/test_theme_render_host.py
 	python3 $(ROOT)/tests/test_cal_flash_host.py
+	python3 $(ROOT)/tests/test_cal_save_host.py
 	python3 $(ROOT)/tests/test_cal_picker_host.py
 	python3 $(ROOT)/tests/test_cable_adaptive_sd_host.py
 	python3 $(ROOT)/tests/test_cable_calibration_sd_host.py

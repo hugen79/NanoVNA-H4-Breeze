@@ -373,7 +373,6 @@ void update_backup_global_data(uint16_t measurement_mask);
 void set_sweep_points(uint16_t points);
 
 bool sd_card_load_config(void);
-void VNAShell_executeCMDLine(char *line);
 
 #ifdef __REMOTE_DESKTOP__
 // State flags for remote touch state
@@ -1089,6 +1088,8 @@ bool plot_cache_breeze_owned(void); // SWR family only
 void plot_cache_set_response(void);
 void plot_cache_set_antenna(void);
 void plot_cache_set_cable(void);
+void plot_cache_set_tdr(void);
+bool plot_cache_tdr_owned(void);
 bool plot_cache_cable_owned(void);
 bool plot_cache_antenna_owned(void);
 bool plot_cache_response_owned(void);

@@ -1,4 +1,4 @@
-/* Independent Cable Analysis SOLT menu. The backend owns all session state.
+/* Independent three-range Cable SOLT menu. The backend owns all session state.
  * Rendering only reads the mask; no SD access or acquisition from draw code. */
 static const menuitem_t menu_cable_calibration[];
 static void cable_cal_menu_abandon(void) {
@@ -8,7 +8,7 @@ static void cable_cal_menu_abandon(void) {
 }
 static void cable_cal_menu_finish(bool saved,const char *error) {
   if(saved) {
-    cable_sd_header=1; // Both published files were verified by Done.
+    cable_sd_header=1; // All published files were verified by Done.
     sweep_mode|=SWEEP_ONCE;
   } else {
     bool cleared=cable_cal_discard();

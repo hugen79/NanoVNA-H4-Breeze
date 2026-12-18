@@ -397,6 +397,13 @@ static float kaiser_window_ext(uint32_t k, uint32_t n, uint16_t beta) {
   return bessel_I0_ext((float)k / n);
 }
 
+#ifdef NANOVNA_F303
+// Reuse the native Kaiser calculation without changing Profi time-domain.
+float breeze_tdr_window_weight(uint32_t k,uint32_t n,uint16_t beta) {
+  return kaiser_window_ext(k,n,beta);
+}
+#endif
+
 static void
 transform_domain(uint16_t ch_mask)
 {
@@ -3345,15 +3352,6 @@ static void VNAShell_executeLine(char *line)
     shell_printf("%s?" VNA_SHELL_NEWLINE_STR, shell_args[0]);
 }
 
-void VNAShell_executeCMDLine(char *line) {
-  // Disable shell output (not allow shell_printf write, but not block other output!!)
-  shell_stream = NULL;
-  const VNAShellCommand *scp = VNAShell_parceLine(line);
-  if (scp && (scp->flags & CMD_RUN_IN_LOAD))
-    scp->sc_function(shell_nargs - 1, &shell_args[1]);
-  PREPARE_STREAM;
-}
-
 #ifdef __SD_CARD_LOAD__
 #ifndef __USE_SD_CARD__
 #error "Need enable SD card support __USE_SD_CARD__ in nanovna.h, for use __SD_CARD_LOAD__"
@@ -3363,7 +3361,7 @@ bool sd_card_load_config(void){
   if (f_mount(fs_volume, "", 1) != FR_OK)
     return FALSE;
 
-  if (f_open(fs_file, "config.ini", FA_OPEN_EXISTING | FA_READ) != FR_OK)
+  if (f_open(fs_file, "/Settings/config.ini", FA_OPEN_EXISTING | FA_READ) != FR_OK)
     return FALSE;
 
   // Disable shell output (not allow shell_printf write, but not block other output!!)

@@ -55,19 +55,26 @@ are absent.
   read or written, and are not migrated or deleted automatically. The band
   table is still loaded independently from the versioned bands.ini; see
   [Band Manager](H4-band-manager.md).
-- C0-C1 are shared. Breeze Save/Recall update only calibration data; native
+- C0 is shared. Breeze Save/Recall update only calibration data; native
   Profi Save/Recall keep their original full-record behavior. Profiles refer
   to a slot and correction options, never coefficients. Save a newly measured
-  calibration into C0-C1 before switching modes; unsaved coefficients cannot
+  calibration into C0 before switching modes; unsaved coefficients cannot
   be retained across modes. Incompatible or missing calibration is not applied.
+  Since 0058g, a new full calibration saved to an empty slot uses its
+  calibration grid and power with native default traces. An occupied slot
+  retains its native measurement settings; a compatible full calibration
+  activates correction regardless of a stale Apply-off bit. Existing records
+  are unchanged. Breeze restores compatible saved full SOLT when returning
+  to a mode; Profi retains its manual Apply preference and native Recall.
 - Since 0056, **Settings > Sweep** holds global Breeze calibration points,
   IF bandwidth, output power and Enhanced Response. Save Config persists these in the three
   previously reserved CONFIG bytes (defaults: 401 points, 1 kHz, Auto, OFF).
   Enhanced Response is global, not restored from the mode profile or SD
   calibration header. Since 0056c the calibration status tile opens Load
-  calibration: fixed C0/C1 plus four root-directory SD .cal files per page.
+  calibration. C0 occupies the first tile on page one beside up to five SD
+  files. Subsequent pages hold six files each.
   Each file shows its name and calibration start/stop frequencies. The current
-  calibration tile shows C0/C1, the active SD filename, or RAM; the filename
+  calibration tile shows C0, the active SD filename, or RAM; the filename
   is runtime-only and not retained by mode profiles. The
   original checksum is verified when selecting a file. Loading changes only
   the calibration header and coefficients, preserves the active mode and
@@ -86,13 +93,13 @@ are absent.
   the manual Reload bands tile is removed.
 - The original CONFIG/RTC persistence of native settings remains unchanged.
   `Settings > Expert settings > Reset` offers four confirmed operations:
-  Reset HW CONFIG (CONFIG only), Clear calibration (all C0-C1 records),
+  Reset HW CONFIG (CONFIG only), Clear calibration (the C0 record),
   Reset profiles (both Breeze A/B pages and `profiles.bin` on the mounted SD),
   Factory reset (all internal saved settings, five measurement backup registers
   and `profiles.bin`). Each restarts the device. The clock/calendar, bands.ini
   and all other SD files are untouched. A removed card cannot be reset; a card
   that does not respond to initialization cannot be distinguished from absence.
-  Clearing C0-C1 also removes the native parameters saved in those records;
+  Clearing C0 also removes the native parameters saved in that record;
   retained Breeze profiles referencing empty slots cannot apply calibration.
   The original protected console `clearconfig 1234` retains its existing
   CONFIG + calibration erase behavior and manual restart requirement.
@@ -121,7 +128,7 @@ access while the computer owns the card.
 
 ## Flash format and recovery
 
-The two pages at 0x08036800 and 0x08037000 are 2048 bytes each. A record is
+The two pages at 0x0803A800 and 0x0803B000 are 2048 bytes each. A record is
 1720 bytes: six 32-bit header words (magic, version, record size, sequence,
 band hash, last active mode), nine 188-byte Breeze profiles, and a final
 CRC-32/ISO-HDLC word. It contains no Profi record. Each profile is a 68-byte

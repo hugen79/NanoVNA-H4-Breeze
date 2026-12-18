@@ -35,7 +35,7 @@ static FRESULT f_mount(void *v,const char *path,int opt){
  mounted=v!=NULL&&!fail_mount;return v&&fail_mount?FR_DISK_ERR:FR_OK;
 }
 static FRESULT f_open(void *f,const char *path,unsigned flags){
- assert(mounted&&!opened&&f==fs_file&&!strcmp(path,"bands.ini"));
+ assert(mounted&&!opened&&f==fs_file&&!strcmp(path,"/Settings/bands.ini"));
  if(flags&FA_CREATE_NEW){if(exists)return FR_EXIST;exists=true;size=0;creates++;writing=true;}
  else {if(!exists)return FR_NO_FILE;writing=false;}
  opened=true;pos=0;return FR_OK;
@@ -50,7 +50,7 @@ static FRESULT f_write(void *f,const void *buf,UINT len,UINT *n){
  memcpy(file+pos,buf,len);pos+=len;size=pos;*n=len;file[size]=0;return FR_OK;
 }
 static FRESULT f_close(void *f){assert(f==fs_file&&opened);opened=false;return fail_close?FR_DISK_ERR:FR_OK;}
-static FRESULT f_unlink(const char *path){assert(!opened&&mounted&&!strcmp(path,"bands.ini"));if(fail_delete)return FR_DENIED;assert(exists);exists=false;size=0;deletes++;return FR_OK;}
+static FRESULT f_unlink(const char *path){assert(!opened&&mounted&&!strcmp(path,"/Settings/bands.ini"));if(fail_delete)return FR_DENIED;assert(exists);exists=false;size=0;deletes++;return FR_OK;}
 static int plot_printf(char *s,int n,const char *fmt,...){va_list a;va_start(a,fmt);int rc=vsnprintf(s,n,fmt,a);va_end(a);assert(rc>=0&&rc<n);return rc;}
 '''
 main=r'''

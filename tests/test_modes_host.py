@@ -28,7 +28,7 @@ head=r'''
 #define CALSTAT_ES 32
 #define CALSTAT_ER 64
 #define CALSTAT_ET 128
-#define SAVEAREA_MAX 2
+#define SAVEAREA_MAX 1
 #define __USE_BACKUP__ 1
 #define NO_SAVE_SLOT 65535
 #define SWEEP_POINTS_MAX 401
@@ -153,6 +153,7 @@ head+=enums+'\nstatic const struct {float scale_unit,refpos;} trace_info_list[30
 # Real RTC global-only update; native update is mocked to verify its call order.
 native=(root/'main.c').read_text()
 head+=part(s,'static H4_UI_CCM_ZERO uint16_t breeze_cal_saved_points;', 'bool ui_native_calibration_mode(void)')
+head+=part(s,'static bool breeze_cal_complete(void) {','static unsigned breeze_cal_state(void)')
 head+=part(native,'// backup_0 bitfield','void update_backup_data(void)')
 head+=part(native,'void update_backup_global_data(uint16_t measurement_mask)', '\n#endif')
 # Exclude menu definitions (the test provides stand-ins), but compile the actual callbacks.
@@ -179,7 +180,7 @@ static void ui_message_box(const char *header,const char *text,uint32_t delay){
 }
 // Fake FatFs objects share the end of the actual-sized SPI workspace.
 typedef unsigned UINT;
-typedef enum {FR_OK,FR_NO_FILE,FR_NOT_READY,FR_DISK_ERR,FR_DENIED} FRESULT;
+typedef enum {FR_OK,FR_NO_FILE,FR_NOT_READY,FR_DISK_ERR,FR_DENIED,FR_NO_PATH} FRESULT;
 enum {FA_OPEN_EXISTING=0,FA_READ=1,FA_WRITE=2,FA_CREATE_ALWAYS=8};
 typedef struct {uint8_t bytes[600];} FATFS;
 typedef struct {uint8_t bytes[600];} FIL;
@@ -195,7 +196,7 @@ static FRESULT f_mount(FATFS *fs,const char *path,int opt){
  return !fs?FR_OK:sd_mount_error?FR_DISK_ERR:sd_present?FR_OK:FR_NOT_READY;
 }
 static FRESULT f_open(FIL *f,const char *name,int flags){
- assert(f==fs_file&&sd_mounted&&!sd_open&&!strcmp(name,"profiles.bin"));
+ assert(f==fs_file&&sd_mounted&&!sd_open&&!strcmp(name,"/Settings/profiles.bin"));
  if(flags&FA_CREATE_ALWAYS){if(sd_write_error)return FR_DENIED;sd_exists=true;sd_length=0;}
  else if(!sd_exists)return FR_NO_FILE;
  sd_open=true;return FR_OK;
@@ -211,7 +212,8 @@ static FRESULT f_write(FIL *f,const void *buf,UINT size,UINT *n){
  ++sd_writes;*n=size;sd_length=size;memcpy(sd_file.bytes,buf,size);return FR_OK;
 }
 static FRESULT f_close(FIL *f){assert(f==fs_file&&sd_open);sd_open=false;return sd_close_error?FR_DISK_ERR:FR_OK;}
-static FRESULT f_unlink(const char *name){assert(sd_mounted&&!sd_open&&!strcmp(name,"profiles.bin"));if(!sd_exists)return FR_NO_FILE;if(sd_write_error)return FR_DENIED;++sd_deletes;sd_exists=false;sd_length=0;return FR_OK;}
+static FRESULT f_mkdir(const char *p){assert(sd_mounted&&!strcmp(p,"/Settings"));return FR_OK;}
+static FRESULT f_unlink(const char *name){assert(sd_mounted&&!sd_open&&!strcmp(name,"/Settings/profiles.bin"));if(!sd_exists)return FR_NO_FILE;if(sd_write_error)return FR_DENIED;++sd_deletes;sd_exists=false;sd_length=0;return FR_OK;}
 static void lcd_bulk_finish(void){}
 static void flash_program_half_word_buffer(uint16_t *dst,uint16_t *src,uint16_t n){
  assert((void*)dst==(void*)&pages[0]||(void*)dst==(void*)&pages[1]);
@@ -263,9 +265,10 @@ setup_callbacks+=r'''
 #define POINTS_SET_COUNT 5
 static const uint16_t point_counts_set[]={51,101,201,301,401};
 '''+part(s,'static UI_FUNCTION_ADV_CALLBACK(profile_points_acb)', 'static UI_FUNCTION_ADV_CALLBACK(tune_setting)')
+setup_callbacks+=part(s,'// TDR display range and window are independent','static const menuitem_t menu_mode_tdr_actions[]=')
 setup_menu=part(s,'static const menuitem_t menu_response[]={','\n};')
 assert setup_menu.count('{MT_')==8
-items=('menu_band_open_cb','response_graph_acb','response_analysis_acb','profile_points_acb','response_plot_cb','menu_back_cb','menu_cal')
+items=('menu_band_open_cb','response_graph_acb','response_analysis_acb','profile_points_acb','menu_cal','menu_back_cb','response_plot_cb')
 assert [setup_menu.index(x) for x in items]==sorted(setup_menu.index(x) for x in items)
 assert 'menu_mode_analysis' not in s
 assert 'menu_antenna_analysis' not in s
@@ -317,7 +320,7 @@ static void profiles_check(void){
  assert(cal_data[0][0][0]==0&&h4_swr_settings[0]==0&&h4_swr_settings[1]==0&&electrical_delayS11==0&&s21_offset==0);
  assert(current_props._portz==50&&smooth_factor==0&&(sweep_mode&SWEEP_ENABLE)&&VNA_MODE(VNA_MODE_AUTO_NAME));
  set_sweep_range(14000000,14350000);breeze_sweep_write(config._reserved,(breeze_sweep_settings){401,79,2,1});breeze_apply_global_sweep();set_sweep_points(201);h4_swr_settings[1]=1;
- save_cal(1,14000000,14350000,2,2.25f);attach_cal(1);
+ attach_cal(0);
  menu_mode_open_cb(H4_MODE_SWR);
  assert(start==7000000&&stop==7200000&&sweep_points==101&&config._bandwidth==79&&current_props._power==2);
  assert(lastsaveid==0&&!(cal_status&CALSTAT_APPLY)&&cal_data[0][0][0]==1.25f);
@@ -338,7 +341,7 @@ static void profiles_check(void){
  menu_profi_back_cb(0);assert(rtc_writes==1);assert(!profi_active&&mode_active==H4_MODE_SWR&&start==7000000&&current_props._power==2&&cal_data[0][0][0]==1.25f);
  menu_profi_open_cb(0);assert(start==433000000&&stop==433000000&&(props_mode&TD_CENTER_SPAN)&&current_props._power==0&&trace[2].enabled&&trace[2].scale==2&&electrical_delayS11==2e-9f);
  menu_profi_back_cb(0);menu_mode_open_cb(H4_MODE_MULTI);
- assert(start==14000000&&sweep_points==201&&config._bandwidth==79&&current_props._power==2&&lastsaveid==1&&cal_data[0][0][0]==2.25f&&h4_swr_settings[1]==1);
+ assert(start==14000000&&sweep_points==201&&config._bandwidth==79&&current_props._power==2&&lastsaveid==0&&cal_data[0][0][0]==1.25f&&h4_swr_settings[1]==1);
  // Enhanced Response is global, not restored from the mode's old option.
  assert(cal_status&CALSTAT_ENHANCED_RESPONSE);
  breeze_sweep_settings g=breeze_sweep_read(config._reserved);g.enhanced=0;
@@ -359,7 +362,7 @@ static void profiles_check(void){
  assert(start==7000000&&lastsaveid==0&&!(cal_status&CALSTAT_APPLY));
  menu_mode_open_cb(H4_MODE_MULTI);slot_present[0]=false;menu_mode_open_cb(H4_MODE_SWR);
  assert(lastsaveid==NO_SAVE_SLOT&&!(cal_status&CALSTAT_APPLY));
- puts("Independent SWR/Multi/Profi setup, pause, CW, corrections, C0/C1, unsaved/incompatible/missing calibration: PASS");
+ puts("Independent SWR/Multi/Profi setup, pause, CW, corrections, shared C0, unsaved/incompatible/missing calibration: PASS");
 }
 static void storage_check(void){
  memset(pages,0xff,sizeof(pages));
@@ -477,6 +480,13 @@ static void response_profile_check(void){
  assert(trace[1].type==TRC_PHASE && trace[1].channel==1 && current_props._measure==MEASURE_NONE);
  assert(h4_mode_view_for(H4_MODE_RESPONSE)->measure==BR_ANALYSIS_BSF);
  assert(rr->swr_scale==BR_SCALE_AUTO_BOTH && rr->swr_limit==BR_SCALE_AUTO_MIN);
+ response_graph_acb(0,NULL);
+ assert(response_graph()==BR_GRAPH_S21_ONLY && !trace[1].enabled);
+ mode_disk_save(true);
+ menu_mode_open_cb(H4_MODE_SWR);mode_active=H4_MODE_NONE;mode_disk_load();
+ assert(mode_active==H4_MODE_RESPONSE && response_graph()==BR_GRAPH_S21_ONLY);
+ assert(trace[0].enabled && trace[0].channel==1 && trace[0].type==TRC_LOGMAG);
+ response_graph_acb(0,NULL);assert(response_graph()==BR_GRAPH_S21_SWR && trace[1].enabled);
  puts("Response profile: graph, analysis and both scales persist; Zoom excluded; native measure OFF: PASS");
 }
 
@@ -547,7 +557,7 @@ static void antenna_profile_check(void){
  puts("Antenna Analysis: shared menu, four graphs and analysis settings, SD reload, Profi isolation: PASS");
 }
 static void cable_profile_check(void){
- assert(!mode_available(H4_MODE_TDR)&&!mode_available(H4_MODE_COMPONENTS));
+ assert(mode_available(H4_MODE_TDR)&&!mode_available(H4_MODE_COMPONENTS));
  menu_mode_open_cb(H4_MODE_CABLE);
  h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE);
  assert(mode_active==H4_MODE_CABLE&&menu_now==menu_mode_cable_actions&&menu_current_level==1);
@@ -591,6 +601,60 @@ static void loss_profile_check(void){
  assert(mode_active==H4_MODE_CABLE_LOSS && r->swr_scale==H4_LENGTH_AUTO && r->swr_limit==1 && velocity_factor==69 && r->expansion==5);
  puts("Cable Loss profile: independent method / length mode / VF / SD reload, unchanged record: PASS");
 }
+static void tdr_profile_check(void){
+ menu_mode_open_cb(H4_MODE_TDR);
+ h4_mode_range *r=h4_mode_range_for(H4_MODE_TDR),*c=h4_mode_range_for(H4_MODE_CABLE);
+ assert(mode_active==H4_MODE_TDR && menu_now==menu_mode_tdr_actions && !band_visibility.applied);
+ assert(sweep_points==201 && velocity_factor==69 && r->expansion==5 && r->cable_len==20 && r->swr_scale==1);
+ assert(current_props._measure==MEASURE_NONE && !(props_mode&DOMAIN_MODE));
+ button_t b={0};tdr_range_acb(0,&b);assert(!strcmp(b.label,"Distance range\n20 m"));
+ const unsigned next[]={50,100,120,5,10,20};
+ for(unsigned i=0;i<6;++i){tdr_range_acb(0,NULL);assert(r->cable_len==next[i]);}
+ tdr_window_acb(0,&b);assert(!strcmp(b.label,"Window\nNormal"));
+ tdr_window_acb(0,NULL);tdr_window_acb(0,&b);assert(!strcmp(b.label,"Window\nMaximum"));
+ tdr_window_acb(0,NULL);assert(r->swr_scale==0);tdr_window_acb(0,NULL);assert(r->swr_scale==1);
+ tdr_vf_acb(0,&b);assert(!strcmp(b.label,"Velocity factor\n69.5%"));
+ tdr_vf_acb(0,NULL);assert(keypad_last==KM_CABLE_VF);
+ strcpy(kp_buf,"82.3");input_cable_vf(0,NULL);assert(velocity_factor==82 && r->expansion==3 && c->expansion==5);
+ tdr_range_acb(0,NULL);tdr_window_acb(0,NULL);mode_disk_save(true);
+ menu_mode_open_cb(H4_MODE_CABLE);assert(velocity_factor==82 && c->expansion==5);
+ menu_mode_open_cb(H4_MODE_TDR);assert(r->cable_len==50 && r->swr_scale==2 && velocity_factor==82 && r->expansion==3);
+ mode_disk_save(true);mode_active=H4_MODE_NONE;mode_disk_load();
+ assert(mode_active==H4_MODE_TDR && r->cable_len==50 && r->swr_scale==2 && r->expansion==3 && sizeof(h4_store_record)==1720);
+ puts("Cable TDR profile: six ranges, three windows, fractional VF, independent mode and SD reload: PASS");
+}
+static void cable_cal_slot_restore_check(void){
+ // A selected full slot must not be permanently disabled by temporary
+ // global-power incompatibility. Cable modes must not change its contents.
+ const unsigned full=CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_ED|CALSTAT_EX;
+ breeze_sweep_settings g=breeze_sweep_read(config._reserved);g.power=2;
+ breeze_sweep_write(config._reserved,g);
+ menu_mode_open_cb(H4_MODE_SWR);set_sweep_range(7000000,7100000);
+ save_cal(0,6000000,8000000,1,7.25f);attach_cal(0);cal_status&=~CALSTAT_APPLY;
+ mode_save();h4_mode_range *r=h4_mode_range_for(H4_MODE_SWR);
+ assert(r->cal_slot==0 && !(r->cal_options&H4_PROFILE_CAL_APPLY));
+ menu_mode_open_cb(H4_MODE_TDR);menu_mode_open_cb(H4_MODE_CABLE);
+ menu_mode_open_cb(H4_MODE_SWR);
+ assert(lastsaveid==0 && !(cal_status&CALSTAT_APPLY) && (cal_status&full)==full);
+ g.power=1;breeze_sweep_write(config._reserved,g);breeze_apply_global_sweep();
+ // Reopening the same mode after restoring global power must reapply.
+ menu_mode_open_cb(H4_MODE_SWR);assert(cal_status&CALSTAT_APPLY);
+ // Repeat through the cable modes, including a stale saved Apply bit.
+ mode_save();r->cal_options&=~H4_PROFILE_CAL_APPLY;
+ assert(mode_apply(H4_MODE_TDR));assert(mode_apply(H4_MODE_SWR));
+ assert(lastsaveid==0 && (cal_status&CALSTAT_APPLY) && cal_data[0][0][0]==7.25f);
+ // Same slot, but no extrapolation outside the coverage or partial SOLT.
+ r->range.stop=9000000;assert(mode_apply(H4_MODE_SWR));assert(!(cal_status&CALSTAT_APPLY));
+ r->range.stop=7100000;slots[0]._cal_status&=~CALSTAT_EX;
+ assert(mode_apply(H4_MODE_SWR));assert(!(cal_status&CALSTAT_APPLY));
+ // Native Profi Apply preference remains independent.
+ save_cal(0,6000000,8000000,1,7.25f);
+ h4_mode_range native=*r;native.cal_options=0;native.power=1;
+ mode_restore_cal(&native,true);assert(!(cal_status&CALSTAT_APPLY));
+ native.cal_options=H4_PROFILE_CAL_APPLY;
+ mode_restore_cal(&native,true);assert(cal_status&CALSTAT_APPLY);
+ puts("Selected full calibration: temporary mismatch recovery, Cable TDR / Analysis transitions, range bounds, incomplete SOLT and Profi preference: PASS");
+}
 int main(void){
  band_table=h4_default_bands;band_count=h4_default_band_count;
  assert(h4_mode_range_for(H4_MODE_NONE)==NULL);
@@ -619,7 +683,7 @@ int main(void){
   breeze_sweep_write(bytes,(breeze_sweep_settings){301,511,power==4?255:power,0});
   g=breeze_sweep_read(bytes);assert(g.points==301&&g.bandwidth==511&&g.power==(power==4?255:power)&&!g.enhanced);
  }
- profiles_check();storage_check();hybrid_check();response_profile_check();antenna_profile_check();cable_profile_check();
+ profiles_check();storage_check();hybrid_check();response_profile_check();antenna_profile_check();cable_profile_check();tdr_profile_check();cable_cal_slot_restore_check();
  printf("Profiles: range=%zu B, view=%zu B, live plus Flash staging=%zu B\n",sizeof(h4_mode_range),sizeof(h4_mode_view),H4_MODE_COUNT*(sizeof(h4_mode_range)+sizeof(h4_mode_view))+sizeof(h4_store_record));
  return 0;
 }

@@ -18,7 +18,7 @@ typedef struct {
   h4_range_t range;
   uint32_t mask;
   // Bandwidth/power are native Profi RAM fields; ignored in Breeze records.
-  uint16_t points, bandwidth, expansion; // Cable Analysis: expansion holds the VF fractional digit (0..9).
+  uint16_t points, bandwidth, expansion; // Cable modes: expansion holds the VF fractional digit (0..9).
   uint8_t vf;
   uint8_t valid, manual;
   uint8_t show_bands; // Display amateur-band overlays; same on-disk byte as former reserved field.
@@ -26,6 +26,7 @@ typedef struct {
   // Response and Antenna Analysis reuse these as left/right axis policy (0..3).
   // Cable Analysis reuses these as Measure (length/VF) and Termination (OPEN/SHORT).
   // Cable Loss: swr_scale=length mode, swr_limit=method (0=S11, 1=S21).
+  // Cable TDR: swr_scale=window (0..2), cable_len=display range in metres.
   uint8_t running;
   uint16_t display_options;
   uint32_t step;

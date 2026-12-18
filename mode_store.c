@@ -62,6 +62,8 @@ static bool valid_profile(const h4_store_profile *p,const h4_store_limits *l, un
       r->swr_limit>=H4_SWR_LIMIT_COUNT || r->display_options>15 || r->step>l->max_freq || r->lever>4) return false;
   if (id==H4_MODE_CABLE && (r->swr_scale>1 || r->swr_limit>1 || r->expansion>9 || (r->vf==100 && r->expansion))) return false;
   if (id==H4_MODE_CABLE_LOSS && (r->swr_scale>H4_LENGTH_AUTO || r->swr_limit>1 || r->expansion>9 || (r->vf==100 && r->expansion) || (r->swr_scale==H4_LENGTH_MANUAL && !(r->cable_len>=0 && r->cable_len<=1e9f)))) return false;
+  if (id==H4_MODE_TDR && (r->swr_scale>2 || r->expansion>9 || (r->vf==100 && r->expansion) ||
+      !(r->cable_len==5 || r->cable_len==10 || r->cable_len==20 || r->cable_len==50 || r->cable_len==100 || r->cable_len==120))) return false;
   if ((id==H4_MODE_RESPONSE || id==H4_MODE_ANTENNA_ANALYSIS) && r->swr_scale>=4u) return false;
   if (!finite_float(r->delay[0]) || !finite_float(r->delay[1]) || !finite_float(r->delay_step) ||
       !finite_float(r->offset) || !finite_float(r->portz) || !finite_float(r->load_r) ||

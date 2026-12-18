@@ -32,10 +32,10 @@ uint16_t lastsaveid = 0;
 #if defined(NANOVNA_F303)
 // New H4 flash layout: reject all old calibration layouts, without migration.
 // This tag affects only internal flash checksums, not the SD .cal format.
-#define CAL_FLASH_CHECKSUM_TAG 0x42344632u
-_Static_assert(BREEZE_PROFILE_FLASH_ADDR == 0x08036800u && BREEZE_PROFILE_FLASH_SIZE == 0x1000u,
+#define CAL_FLASH_CHECKSUM_TAG 0x42344631u
+_Static_assert(BREEZE_PROFILE_FLASH_ADDR == 0x0803A800u && BREEZE_PROFILE_FLASH_SIZE == 0x1000u,
                "H4 profile reservation must match linker");
-_Static_assert(SAVEAREA_MAX == 2 && SAVE_PROP_CONFIG_ADDR == 0x08037800u,
+_Static_assert(SAVEAREA_MAX == 1 && SAVE_PROP_CONFIG_ADDR == 0x0803B800u,
                "H4 calibration addresses must match STM32F303xC.ld");
 _Static_assert(SAVE_CONFIG_ADDR == 0x0803F800u && FLASH_TOTAL_SIZE == 256u*1024u,
                "H4 config/flash boundary mismatch");
@@ -207,12 +207,21 @@ int caldata_save_only(uint32_t id) {
     load_default_properties(); // deliberately does not touch _cal_data
   }
   copy_cal_header(header);
-  // APPLY/ER are runtime preferences, not correction coefficients. Preserve
-  // the native ER option; never activate an incompatible replacement cal.
-  bool can_apply = cal_has_correction(current_props._cal_status);
+  // A new shared slot uses the native default traces and the calibrated
+  // grid/power. For an existing slot preserve its native sweep settings.
+  if (!old) {
+    current_props._frequency0=current_props._cal_frequency0;
+    current_props._frequency1=current_props._cal_frequency1;
+    current_props._sweep_points=current_props._cal_sweep_points;
+    current_props._power=current_props._cal_power;
+  }
+  // An explicit new full SOLT save requests correction. Do not copy a
+  // stale Apply-off bit from the old slot if the new calibration matches.
+  const unsigned full=CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_ED|CALSTAT_EX|CALSTAT_APPLY;
+  bool can_apply=(current_props._cal_status&full)==full;
   current_props._cal_status &= ~(CALSTAT_APPLY | CALSTAT_ENHANCED_RESPONSE);
   current_props._cal_status |= native_options & CALSTAT_ENHANCED_RESPONSE;
-  if (can_apply && cal_matches_sweep() && (native_options & CALSTAT_APPLY))
+  if (can_apply && cal_matches_sweep())
     current_props._cal_status |= CALSTAT_APPLY;
   cal_update_interpolation();
   int result = caldata_save(id);

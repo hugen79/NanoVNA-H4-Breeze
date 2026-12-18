@@ -124,7 +124,7 @@ typedef unsigned UINT;
 static FILE *preset_file;
 static void *fs_volume,*fs_file;
 static int f_mount(void *p,const char *s,int v){(void)p;(void)s;return v&&fail_sd?1:0;}
-static int f_open(void *p,const char *s,int mode){(void)p;(void)s;(void)mode;preset_file=fopen(CABLE_FIXTURE,"rb");sd_open=preset_file!=NULL;return sd_open?0:1;}
+static int f_open(void *p,const char *s,int mode){(void)p;assert(!strcmp(s,"/Settings/cables.ini"));(void)mode;preset_file=fopen(CABLE_FIXTURE,"rb");sd_open=preset_file!=NULL;return sd_open?0:1;}
 static int f_read(void *p,char *b,unsigned n,UINT *nr){(void)p;assert(sd_open);*nr=fread(b,1,n,preset_file);return ferror(preset_file);}
 static int f_close(void *p){(void)p;sd_open=false;return fclose(preset_file);}
 """

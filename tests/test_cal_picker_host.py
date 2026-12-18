@@ -41,7 +41,7 @@ static FATFS volume;static FIL file;
 #define fs_volume (&volume)
 #define fs_file (&file)
 static uint32_t spi_buffer[1024];
-properties_t current_props;static properties_t files[10],snapshot;
+properties_t current_props;static properties_t files[16],snapshot;
 #define cal_frequency0 current_props._cal_frequency0
 #define cal_frequency1 current_props._cal_frequency1
 #define cal_sweep_points current_props._cal_sweep_points
@@ -50,15 +50,16 @@ properties_t current_props;static properties_t files[10],snapshot;
 static unsigned lastsaveid,sweep_mode,redraws,updates,position,bytes;
 static int active=-1;
 static bool mounted,usb,no_card,dir_error,short_coeff,enhanced;
-static const char *names[]={"notes.txt","A.CAL","B.cal","wrong-size.cal","C.CaL","D.CAL","broken.cal","E.CAL","F.CAL","subdir.cal"};
-static unsigned sizes[10],attrs[10];
+static const char *names[]={"notes.txt","A.CAL","B.cal","wrong-size.cal","C.CaL","D.CAL","broken.cal","E.CAL","F.CAL","subdir.cal","G.CAL","H.CAL","I.CAL","J.CAL","K.CAL","L.CAL"};
+static unsigned entries=10;
+static unsigned sizes[16],attrs[16];
 static bool breeze_usb_storage_active(void){return usb;}
 static void lcd_bulk_finish(void){assert(!mounted);}
 static FRESULT f_mount(FATFS *obj,const char *p,int n){(void)p;(void)n;assert(active<0);mounted=obj!=NULL;return obj&&no_card?FR_DISK_ERR:FR_OK;}
-static FRESULT f_opendir(DIR *d,const char *p){(void)p;assert(mounted);d->index=0;return FR_OK;}
-static FRESULT f_readdir(DIR *d,FILINFO *i){assert(mounted&&active<0);if(dir_error)return FR_DISK_ERR;if(d->index>=10){i->fname[0]=0;return FR_OK;}unsigned k=d->index++;strcpy(i->fname,names[k]);i->fsize=sizes[k];i->fattrib=attrs[k];return FR_OK;}
+static FRESULT f_opendir(DIR *d,const char *p){assert(!strcmp(p,"/Calibration"));assert(mounted);d->index=0;return FR_OK;}
+static FRESULT f_readdir(DIR *d,FILINFO *i){assert(mounted&&active<0);if(dir_error)return FR_DISK_ERR;if(d->index>=entries){i->fname[0]=0;return FR_OK;}unsigned k=d->index++;strcpy(i->fname,names[k]);i->fsize=sizes[k];i->fattrib=attrs[k];return FR_OK;}
 static FRESULT f_closedir(DIR *d){(void)d;assert(active<0);return FR_OK;}
-static FRESULT f_open(FIL *f,const char *p,int flags){(void)f;assert(mounted&&active<0&&flags==FA_READ);for(int i=0;i<10;++i)if(!strcmp(p,names[i])){active=i;position=0;return FR_OK;}return FR_NO_FILE;}
+static FRESULT f_open(FIL *f,const char *p,int flags){(void)f;assert(mounted&&active<0&&flags==FA_READ);assert(!strncmp(p,"/Calibration/",13));p+=13;for(unsigned i=0;i<entries;++i)if(!strcmp(p,names[i])){active=i;position=0;return FR_OK;}return FR_NO_FILE;}
 static FRESULT f_close(FIL *f){(void)f;assert(active>=0);active=-1;return FR_OK;}
 static unsigned f_size(FIL *f){(void)f;assert(active>=0);return sizes[active];}
 static FRESULT f_read(FIL *f,void *dst,unsigned n,unsigned *got){(void)f;assert(active>=0&&position+n<=sizes[active]);if(short_coeff&&dst==current_props._cal_data)--n;memcpy(dst,(char*)&files[active]+position,n);position+=n;*got=n;bytes+=n;return FR_OK;}
@@ -70,9 +71,23 @@ static char cal_source_name[FF_LFN_BUF+1];
 static void ui_calibration_source_clear(void){cal_source_name[0]=0;}
 static int load_properties(unsigned id){assert(!mounted&&id==NO_SAVE_SLOT);lastsaveid=id;ui_calibration_source_clear();++updates;return 0;}
 #include "breeze_calibration_picker.inc"
+#define UI_FUNCTION_CALLBACK(name) void name(uint16_t data)
+#define MT_CALLBACK 1
+#define MT_NEXT 0
+typedef struct {int type;unsigned data;const char *name;void (*reference)(uint16_t);} menuitem_t;
+static int selection,backs,recalls;
+static bool occupied;
+static void menu_back_cb(uint16_t d){(void)d;}
+static void menu_move_back(bool leave){assert(!leave);++backs;}
+static int load_calibration_only(unsigned id){assert(!id&&occupied);++recalls;return 0;}
+static const properties_t *get_properties(unsigned id){assert(!id);return occupied?&current_props:NULL;}
+#define menu_push_submenu(m) ((void)(m))
+#define ui_message_box(...) ((void)0)
+#define menu_invalidate_display() ((void)0)
+/* picker callbacks */
 static void seal(unsigned i){files[i].checksum=caldata_checksum_update(0,&files[i],offsetof(properties_t,checksum));}
 static void fixture(void){
-    for(unsigned i=0;i<10;++i){properties_t *p=&files[i];memset(p,0,sizeof *p);p->magic=PROPERTIES_MAGIC;
+    for(unsigned i=0;i<entries;++i){properties_t *p=&files[i];memset(p,0,sizeof *p);p->magic=PROPERTIES_MAGIC;
       p->_cal_frequency0=50000+i*10000;p->_cal_frequency1=900000000-i*1000000;p->_cal_sweep_points=401;p->_cal_power=2;p->_cal_load_r=50;
       p->_cal_status=CALSTAT_APPLY|CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_ED|CALSTAT_EX;
       p->_frequency0=600;p->_frequency1=12345;p->_sweep_points=301;p->_power=3;
@@ -83,12 +98,13 @@ static void fixture(void){
     current_props._mode=0x5a5a;current_props._portz=75;lastsaveid=1;enhanced=true;
 }
 int main(void){
-    fixture();snapshot=current_props;cal_pick_scan();assert(!mounted&&active<0&&cal_pick.count==4&&cal_pick.more&&!cal_pick.error);
+    assert(!cal_pick_load("../A.CAL")&&!cal_pick_load("x\\A.CAL"));
+    fixture();snapshot=current_props;cal_pick_scan();assert(!mounted&&active<0&&cal_pick.count==5&&cal_pick.more&&!cal_pick.error);
     assert(!strcmp(cal_pick.row[0].name,"A.CAL")&&!strcmp(cal_pick.row[1].name,"B.cal")&&!strcmp(cal_pick.row[2].name,"C.CaL")&&!strcmp(cal_pick.row[3].name,"D.CAL"));
     assert(cal_pick.row[0].start==60000&&cal_pick.row[0].stop==899000000);
-    assert(bytes==6*CAL_PICK_HEADER&&!memcmp(&current_props,&snapshot,sizeof snapshot));
-    ++cal_pick.page;cal_pick_scan();assert(cal_pick.count==2&&!cal_pick.more&&!strcmp(cal_pick.row[0].name,"E.CAL")&&!strcmp(cal_pick.row[1].name,"F.CAL"));
-    --cal_pick.page;cal_pick_scan();assert(cal_pick.count==4&&cal_pick.more);
+    assert(bytes==7*CAL_PICK_HEADER&&!memcmp(&current_props,&snapshot,sizeof snapshot));
+    assert(!strcmp(cal_pick.row[4].name,"E.CAL"));++cal_pick.page;cal_pick_scan();assert(cal_pick.count==1&&!cal_pick.more&&!strcmp(cal_pick.row[0].name,"F.CAL"));
+    --cal_pick.page;cal_pick_scan();assert(cal_pick.count==5&&cal_pick.more);
     assert(cal_pick_load("A.CAL")&&updates==1&&lastsaveid==NO_SAVE_SLOT&&sweep_mode==SWEEP_ONCE);
     assert(!strcmp(cal_source_name,"A.CAL"));
     assert(current_props._frequency0==snapshot._frequency0&&current_props._frequency1==snapshot._frequency1&&current_props._sweep_points==101&&current_props._power==2&&current_props._mode==0x5a5a&&current_props._portz==75);
@@ -103,10 +119,27 @@ int main(void){
     no_card=true;cal_pick.page=1;cal_pick_scan();assert(cal_pick.error&&!cal_pick.count&&!cal_pick.more&&!cal_pick.page&&!mounted);no_card=false;
     dir_error=true;cal_pick_scan();assert(cal_pick.error&&!cal_pick.count&&!mounted);dir_error=false;
     usb=true;cal_pick_scan();assert(cal_pick.error&&!cal_pick.count&&!mounted&&!cal_pick_load("A.CAL"));usb=false;
-    cal_pick_scan();assert(cal_pick.count==4&&cal_pick.more);
+    cal_pick_scan();assert(cal_pick.count==5&&cal_pick.more);
+    entries=16;fixture();cal_pick_open();
+    assert(selection==1&&cal_pick_disabled(menu_load_calibration));
+    occupied=true;cal_pick_open();assert(selection==0&&!cal_pick_disabled(menu_load_calibration));
+    cal_pick_action_cb(0);assert(backs==1&&recalls==1);
+    cal_pick_action_cb(5);assert(backs==2&&!strcmp(cal_source_name,"E.CAL"));
+    selection=8;cal_pick_action_cb(menu_load_calibration[8].data);
+    assert(selection==8&&cal_pick.page==1&&cal_pick.count==6&&cal_pick.more);
+    cal_pick_action_cb(0);assert(recalls==1&&backs==3&&!strcmp(cal_source_name,"F.CAL"));
+    cal_pick_action_cb(5);assert(backs==4&&!strcmp(cal_source_name,"K.CAL"));
+    cal_pick_action_cb(7);assert(cal_pick.page==2&&cal_pick.count==1&&!cal_pick.more);
+    cal_pick_action_cb(0);assert(backs==5&&!strcmp(cal_source_name,"L.CAL"));
+    selection=7;cal_pick_action_cb(6);cal_pick_action_cb(6);
+    assert(selection==7&&!cal_pick.page&&cal_pick.count==5);
+    no_card=true;cal_pick_open();assert(selection==0&&!cal_pick_disabled(menu_load_calibration));
+    occupied=false;cal_pick_open();assert(selection==6&&cal_pick_disabled(menu_load_calibration));
     printf("Load calibration: paged headers / extensions / original checksum / read errors / preserved profile / incompatible power / USB: PASS; page cache %zu bytes on host\n",sizeof cal_pick);
 }
 '''
+ui=(root/'ui.c').read_text()
+test=test.replace('/* picker callbacks */',part(ui,'static UI_FUNCTION_CALLBACK(cal_pick_action_cb)', '#endif'))
 with tempfile.TemporaryDirectory() as d:
     d=Path(d);(d/'test.c').write_text(head+test)
     subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O2','-Wall','-Wextra','-Werror','-I'+str(root),str(d/'test.c'),'-o',str(d/'test')],check=True)

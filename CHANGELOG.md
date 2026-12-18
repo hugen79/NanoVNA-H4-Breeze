@@ -2,6 +2,46 @@
 
 ## 0.8.0 development
 
+- 0059d: add three launcher icons, simplify Expert settings, remove .cmd loading, align Cable Analysis with TDR and add a single S21 LogMag graph.
+- 0059c: place Save config first, group display controls in Screen and consolidate firmware actions in Firmware.
+- 0059b: open screenshots via Files, unify Breeze menu spacing and arrows, display Show bands status and move Plot to the bottom right.
+- 0059a: separate /Calibration, /CalibrationAdv and /Settings. No root fallback or migration. Screenshots, Touchstone and firmware dumps stay in the root.
+- 0058k: replace the six 32x24 launcher bitmaps with antialiased 56x40
+  theme-aware icons. Keep tile geometry, labels and focus behavior.
+- 0058j: show C0 once as the first Load tile. Save places C0 and Save to SD CARD
+  in the top row with Back at bottom left.
+- 0058i: retain only C0 for Breeze and Profi. Move A/B profile pages,
+  extend firmware to 234 KiB and reject old internal calibrations. Back up
+  profiles.bin and export calibrations before flashing. CONFIG stays in place.
+- 0058h: unify green CAL OK labels. Return one level after a successful
+  Breeze calibration save to Flash or SD, keeping Save available for retry.
+- 0058g: hide calibration status in Cable tools and during cable-file checks.
+  Restore a selected compatible full calibration in Breeze when switching
+  modes; distinguish power mismatch from CAL OFF. A fresh full SOLT saved
+  to a shared slot enables correction for a compatible native sweep, and
+  an empty slot starts with the calibrated sweep/power and default native
+  traces. Preserve an occupied slot's native sweep settings; incompatible
+  correction stays disabled. No changes to calibration formats/checksums.
+
+- 0058f: replace PCHIP by local eight-tap windowed sinc (Lanczos-4) at
+  TDR x2/x4, for both Live and Memory. Read-only lookup table; no new
+  plot workspace. Preserve FFT sample dots, marker values, x1, themes
+  and manual Distance range. Sinc can introduce intermediate overshoot;
+  it does not increase physical resolution.
+
+- 0058e: TDR x2/x4 display uses monotone PCHIP and trace-colored FFT sample
+  dots for live and memory curves; x1 retains linear interpolation.
+  M2 uses the themed automatic marker and strongest absolute FFT sample
+  inside the configured distance range, ignoring the DC-distance bin only.
+  No RF, FFT, calibration, range or storage format changes.
+
+- 0058d: replace TDR diagnostic Plot with the continuous signed low-pass impulse
+  graph, distance/round-trip delay marker, display-only x1/x2/x4 zoom, Memory
+  Trace, BMP Save, touch and joystick controls. Separate TDR owner of the
+  unchanged 8020-byte workspace; preserve published data on abort and mark
+  stale results on errors. No RF, FFT, calibration, profile-format or Profi
+  changes. Host validation; ARM build and physical measurements pending.
+
 - 0057b: dual-range cable SOLT backend, ten raw sweeps with the native
   minimum calibration averaging, bounded 128-point blocks in measured[],
   shared native ideal SOLT equations, original .cal layout/checksum.
@@ -11,7 +51,7 @@
 
 - 0057a: require the two SD cable calibrations for adaptive S11 length/VF,
   verify both full checksums before RF sampling, remove the Breeze fixed-grid
-  fallback. Independent Cable Analysis CAL / CAL CA; Cable Loss CAL CA
+  fallback. Independent Cable Analysis CAL OK / CAL CA; Cable Loss CAL CA
   takes precedence over ordinary CAL states. No changes to native Profi
   estimator, calibration slots or file format. S21 Auto and ordinary loss
   in dB remain available with valid main calibration. Add living user guide

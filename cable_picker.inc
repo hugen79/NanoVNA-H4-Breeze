@@ -16,7 +16,7 @@ static void cable_picker_read(void) {
   char *line=cp.line;
   lcd_bulk_finish();
   if (f_mount(fs_volume,"",1)!=FR_OK) {cp.error=true;goto unmount;}
-  if (f_open(fs_file,"cables.ini",FA_OPEN_EXISTING|FA_READ)!=FR_OK) {cp.error=true;goto unmount;}
+  if (f_open(fs_file,"/Settings/cables.ini",FA_OPEN_EXISTING|FA_READ)!=FR_OK) {cp.error=true;goto unmount;}
   while (!done) {
     UINT nr=0;
     char *buf=(char *)spi_buffer;
@@ -39,9 +39,9 @@ unmount:
 // The same margins, gap, focus border and adaptive font as Breeze menus.
 // A wide row retains full cable names; Band Manager's compact columns do not fit.
 static sub_rect_t cable_picker_rect(unsigned i) {
-  if (i<H4_CABLE_PAGE) return (sub_rect_t){SUB_X,SUB_Y+i*40,LCD_WIDTH-2*SUB_X,35};
+  if (i<H4_CABLE_PAGE) return (sub_rect_t){SUB_X,SUB_Y+i*40,LCD_WIDTH-2*SUB_X,34};
   unsigned j=i-H4_CABLE_PAGE;
-  return (sub_rect_t){j?242+(j-1)*118:SUB_X,282,j?113:231,33};
+  return (sub_rect_t){j?243+(j-1)*118:SUB_X,282,j?113:231,33};
 }
 // Paint one row or footer control; focus movement must not erase the screen.
 static void cable_picker_draw_item(unsigned i) {
@@ -60,7 +60,7 @@ static void cable_picker_draw_item(unsigned i) {
     grid_text(r.x+r.w-49,r.y+r.h/2,v,&aa_font_22,82,GRID_GREEN,bg);
     return;
   }
-  static const char *const labels[]={"Back","Prev","Next"};
+  static const char *const labels[]={S_LARROW " Back","Prev","Next"};
   unsigned j=i-H4_CABLE_PAGE;
   bool active=j==0 || (j==1?cp.page!=0:cp.more);
   bool focused=cp.focus==i;

@@ -9,30 +9,75 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 ![](doc/NanoVNA-H-2.jpg)
 
 
+## Breeze 0059d
+
+Settings, Files and Profi use theme-aware 28×28 icons. Only the launcher omits submenu arrows. Cable Analysis shares the Cable TDR grid, with Calibration at middle right and Measure cable at bottom right.
+
+Frequency Response offers S21 LogMag alone after S21 LogMag + S21 Phase. The profile stores this selection with trace 2 disabled. The left axis controls scaling. Expert settings includes the former More controls. USB commands and /Settings/config.ini remain available after removal of the .cmd browser.
+
+## Settings (0059c)
+
+Save config is first. Screen groups touch calibration, touch test, brightness and Flip display. Firmware contains Dump Firmware and Reset and enter DFU.
+
+## Breeze menus (0059b)
+
+Files opens the Profi screenshot browser. Show bands displays ON or OFF. In measurement setup, Calibration sits beside Sweep Points and Plot sits beside Back.
+
+## microSD (0059a)
+
+Move ordinary .cal files to `/Calibration/`, cable calibration sets to `/CalibrationAdv/` and bands.ini, cables.ini, themes.ini, config.ini and profiles.bin to `/Settings/`. The firmware creates missing directories on startup and leaves old root files untouched. Screenshots, S1P, S2P and firmware dumps stay in the root.
+
+## Breeze 0.8.0 development — Measurements (0058k)
+
+Six 56×40 icons use the active theme. Each icon is decoded in two 20-row
+strips using the existing SPI buffer. Original artwork is in tools/Breeze-icons.svg.
+
+## Breeze 0.8.0 development — calibration (0058h)
+
+Cable Analysis and Cable TDR show CAL OK for a valid cable pair. After SOLT,
+saving to C0 or microSD returns to Calibration. Cancel or failure keeps Save open.
+
+## Breeze 0.8.0 development — Cable TDR (0058f)
+
+- Measurements > Cable tools > Cable TDR: signed S11 low-pass impulse,
+  automatic harmonic grid, 201 bins + two DC probes, FFT512 and three Kaiser windows.
+- Continuous acquisition with distance/round-trip-delay marker, display-only
+  Zoom x1/x2/x4, Memory Trace and BMP Save. x2/x4 use local windowed sinc (Lanczos-4) with FFT sample
+  dots for live and memory; M2 marks the strongest absolute reflection. All graph work uses the existing
+  8020-byte shared plot workspace; no framebuffer or additional calibration slots.
+- Independent LOW/HIGH/UHF cable calibration. Missing/invalid UHF limits bandwidth
+  to 250 MHz where needed; an asterisk after the actual stop frequency indicates
+  reduced bandwidth. Missing required calibration prevents fresh results; a
+  previous result is marked stale until a successful new sweep.
+- Host validation uses simulated RF. Physical TDR accuracy, LCD timing and
+  target Flash/stack usage remain to be verified on H4. See the
+  [user guide notes](doc/Breeze-user-guide-notes-uk.md).
+
 ## Breeze 0.8.0 development — global Sweep and calibration (0056–0057a)
 
 - Settings > Sweep: global calibration point count, bandwidth, output
   power and Enhanced Response (default OFF); measurement profiles retain their own point count. Save Config
   persists global settings. Native Profi settings remain independent.
 - The five graphical measurement setups have a direct Sweep Points tile
-  (51/101/201/301/401), left of Plot, for the current profile only. Cable
+  (51/101/201/301/401), left of Calibration, for the current profile only. Cable
   Analysis has a separate menu without Frequency range; its adaptive search
   requires both valid SD calibrations. The old fixed-grid fallback is removed
   in 0057a. Cable Loss checks both the ordinary calibration and the cable pair;
   CAL CA takes precedence if the pair is not valid. See the [user guide notes](doc/Breeze-user-guide-notes-uk.md).
-- Manual Reload bands removed; bands load at startup. Existing calibration
-  layout and C0/C1 unchanged. The Calibration status tile opens Load calibration:
-  C0/C1 stay at the top, four root-directory .cal files per page show filename
+- Manual Reload bands removed; bands load at startup.
+  The Calibration status tile opens Load calibration:
+  C0 appears first on page one only, with up to five SD files. Subsequent
+  pages hold six SD files each. File tiles show the filename
   and calibration start/stop frequencies. The current calibration tile shows
-  C0/C1, the active SD filename, or RAM. Back / Prev / Next. The separate
+  C0, the active SD filename, or RAM. Back / Prev / Next. The separate
   Apply and Recall buttons are removed in Breeze; Profi stays unchanged. See [profile storage](doc/Breeze-mode-storage.md).
 
-## Breeze 0.8.0 development — Flash layout (0054l)
+## Breeze 0.8.0 development — Flash layout (0058i)
 
-- Two internal calibration slots C0/C1, 401 points unchanged. Firmware limit
-  218 KiB (223232 bytes), up 16 KiB. A/B profile pages moved; CONFIG unchanged.
+- One internal calibration slot C0, 401 points unchanged. Firmware limit
+  234 KiB (239616 bytes), up 16 KiB. A/B profile pages moved; CONFIG unchanged.
 - Recalibrate and re-enter profile settings after update. Old internal
-  calibrations and version-1 profiles are rejected, without migration.
+  calibrations and profile sets referencing C1 are rejected, without migration.
   SD calibration files and other user files are unchanged. See [Flash layout](doc/H4-flash-layout.md).
 
 ## Breeze 0.7.0 (NanoVNA-H4 only)
@@ -72,7 +117,7 @@ reservation 1556 B, CCM 6428 B used. See the audit for stack validation limits.
 - One temporary Memory Trace for comparison, with no markers or analysis
   of the stored curve; no SD or Flash writes for Memory Trace.
 - Theme selection, preview, Apply/Back and Reload SD in Settings. Copy
-  [themes.ini](doc/themes.ini) to the SD root; the active theme is stored
+  [themes.ini](doc/themes.ini) to `/Settings/`; the active theme is stored
   in the same file. One built-in Breeze palette is available without SD.
 - Select bands uses green/gray tiles, original preset names and Atkinson 22
   with fallback for long names. Profi retains its native UI and palette.

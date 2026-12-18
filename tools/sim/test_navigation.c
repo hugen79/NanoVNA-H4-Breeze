@@ -76,6 +76,8 @@ static bool cal_pick_disabled(const menuitem_t *m){(void)m;return false;}
 static const menuitem_t menu_cable_calibration[]={{0,0,NULL,NULL}};
 static void cable_cal_menu_abandon(void){}
 static bool cable_cal_menu_disabled(const menuitem_t *m){(void)m;return false;}
+#define FMT_BMP_FILE 1
+static void menu_sdcard_browse_cb(uint16_t data){assert(data==FMT_BMP_FILE);}
 #include "navigation_shared.inc"
 static void menu_back_cb(uint16_t d){(void)d;menu_move_back(false);}
 static void solt_navigation_check(void){
@@ -100,24 +102,25 @@ static void solt_navigation_check(void){
 int main(void){
   breeze_show_launcher();
   assert(ui_mode==UI_MENU && !profi_active && menu_stack[0]==menu_top && area_w==0);
-  assert(current_menu_get_count()==8 && !native_owned && selection==1);
+  assert(current_menu_get_count()==9 && !native_owned && selection==1);
   for(int i=0;i<6;i++) if(i==5) {
     int old=draws;menu_invoke(i);
     assert(!native_owned && menu_current_level==0 && draws==old);
   }
   menu_invoke(2);assert(opened_mode==H4_MODE_ANTENNA_ANALYSIS && menu_current_level==0);
-  assert(!strcmp(menu_top[6].label,"Settings") && !strcmp(menu_top[7].label,"Profi"));
-  for(int i=0;i<8;i++){
+  assert(!strcmp(menu_top[6].label,"Settings") && !strcmp(menu_top[7].label,"Files") && !strcmp(menu_top[8].label,"Profi"));
+  for(int i=0;i<9;i++){
     grid_rect_t r=grid_rect(i);
     assert(r.x>=0 && r.y>=36 && r.x+r.w<=480 && r.y+r.h<=320);
     assert(grid_hit_test(r.x,r.y)==i && grid_hit_test(r.x+r.w-1,r.y+r.h-1)==i);
   }
-  assert(grid_hit_test(240,290)==-1 && grid_hit_test(20,290)==6 && grid_hit_test(450,290)==7);
+  assert(grid_hit_test(240,290)==7 && grid_hit_test(20,290)==6 && grid_hit_test(450,290)==8);
+  assert(menu_top[7].reference==(const void*)menu_sdcard_browse_cb && menu_top[7].data==FMT_BMP_FILE);
   menu_invoke(6);assert(settings_session && menu_current_level==1 && menu_stack[1]==menu_config);
   menu_move_back(true);assert(ui_mode==UI_MENU && !settings_session && menu_current_level==0);
   menu_invoke(6);ui_mode_normal();assert(ui_mode==UI_MENU && !settings_session && menu_current_level==0);
   mode_active=H4_MODE_SWR;band_applied=true;int old=draws;
-  menu_invoke(7);assert(profi_active && ui_mode==UI_NORMAL && menu_stack[0]==menu_profi);
+  menu_invoke(8);assert(profi_active && ui_mode==UI_NORMAL && menu_stack[0]==menu_profi);
   assert(native_owned);
   assert(draws==old && area_w==AREA_WIDTH_NORMAL && mode_active==H4_MODE_PROFI && !band_applied);
   assert(saves==1 && disk_saves==1 && (sweep_mode&SWEEP_ONCE) && (redraw&REDRAW_PLOT));
@@ -129,7 +132,7 @@ int main(void){
   ui_mode_menu();assert(menu_current_level==1 && menu_stack[1]==menu_display);
   menu_move_back(false);menu_invoke(7);assert(!profi_active && ui_mode==UI_MENU && menu_stack[0]==menu_top && area_w==0);
   assert(menu_current_level==0 && !settings_session && disk_saves==1 && saves==2 && !native_owned && mode_active==H4_MODE_SWR);
-  menu_invoke(7);ui_mode_menu();menu_invoke(7);assert(!profi_active && ui_mode==UI_MENU && menu_stack[0]==menu_top);
+  menu_invoke(8);ui_mode_menu();menu_invoke(7);assert(!profi_active && ui_mode==UI_MENU && menu_stack[0]==menu_top);
   menu_invoke(4);assert(menu_current_level==1 && menu_stack[1]==menu_mode_cable);
   menu_move_back(false);assert(menu_current_level==0);
   puts("Measurements / Settings / Profi transitions, disabled modes and cache ownership: PASS");

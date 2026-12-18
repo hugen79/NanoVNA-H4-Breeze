@@ -1,5 +1,5 @@
 /* SD calibration source for adaptive S11. Normally read-only, except
- * recovery of an interrupted calibration-pair transaction. Included
+ * recovery of an interrupted calibration-set transaction. Included
  * only in the H4 UI, on the sweep/UI thread. LCD and FatFs share spi_buffer;
  * no screen drawing, capture, or profile writes while a file is open.
  * measured[][] is scratch until a fresh ordinary sweep has completed. */
@@ -29,6 +29,7 @@ static bool cable_sd_close(cable_sd_reader_t *r) {
   return f_close(fs_file)==FR_OK;
 }
 static bool cable_sd_open_named(cable_sd_reader_t *r,unsigned band,const char *name) {
+  if(band>=BR_CABLE_SD_BANDS)return false;
   if(r->open && r->band==band)return true;
   if(!cable_sd_close(r)||(!r->transactional && operation_requested))return false;
   if(f_open(fs_file,name,FA_OPEN_EXISTING|FA_READ)!=FR_OK)return false;
@@ -43,8 +44,8 @@ static bool cable_sd_open_named(cable_sd_reader_t *r,unsigned band,const char *n
   CAB_FIELD(points,_cal_sweep_points);CAB_FIELD(status,_cal_status);CAB_FIELD(power,_cal_power);CAB_FIELD(load,_cal_load_r);
 #undef CAB_FIELD
   const uint16_t required=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_EX;
-  if(magic!=PROPERTIES_MAGIC || start!=(band?BR_CABLE_SD_HIGH_START:BR_CABLE_SD_START) ||
-     stop!=(band?BR_CABLE_SD_STOP:BR_CABLE_SD_LOW_STOP) || points!=SWEEP_POINTS_MAX ||
+  if(magic!=PROPERTIES_MAGIC || start!=cable_cal_start(band) ||
+     stop!=cable_cal_stop(band) || points!=SWEEP_POINTS_MAX ||
      (status&required)!=required || power!=current_props._power || load!=50.0f)return false;
   r->start=start;r->stop=stop;
   if(r->verified&(1u<<band))return true;
@@ -73,8 +74,22 @@ static bool cable_sd_sample(void *ctx,unsigned band,uint32_t hz,float out[2]) {
   if(i>=n)i=n-1;
   uint32_t f0=r->start+((uint64_t)span*i+n/2)/n;
   uint32_t f1=r->start+((uint64_t)span*(i+1)+n/2)/n;
-  // No extrapolation across different generator harmonic modes in this experiment.
-  if(hz!=f0 && hz!=f1 && si5351_get_harmonic_lvl(f0)!=si5351_get_harmonic_lvl(f1))return false;
+  // At a generator-mode boundary use at most one grid interval of
+  // extrapolation, using two points in the SAME mode as the measurement.
+  // Exact calibration points never require extrapolation.
+  if(hz!=f0 && hz!=f1) {
+    unsigned mode=si5351_get_harmonic_lvl(hz);
+    unsigned m0=si5351_get_harmonic_lvl(f0),m1=si5351_get_harmonic_lvl(f1);
+    if(m0!=mode || m1!=mode) {
+      if(m0==mode && i>0) --i;
+      else if(m1==mode && i+1<n) ++i;
+      else return false;
+      f0=r->start+((uint64_t)span*i+n/2)/n;
+      f1=r->start+((uint64_t)span*(i+1)+n/2)/n;
+      if(si5351_get_harmonic_lvl(f0)!=mode || si5351_get_harmonic_lvl(f1)!=mode ||
+         (int64_t)hz<(int64_t)f0-(f1-f0)-1 || (uint64_t)hz>(uint64_t)f1+(f1-f0)+1)return false;
+    }
+  }
   if(!r->count || i<r->base || i+1>=r->base+r->count) {
     // Overlap one coefficient at block edges; normally just two blocks/band.
     unsigned base=(i/(CAB_SD_BLOCK-1))*(CAB_SD_BLOCK-1);
@@ -87,13 +102,13 @@ static bool cable_sd_sample(void *ctx,unsigned band,uint32_t hz,float out[2]) {
     }
     r->base=base;r->count=count;
   }
-  float k=(float)(hz-f0)/(float)(f1-f0);
+  float k=(float)((int32_t)hz-(int32_t)f0)/(float)(f1-f0);
   float terms[CAL_TYPE_COUNT][2];
   unsigned char *scratch=(unsigned char *)&measured;
   for(unsigned t=0;t<CAB_SD_TERMS;++t) {
     float v[2][2];
     memcpy(v,scratch+(t*CAB_SD_BLOCK+i-r->base)*2*sizeof(float),sizeof v);
-    for(unsigned c=0;c<2;++c)terms[t][c]=v[0][c]+k*(v[1][c]-v[0][c]);
+    for(unsigned c=0;c<2;++c)terms[t][c]=hz==f0?v[0][c]:hz==f1?v[1][c]:v[0][c]+k*(v[1][c]-v[0][c]);
   }
   bool ok=breeze_measure_sd_s11(hz,terms,out,r->first);
   r->first=false;

@@ -47,8 +47,8 @@ typedef int menuitem_t;
 static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, advanced[]={5}, menu_swr[]={6},menu_response[]={7};
 static const menuitem_t menu_reset_settings[]={7},menu_reset_cal[]={8},menu_reset_profiles[]={9},menu_reset_factory[]={10};
 static menuitem_t band_picker[]={4};
-static const menuitem_t menu_grid_sweep[]={13},menu_sweep_points[]={14,18},menu_bandwidth[]={15},menu_power[]={16},menu_cal[]={17},menu_load_calibration[]={19};
-static const menuitem_t menu_mode_cable_actions[1],menu_mode_cable[1],menu_cable_range[1],menu_mode_loss_actions[1],menu_loss_length[1];
+static const menuitem_t menu_grid_sweep[]={13},menu_sweep_points[]={14,18},menu_bandwidth[]={15},menu_power[]={16},menu_cal[]={17},menu_load_calibration[]={19},menu_save[]={20};
+static const menuitem_t menu_mode_cable_actions[1],menu_mode_tdr_actions[1],menu_mode_cable[1],menu_cable_range[1],menu_mode_loss_actions[1],menu_loss_length[1];
 static const menuitem_t menu_theme[]={11}, menu_config[]={12};
 static const menuitem_t *menu_stack[1]={menu_band_range};
 static int menu_current_level;
@@ -116,7 +116,7 @@ static void geometry_check(void){
    assert(a.x>=b.x+b.w||b.x>=a.x+a.w||a.y>=b.y+b.h||b.y>=a.y+a.h);
   }
  }
- assert(sub_rect(0,8).w==466&&sub_rect(0,8).h>=60);
+ assert(sub_rect(0,8).w==467&&sub_rect(0,8).h>=60);
  assert(sub_rect(1,8).w==231&&sub_rect(2,8).w==231&&sub_rect(1,8).y==sub_rect(2,8).y);
  assert(sub_rect(3,8).y==sub_rect(4,8).y);
  assert(sub_rect(5,8).y==sub_rect(6,8).y&&sub_rect(6,8).y==sub_rect(7,8).y);
@@ -138,24 +138,28 @@ static void sweep_geometry_check(void){
  menu_stack[0]=menu_sweep_points+1;
  assert(sub_hit_test(350,210,6)==-1); // no sixth preset or manual entry
  menu_stack[0]=menu_grid_sweep;
- for(int i=0;i<4;++i){sub_rect_t r=sub_rect(i,5);assert(r.w==233&&r.h==100&&r.x==6+235*(i%2)&&r.y==37+105*(i/2));}
- assert(sub_rect(4,5).x==6&&sub_rect(4,5).y==247);
+ for(int i=0;i<4;++i){sub_rect_t r=sub_rect(i,5);assert(r.w==231&&r.h==99&&r.x==7+236*(i%2)&&r.y==41+105*(i/2));}
+ assert(sub_rect(4,5).x==7&&sub_rect(4,5).y==251);
  menu_stack[0]=menu_cal;
  for(int n=5;n<=6;++n){
   for(int i=0;i<n;++i){sub_rect_t r=sub_rect(i,n);assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=315);assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,n)==i);for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,n);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}}
-  sub_rect_t r=sub_rect(n-1,n);assert(r.x==6&&r.y==247);
+  sub_rect_t r=sub_rect(n-1,n);assert(r.x==7&&r.y==251);
  }
  menu_stack[0]=ordinary;
- for(int i=0;i<7;++i){sub_rect_t a=sub_rect(i,7),b=sub_rect(i,8);assert(a.x==b.x&&a.y==b.y&&a.w==b.w&&a.h==b.h);assert(sub_hit_test(a.x+a.w/2,a.y+a.h/2,7)==i);}
- assert(sub_rect(6,7).x==SUB_X && sub_rect(6,7).y>sub_rect(5,7).y);
- assert(sub_hit_test(sub_rect(7,8).x+10,sub_rect(7,8).y+10,7)==-1);
+ for(int n=2;n<=12;n++){
+  for(int i=0;i<n;i++){sub_rect_t a=sub_rect(i,n);assert(sub_hit_test(a.x+a.w/2,a.y+a.h/2,n)==i);}
+  assert(sub_hit_test(10,300,n)==n-1);
+ }
+ menu_stack[0]=menu_save;
+ assert(sub_rect(0,3).x==7&&sub_rect(1,3).x==243&&sub_rect(1,3).y==41);
+ assert(sub_rect(2,3).x==7&&sub_rect(2,3).y==251&&sub_hit_test(300,270,3)<0);
  menu_stack[0]=menu_load_calibration;
  for(int i=0;i<9;++i){
-  sub_rect_t r=sub_rect(i,9);assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=315);
+  sub_rect_t r=sub_rect(i,9);assert(i>=6||(r.w==231&&r.h==64));assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=315);
   assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,9)==i);
   for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,9);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
  }
- assert(sub_rect(6,9).x==6&&sub_rect(6,9).y==247&&sub_rect(7,9).x==241&&sub_rect(8,9).x==359);
+ assert(sub_rect(6,9).x==7&&sub_rect(6,9).y==251&&sub_rect(7,9).x==243&&sub_rect(8,9).x==361);
  const menuitem_t *profiles[]={menu_swr,menu_response,menu_mode_loss_actions};
  for(int k=0;k<3;++k){menu_stack[0]=profiles[k];
   for(int i=0;i<7;++i){
@@ -164,20 +168,38 @@ static void sweep_geometry_check(void){
    assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,7)==i);
    for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,7);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
   }
-  assert(sub_rect(0,7).w==468&&sub_rect(3,7).x==6&&sub_rect(3,7).w==116);
-  assert(sub_rect(4,7).x==127&&sub_rect(4,7).w==347&&sub_rect(4,7).y==177);
-  assert(sub_hit_test(123,205,7)==-1&&sub_hit_test(240,205,7)==4);
-  assert(sub_rect(5,7).x==6&&sub_rect(5,7).y==247&&sub_rect(6,7).x==241);
+  assert(sub_rect(0,7).w==467&&sub_rect(3,7).x==7&&sub_rect(3,7).w==231);
+  assert(sub_rect(4,7).x==243&&sub_rect(4,7).w==231&&sub_rect(4,7).y==181);
+  assert(sub_hit_test(240,205,7)==-1&&sub_hit_test(350,205,7)==4);
+  assert(sub_rect(5,7).x==7&&sub_rect(5,7).y==251&&sub_rect(6,7).x==243);
  }
  menu_stack[0]=menu_mode_cable_actions;
  for(int i=0;i<5;++i){
   sub_rect_t r=sub_rect(i,5);
-  assert(r.h==65&&r.y>=37&&r.y+r.h<=315);
+  assert(r.h==(i<3?99:64)&&r.y>=37&&r.y+r.h<=315);
   assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,5)==i);
   for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,5);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
  }
- assert(sub_rect(0,5).w==468&&sub_rect(1,5).w==468&&sub_rect(2,5).w==468);
- assert(sub_rect(3,5).x==6&&sub_rect(3,5).y==247&&sub_rect(4,5).x==241);
+ assert(sub_hit_test(120,180,5)==-1);
+ assert(sub_hit_test(350,180,5)==2);
+ for(int i=0;i<5;++i){
+  sub_rect_t a=sub_rect(i,5);
+  menu_stack[0]=menu_mode_tdr_actions;
+  sub_rect_t b=sub_rect(i+(i>=2),6);
+  assert(a.x==b.x&&a.y==b.y&&a.w==b.w&&a.h==b.h);
+  menu_stack[0]=menu_mode_cable_actions;
+ }
+ assert(sub_rect(3,5).x==7&&sub_rect(3,5).y==251&&sub_rect(4,5).x==243);
+ menu_stack[0]=menu_mode_tdr_actions;
+ for(int i=0;i<6;++i){
+  sub_rect_t r=sub_rect(i,6);
+  assert(r.x>=0&&r.y>=37&&r.x+r.w<=480&&r.y+r.h<=315);
+  assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,6)==i);
+  for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,6);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}
+ }
+ assert(sub_rect(0,6).w==231&&sub_rect(0,6).h==99&&sub_rect(3,6).y==146);
+ assert(sub_rect(4,6).x==7&&sub_rect(4,6).y==251&&sub_rect(5,6).x==243);
+ puts("TDR: 2x2 setup tiles, bottom-left Back, Plot, gaps and touch targets: PASS");
  puts("Separate Cable Analysis and shared profile Sweep Points / Plot geometry: PASS");
  menu_stack[0]=menu_band_range;
  puts("Sweep tiles and option lists: order / gaps / touch targets / bottom-left Back: PASS");
@@ -229,8 +251,20 @@ assert 'RECALL' not in cal
 assert 'menu_cal_range_acb' in cal
 assert 'cal_pick_open()' in part('static UI_FUNCTION_ADV_CALLBACK(menu_cal_range_acb)', 'static UI_FUNCTION_ADV_CALLBACK(menu_cal_apply_acb)')
 assert 'menu_cal_apply_acb' not in cal.split('#else')[0] and 'menu_cal_enh_acb' not in cal.split('#else')[0]
+settings=part('const menuitem_t menu_config[] = {','\n};')
+screen=part('static const menuitem_t menu_screen[] = {','\n};')
+firmware=part('const menuitem_t menu_dfu[] = {','\n};')
+expert=part('const menuitem_t menu_device[] = {','static const menuitem_t menu_screen[] = {')
+assert settings.splitlines()[1].strip().startswith('{ MT_CALLBACK, MENU_CONFIG_SAVE,')
+assert '"Screen", menu_screen' in settings and '"Firmware", menu_dfu' in settings
+for item in ('MENU_CONFIG_TOUCH_CAL','MENU_CONFIG_TOUCH_TEST','menu_brightness_acb','VNA_MODE_FLIP_DISPLAY'):
+ assert item in screen and item not in settings and item not in expert
+assert 'menu_dfu_cb' in firmware and 'FMT_BIN_FILE' in firmware
+assert 'menu_device1' not in s and 'FMT_CMD_FILE' not in s and 'load_cmd' not in s
+assert all(x in expert for x in ('menu_band_sel_acb','VNA_MODE_SEPARATOR','VNA_MODE_USB_UID'))
+assert 'menu_dfu' not in expert and 'FMT_BIN_FILE' not in expert
 assert '"Sweep", menu_grid_sweep' in part('const menuitem_t menu_config[] = {','\n};')
-assert 'Reload bands' not in part('const menuitem_t menu_device1[] = {','\n};')
+assert 'Reload bands' not in part('const menuitem_t menu_device[] = {','\n};')
 for name in ('menu_swr','menu_response'):
     assert '"Calibration",menu_cal' in part(f'static const menuitem_t {name}[]={{','\n};')
 profi = part('static const menuitem_t menu_profi_cal[]={','\n};')

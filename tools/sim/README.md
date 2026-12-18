@@ -34,6 +34,21 @@ Preview the four Antenna Analysis views (headless or interactive):
 ./tools/sim/build/breeze_headless --antenna-analysis smith --screenshot /tmp/smith.ppm
 ```
 
+Preview the actual Cable TDR graph renderer with a synthetic signed impulse
+and the real frequency/distance planner (not a physical RF acquisition):
+
+```sh
+./tools/sim/build/breeze_headless --tdr-preview --tdr-zoom 4 --screenshot /tmp/tdr.ppm
+```
+
+The TDR selftest exercises continuous updates, marker, zoom, Save, Memory,
+joystick, cancellation and stale results, reduced bandwidth and cache ownership.
+Sinc tests verify exact FFT nodes, constants, signed values, boundaries,
+accuracy against the Lanczos reference and reconstruction of a sampled sine; zoom tests cover
+FFT sample dots and the maximum-magnitude automatic marker.
+The real SD reader, FFT and Kaiser functions are tested independently by
+`tests/test_cable_adaptive_sd_host.py` using simulated RF.
+
 Add `--s11-controls` to preview the Smith button strip. The Smith-only view
 has no separate S11 LogMag or VSWR graph. Smith Save hides the controls before
 capturing the simulated screen. In Antenna Analysis, the rectangular views
@@ -41,7 +56,7 @@ cycle Analysis instead of Zoom.
 
 The tests cover Antenna Analysis graph combinations, resonance and minimum SWR,
 M1 details, Smith geometry, complex Memory Trace, stable label redraw, themed
-SWR=2 guide, control timeout and clean capture, plus all three Frequency Response graph combinations, axis policies,
+SWR=2 guide, control timeout and clean capture, plus all four Frequency Response graphs, axis policies,
 filter analysis, Memory Trace, zoom and ownership transitions. The band
 fixture in `tests/fixtures/bands-v1.ini` is used if `doc/bands.ini` is absent.
 A missing standalone band storage test is explicitly reported as SKIP.

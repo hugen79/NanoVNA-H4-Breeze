@@ -1,7 +1,8 @@
 /* Breeze-only calibration list. FatFs and LCD share spi_buffer: finish the
  * LCD transfer, read/close/unmount, then render. Only one page stays in CCM.
  * Do not change the native browser or the on-disk properties_t layout. */
-#define CAL_PICK_PAGE 4u
+#include "breeze_cal_path.h"
+#define CAL_PICK_PAGE 6u
 #define CAL_PICK_HEADER offsetof(properties_t,_cal_data)
 typedef struct {
   freq_t start,stop;
@@ -41,25 +42,27 @@ static bool cal_pick_extension(const char *name) {
   return ext && (ext[1]=='c'||ext[1]=='C') && (ext[2]=='a'||ext[2]=='A') &&
          (ext[3]=='l'||ext[3]=='L') && !ext[4];
 }
+// C0 occupies one tile only on page zero. count counts SD files only.
+static unsigned cal_pick_first_sd(void) { return cal_pick.page==0; }
 static void cal_pick_scan(void) {
   cal_pick.count=0;cal_pick.more=cal_pick.error=false;
   lcd_bulk_finish();
   if(breeze_usb_storage_active()) {cal_pick.error=true;cal_pick.page=0;return;}
   if(f_mount(fs_volume,"",1)!=FR_OK) {cal_pick.error=true;goto unmount;}
-  DIR dir;FILINFO info;
-  if(f_opendir(&dir,"")!=FR_OK) {cal_pick.error=true;goto unmount;}
-  uint32_t skip=cal_pick.page*CAL_PICK_PAGE;
+  DIR dir;FILINFO info;char path[BREEZE_CAL_PATH_SIZE];
+  if(f_opendir(&dir,BREEZE_CAL_DIR)!=FR_OK) {cal_pick.error=true;goto unmount;}
+  uint32_t skip=cal_pick.page ? cal_pick.page*CAL_PICK_PAGE-1u : 0;
   for(;;) {
     if(f_readdir(&dir,&info)!=FR_OK) {cal_pick.error=true;break;}
     if(!info.fname[0]) break;
     if((info.fattrib&AM_DIR) || !cal_pick_extension(info.fname) || info.fsize!=sizeof(properties_t)) continue;
-    if(f_open(fs_file,info.fname,FA_READ)!=FR_OK) continue;
+    if(!breeze_cal_path(path,info.fname) || f_open(fs_file,path,FA_READ)!=FR_OK) continue;
     cal_pick_header_t h;
     bool ok=cal_pick_header(&h);
     if(f_close(fs_file)!=FR_OK) {cal_pick.error=true;break;}
     if(!ok) continue;
     if(skip) {--skip;continue;}
-    if(cal_pick.count==CAL_PICK_PAGE) {cal_pick.more=true;break;}
+    if(cal_pick.count+cal_pick_first_sd()==CAL_PICK_PAGE) {cal_pick.more=true;break;}
     unsigned i=cal_pick.count++;
     cal_pick.row[i].start=h.start;cal_pick.row[i].stop=h.stop;
     memcpy(cal_pick.row[i].name,info.fname,strlen(info.fname)+1);
@@ -78,7 +81,8 @@ static bool cal_pick_load(const char *name) {
   lcd_bulk_finish();
   if(breeze_usb_storage_active()) return false;
   if(f_mount(fs_volume,"",1)!=FR_OK) goto unmount;
-  if(f_open(fs_file,name,FA_READ)!=FR_OK) goto unmount;
+  char path[BREEZE_CAL_PATH_SIZE];
+  if(!breeze_cal_path(path,name) || f_open(fs_file,path,FA_READ)!=FR_OK) goto unmount;
   if(!cal_pick_header(&h)) goto close;
   uint32_t sum=caldata_checksum_update(0,spi_buffer,CAL_PICK_HEADER);
   size_t left=offsetof(properties_t,checksum)-CAL_PICK_HEADER;

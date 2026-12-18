@@ -175,7 +175,7 @@ void initI2S(void *buffer, uint16_t count);
 
 #define FLASH_PAGESIZE 0x800
 
-#define SAVEAREA_MAX 2 // H4: two 16 KiB slots; 218 KiB firmware
+#define SAVEAREA_MAX 1 // H4: C0, 16 KiB, 234 KiB firmware
 #define BREEZE_PROFILE_FLASH_SIZE (2 * FLASH_PAGESIZE)
 
 // Depend from config_t size, should be aligned by FLASH_PAGESIZE

@@ -77,10 +77,12 @@ static bool grid_menu_visible;
 static int menu_drawn_layout;
 static const char *menu_drawn_title;
 #include "shared.inc"
-enum { UI_MENU, UI_TUNE, UI_MULTI, UI_RESPONSE, UI_CABLE };
+enum { UI_MENU, UI_TUNE, UI_MULTI, UI_RESPONSE, UI_CABLE, UI_TDR };
 #define EVT_UP 1
 #define EVT_DOWN 2
 #define EVT_BUTTON_SINGLE_CLICK 4
+#define EVT_BUTTON_DOWN_LONG 8
+#define BUTTON_PUSH 1
 #define MARKER_SPEEDUP 3
 #define TD_MARKER_TRACK 1
 #define DOMAIN_MODE 2
@@ -134,7 +136,7 @@ static float host_x(int i,const float *v){(void)i;return 100*v[1]/((1-v[0])*(1-v
 static float host_z(int i,const float *v){return hypotf(host_r(i,v),host_x(i,v));}
 static float host_zphase(int i,const float *v){(void)i;return atan2f(2*v[1],1-v[0]*v[0]-v[1]*v[1])*180.0f/3.14159265358979323846f;}
 static const struct {float (*get_value_cb)(int,const float *);} trace_info_list[]={{swr},{host_logmag},{host_phase},{host_r},{host_x},{host_z},{host_zphase}};
-static struct {unsigned type,channel;uint8_t smith_format;bool enabled;} trace[4];
+static struct {unsigned type,channel;uint8_t smith_format;bool enabled;} trace[4]={[1]={.enabled=true}};
 static void set_trace_type(int t,int type,int ch){trace[t].type=type;trace[t].channel=ch;}
 static void set_trace_enable(int t,bool enabled){trace[t].enabled=enabled;}
 static void set_active_trace(int t){(void)t;}
@@ -147,6 +149,7 @@ typedef uint32_t freq_t;
 #define ST_START 0
 #define ST_STOP 1
 #define S_Hz "Hz"
+#define S_RARROW "\x1b"
 #define S_LARROW "\x1a"
 #define BUTTON_ICON_CHECK 1
 #define BUTTON_ICON_NOCHECK 0
@@ -160,7 +163,7 @@ enum { KM_BAND_EXPANSION, KM_BAND_START, KM_BAND_STOP, KM_CABLE_LEN, KM_CABLE_VF
 #define S_METRE "m"
 static unsigned menu_current_level;
 static const menuitem_t menu_swr[], menu_response[], menu_band_range[], menu_mode_loss_actions[], menu_loss_length[];
-static const menuitem_t menu_mode_cable_actions[], menu_cable_range[], menu_mode_cable[]={{MT_NEXT,0,NULL,NULL}};
+static const menuitem_t menu_mode_cable_actions[], menu_mode_tdr_actions[], menu_cable_range[], menu_mode_cable[]={{MT_NEXT,0,NULL,NULL}};
 static const menuitem_t menu_theme[]={{MT_NEXT,0,NULL,NULL}}, menu_config[]={{MT_NEXT,0,NULL,NULL}};
 // The host UI does not expose destructive resets; these identities let it
 // compile the shared geometry without any simulated Flash erase actions.
@@ -169,7 +172,7 @@ static const menuitem_t menu_reset_settings[]={{MT_NEXT,0,"settings",NULL}},
   menu_reset_profiles[]={{MT_NEXT,0,"profiles",NULL}},
   menu_reset_factory[]={{MT_NEXT,0,"factory",NULL}};
 static const menuitem_t *menu_stack[4];
-static const menuitem_t menu_cal[]={{MT_NEXT,0,NULL,NULL}}, menu_load_calibration[]={{MT_NEXT,0,NULL,NULL}};
+static const menuitem_t menu_cal[]={{MT_NEXT,0,NULL,NULL}}, menu_save[]={{MT_NEXT,0,NULL,NULL}}, menu_load_calibration[]={{MT_NEXT,0,NULL,NULL}};
 static const menuitem_t menu_grid_sweep[]={{MT_NEXT,0,NULL,NULL}}, menu_sweep_points[2]={{MT_NEXT,0,NULL,NULL},{MT_NEXT,0,NULL,NULL}}, menu_bandwidth[]={{MT_NEXT,0,NULL,NULL}}, menu_power[]={{MT_NEXT,0,NULL,NULL}};
 static void menu_back(void){}
 static char kp_buf[32];
@@ -186,6 +189,8 @@ static void response_open(void);
 static void cable_open(void);
 static bool response_frame(bool completed);
 static bool cable_frame(bool completed);
+static bool tdr_frame(bool completed);
+static void tdr_open(uint16_t data);
 static bool tune_band_return(void);
 static void band_reload(void);
 static void input_band_range(uint16_t data,button_t *b);
@@ -201,19 +206,21 @@ static void set_sweep_range(uint32_t a,uint32_t b){assert(a<b);sweep_start=a;swe
 static void set_area_size(int w,int h){(void)w;(void)h;}
 #include "breeze_plot_memory.h"
 breeze_plot_memory_t breeze_plot_memory;
-static bool host_native_owned,host_response_owned,host_antenna_owned,host_cable_owned;
+static bool host_native_owned,host_response_owned,host_antenna_owned,host_cable_owned,host_tdr_owned;
 static bool plot_cache_response_owned(void){return host_response_owned;}
 static bool plot_cache_antenna_owned(void){return host_antenna_owned;}
-static bool plot_cache_breeze_owned(void){return !host_native_owned && !host_response_owned && !host_antenna_owned && !host_cable_owned;}
-static void plot_cache_set_response(void){if(!host_response_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_response_owned=true;host_native_owned=false;host_antenna_owned=host_cable_owned=false;}}
-static void plot_cache_set_antenna(void){if(!host_antenna_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_antenna_owned=true;host_native_owned=host_response_owned=host_cable_owned=false;}}
+static bool plot_cache_breeze_owned(void){return !host_native_owned && !host_response_owned && !host_antenna_owned && !host_cable_owned && !host_tdr_owned;}
+static void plot_cache_set_response(void){if(!host_response_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_response_owned=true;host_native_owned=false;host_antenna_owned=host_cable_owned=host_tdr_owned=false;}}
+static void plot_cache_set_antenna(void){if(!host_antenna_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_antenna_owned=true;host_native_owned=host_response_owned=host_cable_owned=host_tdr_owned=false;}}
 static void plot_cache_set_native(bool native){
-  if(host_native_owned==native && !host_response_owned && !host_antenna_owned && !host_cable_owned)return;
-  host_response_owned=host_antenna_owned=host_cable_owned=false;host_native_owned=native;
+  if(host_native_owned==native && !host_response_owned && !host_antenna_owned && !host_cable_owned && !host_tdr_owned)return;
+  host_response_owned=host_antenna_owned=host_cable_owned=host_tdr_owned=false;host_native_owned=native;
   memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));
 }
 static bool plot_cache_cable_owned(void){return host_cable_owned;}
-static void plot_cache_set_cable(void){if(!host_cable_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_cable_owned=true;host_native_owned=host_response_owned=host_antenna_owned=false;}}
+static void plot_cache_set_cable(void){if(!host_cable_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_cable_owned=true;host_native_owned=host_response_owned=host_antenna_owned=host_tdr_owned=false;}}
+static bool plot_cache_tdr_owned(void){return host_tdr_owned;}
+static void plot_cache_set_tdr(void){if(!host_tdr_owned){memset(&breeze_plot_memory,0,sizeof(breeze_plot_memory));host_tdr_owned=true;host_native_owned=host_response_owned=host_antenna_owned=host_cable_owned=false;}}
 static unsigned host_flash_requests;
 static uint32_t host_flash_start,host_flash_stop;
 static void mode_disk_write(bool force){
@@ -226,16 +233,19 @@ static uint32_t get_sweep_frequency(int type){return type==ST_START?sweep_start:
 static void menu_move_back(bool draw){(void)draw;if(menu_current_level)--menu_current_level;menu_invalidate_display();}
 static uint8_t cable_sd_header;
 static bool breeze_sd_cal_check(void);
-static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(false);menu_stack[0]=(mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS)?menu_response:mode_active==H4_MODE_CABLE_LOSS?menu_mode_loss_actions:mode_active==H4_MODE_CABLE?menu_mode_cable_actions:menu_swr;host_cal=false;host_launcher=false;editing=-1;if(mode_active==H4_MODE_CABLE || mode_active==H4_MODE_CABLE_LOSS)cable_sd_header=breeze_sd_cal_check();}
+static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(false);menu_stack[0]=(mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS)?menu_response:mode_active==H4_MODE_CABLE_LOSS?menu_mode_loss_actions:mode_active==H4_MODE_CABLE?menu_mode_cable_actions:mode_active==H4_MODE_TDR?menu_mode_tdr_actions:menu_swr;host_cal=false;host_launcher=false;editing=-1;if(mode_active==H4_MODE_CABLE || mode_active==H4_MODE_CABLE_LOSS || mode_active==H4_MODE_TDR)cable_sd_header=breeze_sd_cal_check();}
 static void menu_draw(int mask);
 static void touch_wait_release(void){}
-static uint16_t btn_wait_release(void){return 0;}
+static bool host_long_push;
+static uint16_t btn_wait_release(void){if(host_long_push){host_long_push=false;return EVT_BUTTON_DOWN_LONG;}return 0;}
+static unsigned get_buttons(void){return 0;}
+static void chThdSleepMilliseconds(unsigned ms){host_ticks+=ms;}
 static int simulated_mv=3980;
 static int adc_vbat_read(void){return simulated_mv;}
 #define BREEZE_ADAPTIVE_SD 1
 #define CH_CFG_ST_FREQUENCY 1000u
 #include "breeze_cable_adaptive.h"
-static bool breeze_header_cal_visible(void){return ui_mode!=UI_MENU || !host_launcher;}
+static bool menu_is_grid(void){return host_launcher;}
 #include "header_shared.inc"
 static bool save_ppm(const char *path){
   FILE *fp=fopen(path,"wb"); if(!fp){perror(path);return false;}
@@ -270,6 +280,7 @@ static void ui_message_box(const char *header,const char *text,unsigned delay){(
 #include "band_shared.inc"
 #define BREEZE_RESPONSE_UI 1
 #define BREEZE_CABLE_UI 1
+#define BREEZE_TDR_UI 1
 #include "breeze_graph.inc"
 #include "antenna_tune.inc"
 /* Hardware boundary only: exercise the exact shared adaptive UI branches. */
@@ -292,6 +303,22 @@ static unsigned breeze_sd_cable_search(bool measure_vf,float known,breeze_cable_
 }
 #include "frequency_response.inc"
 #include "cable_analysis.inc"
+/* RF/SD boundary is mocked here; real FFT/calibration tests are separate.
+ * Link the real TDR planner, but do not invoke the FFT in this renderer. */
+void fft(float a[][2],const uint8_t dir){(void)a;(void)dir;assert(0);}
+float breeze_tdr_window_weight(uint32_t k,uint32_t n,uint16_t beta){(void)k;(void)n;(void)beta;assert(0);return 0;}
+static unsigned host_tdr_status=BR_SD_USED,host_tdr_scans;
+static bool host_tdr_uhf=true,host_tdr_short;
+static unsigned breeze_sd_tdr_scan(breeze_tdr_workspace_t *w,unsigned range,unsigned vf,unsigned window){
+  (void)window;++host_tdr_scans;
+  w->ready=false;memset(w->impulse,0,sizeof w->impulse);
+  if(host_tdr_status!=BR_SD_USED)return host_tdr_status;
+  assert(breeze_tdr_plan(&w->plan,range,vf,host_tdr_uhf));
+  for(unsigned i=0;i<BR_TDR_SAMPLES;++i){float d=i*w->plan.spacing_m-range*.5f;w->impulse[i]=(host_tdr_short?-1:1)*.8f*expf(-d*d/(4*w->plan.spacing_m*w->plan.spacing_m));}
+  w->ready=true;return BR_SD_USED;
+}
+#include "cable_tdr_setup.inc"
+static const menuitem_t menu_mode_tdr_actions[]={{MT_CALLBACK,0,"Plot",tdr_open},{MT_NEXT,0,NULL,NULL}};
 /* Host storage and input adapters. Band logic and tile geometry above come from ui.c. */
 static void band_reload(void){
   band_table=h4_default_bands;band_count=h4_default_band_count;band_source=BAND_DEFAULT;
@@ -344,7 +371,7 @@ static void menu_draw(int mask){
     for(int i=0;i<12;++i){int x=7+(i%3)*157,y=83+(i/3)*58;grid_fill(x,y,152,53,GRID_TILE);grid_text(x+76,y+26,keys[i],&aa_font_22,148,GRID_TEXT,GRID_TILE);}return;
   }
   if(host_cal){breeze_header_begin("Calibration (simulated)",36);grid_text(240,95,(cal_status&CALSTAT_APPLY)?"Correction enabled":"Correction disabled",&aa_font_22,460,GRID_TEXT,GRID_BG);grid_text(240,145,"Click to toggle simulated CAL",&aa_font_17,460,GRID_TEXT,GRID_BG);grid_text(240,280,"Back",&aa_font_22,460,GRID_TEXT,GRID_BG);return;}
-  const char *title=m==menu_cable_calibration?"Cable Analysis Calibration":m==menu_mode_cable_actions?"Cable Analysis":m==menu_mode_loss_actions?"Cable Loss":m==menu_loss_length?"Cable length":m==menu_response?(mode_active==H4_MODE_ANTENNA_ANALYSIS?"Antenna analysis":"Frequency response"):m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
+  const char *title=m==menu_cable_calibration?"Cable Calibration":m==menu_mode_cable_actions?"Cable Analysis":m==menu_mode_tdr_actions?"Cable TDR":m==menu_mode_loss_actions?"Cable Loss":m==menu_loss_length?"Cable length":m==menu_response?(mode_active==H4_MODE_ANTENNA_ANALYSIS?"Antenna analysis":"Frequency response"):m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
   if(m==band_picker){
     breeze_header_begin("",36);breeze_header_title(title,10,320);
     char range[48];plot_printf(range,sizeof(range),"%qHz - %qHz",band_draft.start,band_draft.stop);
@@ -363,6 +390,8 @@ static void menu_draw(int mask){
     if(m==menu_mode_loss_actions && i==0)plot_printf(b.label,sizeof(b.label),"Frequency range\n%qHz - %qHz",sweep_start,sweep_stop);
     bool back=item->type==MT_NEXT || item->reference==(const void*)menu_back_cb || item->reference==(const void*)cable_back_cb || item->reference==(const void*)cable_cal_back_cb || (item->reference==(const void*)menu_band_page_cb && item->data==0);
     pixel_t bg=back?GRID_EXIT:GRID_TILE,fg=disabled?GRID_SECONDARY:GRID_TEXT;
+    if(back)strcpy(b.label,S_LARROW " Back");
+    if(item->reference==(const void*)menu_show_bands_cb)strcpy(b.label,band_visibility.draft?"Show bands\nON":"Show bands\nOFF");
     unsigned band_state=band_tile_state(item);
     if(band_state){
       bg=band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
@@ -372,7 +401,7 @@ static void menu_draw(int mask){
     if(b.icon>=0){grid_fill(r.x+8,r.y+r.h/2-7,14,14,GRID_GREEN);if(!b.icon)grid_fill(r.x+10,r.y+r.h/2-5,10,10,bg);}
     if(band_state)
       grid_text(r.x+r.w/2,r.y+r.h/2,b.label,band_tile_font(b.label,r.w-16,r.h-4),r.w-16,fg,bg);
-    else sub_label(r,b.label,r.x+(b.icon>=0?27:8),r.x+r.w-8,bg,fg,((m==menu_mode_loss_actions && i==4)||(m==menu_mode_cable_actions&&i==2))?GRID_SECONDARY:fg);
+    else sub_label(r,b.label,r.x+(b.icon>=0?27:8),r.x+r.w-8,bg,fg,((m==menu_mode_loss_actions && i==6)||(m==menu_mode_cable_actions&&i==4))?GRID_SECONDARY:fg);
   }
 }
 static void select_band(int i){
@@ -393,6 +422,7 @@ static void tick(void){
   if(ui_mode==UI_MULTI){simulate_measurements();ui_tune_frame(true);}
   else if(ui_mode==UI_TUNE){simulate_measurements();ui_tune_frame(true);if(!at.ready)ui_tune_frame(true);}
   else if(ui_mode==UI_RESPONSE){simulate_measurements();ui_tune_frame(true);if(!breeze_plot_memory.response.ready){simulate_measurements();ui_tune_frame(true);}}
+  else if(ui_mode==UI_TDR)ui_tune_frame(false);
 }
 static bool file_range(void){
   double lo=fmax(FREQUENCY_MIN,ceil(rf_file.points[0].f)),hi=fmin(FREQUENCY_MAX,floor(rf_file.points[rf_file.count-1].f));
@@ -412,6 +442,7 @@ static void edit_key(int k){
 }
 static void click(int x,int y){
   if(ui_mode==UI_RESPONSE){response_touch(x,y);tick();return;}
+  if(ui_mode==UI_TDR){tdr_touch(x,y);tick();return;}
   if(ui_mode==UI_TUNE){tune_touch(x,y);tick();return;}
   if(ui_mode==UI_MULTI){multi_touch(x,y);tick();return;}
   if(host_launcher){
@@ -508,6 +539,7 @@ static void test_header(void){
   breeze_header_status(false);assert(frame[4][337]==BREEZE_HEADER_BG);
   cal_power++;assert(breeze_cal_state()==BREEZE_CAL_PWR);
   breeze_header_status(false);assert(frame[4][337]==BREEZE_STATUS_ORANGE);
+  cal_status&=~CALSTAT_APPLY;assert(breeze_cal_state()==BREEZE_CAL_PWR);
   cal_status&=~CALSTAT_EX;assert(breeze_cal_state()==BREEZE_CAL_OFF);
   breeze_header_status(false);assert(frame[4][337]==BREEZE_STATUS_RED);
   cal_status=SIM_FULL_CAL;cal_power=current_props._power;
@@ -538,9 +570,28 @@ static void test_header(void){
   assert(frame[4][337]==BREEZE_HEADER_BG);
   host_launcher=false;cal_status=0;breeze_header_status(false);
   assert(frame[4][337]==BREEZE_STATUS_RED);
+  // Cable tools must not inherit the previous mode's calibration.
+  const menuitem_t *oldmenu=menu_stack[menu_current_level];
+  h4_mode_id oldid=mode_active;unsigned oldsd=cable_sd_header;
+  const h4_mode_id modes[]={H4_MODE_SWR,H4_MODE_CABLE,H4_MODE_TDR,H4_MODE_CABLE_LOSS};
+  for(unsigned i=0;i<sizeof modes/sizeof *modes;++i) {
+    mode_active=modes[i];menu_stack[menu_current_level]=menu_mode_cable;
+    for(cable_sd_header=0;cable_sd_header<3;++cable_sd_header) {
+      breeze_header_status(false);
+      assert(breeze_header_cal==BREEZE_CAL_HIDDEN && frame[4][337]==BREEZE_HEADER_BG);
+    }
+    if(i) {
+      menu_stack[menu_current_level]=menu_mode_cable_actions;cable_sd_header=2;
+      breeze_header_status(false);assert(breeze_header_cal==BREEZE_CAL_HIDDEN);
+      cable_sd_header=0;breeze_header_status(false);assert(breeze_header_cal==BREEZE_CAL_CA_BAD);
+      cable_sd_header=1;breeze_header_status(false);
+      assert(breeze_header_cal==(i==3?BREEZE_CAL_OFF:BREEZE_CAL_CA_OK));
+    }
+  }
+  mode_active=oldid;cable_sd_header=oldsd;menu_stack[menu_current_level]=oldmenu;
   host_launcher=oldlauncher;ui_mode=oldmode;cal_status=flags;simulated_mv=oldmv;
   breeze_header_status(true);
-  puts("Shared status header / calibration states / battery / launcher CAL hidden: PASS");
+  puts("Shared status header / calibration states / battery / launcher and Cable tools hidden / pending cable checks: PASS");
 }
 // Keep the full existing SWR format, including the two-dash placeholder.
 static void test_swr_digits(void) {
@@ -587,13 +638,13 @@ static void test_multi(void){
   h4_range_t original=band_last;set_sweep_range(original.start,original.stop);
   // The same band selection must not select the screen: the active mode does.
   unsigned writes=host_flash_requests;
-  host_open_mode(H4_MODE_SWR);click(240,205);assert(ui_mode==UI_TUNE && !mb.active);
+  host_open_mode(H4_MODE_SWR);click(350,280);assert(ui_mode==UI_TUNE && !mb.active);
   assert(host_flash_requests==writes+1&&host_flash_start==original.start&&host_flash_stop==original.stop);
   assert(sweep_start==original.start && sweep_stop==original.stop);
   tune_menu(false);click(100,280);assert(host_launcher);
   click(240,168);assert(mode_active==H4_MODE_MULTI && !host_launcher);
   rf_model=RF_LOAD;
-  click(240,205);assert(ui_mode==UI_MULTI && mb.count==n);
+  click(350,280);assert(ui_mode==UI_MULTI && mb.count==n);
   assert(host_flash_requests==writes+2&&host_flash_start==original.start&&host_flash_stop==original.stop);
   unsigned first=mb.list[0];
   // The host click consumes the first (discarded) frame after changing range.
@@ -648,7 +699,7 @@ static void test_multi(void){
   tune_open(0);assert(ui_mode==UI_MULTI && mb.count==0);
   tick();multi_lever(EVT_UP);multi_lever(EVT_DOWN);multi_lever(EVT_BUTTON_SINGLE_CLICK);multi_touch(420,302);
   assert(ui_mode==UI_MULTI && compare_multi_full());multi_back();assert(ui_mode==UI_MENU);
-  host_open_mode(H4_MODE_SWR);click(240,205);assert(ui_mode==UI_TUNE && !mb.active);
+  host_open_mode(H4_MODE_SWR);click(350,280);assert(ui_mode==UI_TUNE && !mb.active);
   puts("Mode-specific Plot dispatch / single band / empty selection: PASS");
   rf_model=RF_ANTENNA;select_band(band_count>6?6:0);tick();
   printf("Multi Band SWR: thresholds / cyclic scan / selection / resume / redraw: PASS (state %zu B)\n",sizeof(mb));
@@ -745,8 +796,10 @@ static void test_response_memory(void) {
     assert(memory_plot_pixels()>100 && w->axis[0].lo==-60 && w->axis[0].hi==0);
     // Save the second curve, replacing the first. Use joystick to return.
     response_touch(414,298);response_touch(358,81);
-    assert(w->stored_trace==1 && w->stored.graph==g && w->memory_visible);
-    assert(!strcmp(response_memory_name(),response_second_names[g]));
+    unsigned curve=g==BR_GRAPH_S21_ONLY?0:1;
+    assert(w->stored_trace==curve && w->stored.graph==g && w->memory_visible);
+    assert(!strcmp(response_memory_name(),curve?response_second_names[g]:"S21 LogMag"));
+    if(!curve)assert(!breeze_response_store(w,1));
     response_lever(EVT_DOWN);response_lever(EVT_DOWN);assert(w->memory_focus==3);
     response_lever(EVT_BUTTON_SINGLE_CLICK);assert(!w->memory_menu);
     memory_sample(-5,0.1f,0.2f);assert(memory_plot_pixels()>100);
@@ -838,13 +891,16 @@ static void test_profile_points_setup(void) {
       click(60,205);assert(ui_mode==UI_MENU&&menu_current_level==level&&menu_stack[level]==menu);
       assert(sweep_points==(int)expected[j]&&p->points==expected[j]);
     }
-    click(123,205);assert(sweep_points==401); // gap must not invoke either action
+    click(240,205);assert(sweep_points==401); // gap must not invoke either action
     click(60,205);click(60,205);click(60,205);assert(sweep_points==201);
     assert(save_ppm(files[k]));
     p->points=saved;
   }
   host_open_mode(H4_MODE_CABLE);menu_draw(-1);
   assert(menu_count(menu_mode_cable_actions)==5);
+  assert(menu_mode_cable_actions[2].reference==(const void*)cable_cal_open_cb);
+  assert(menu_mode_cable_actions[4].reference==(const void*)cable_measure_acb);
+  assert(sub_hit_test(120,180,5)<0);
   for(unsigned i=0;i<5;++i)assert(strcmp(menu_mode_cable_actions[i].label,"Frequency range")&&strcmp(menu_mode_cable_actions[i].label,"Sweep Points"));
   assert(save_ppm("build/profile-cable-analysis.ppm"));
   set_sweep_points(oldpoints);host_open_mode(H4_MODE_SWR);
@@ -854,7 +910,7 @@ static void test_profile_points_setup(void) {
  * palette; no simulated calibration operation or native UI side effects). */
 static void test_cable_calibration_menu(void) {
   host_open_mode(H4_MODE_CABLE);cable_sd_header=0;menu_draw(-1);
-  click(350,280);assert(menu_stack[menu_current_level]==menu_cable_calibration && menu_count(menu_cable_calibration)==7);
+  click(350,180);assert(menu_stack[menu_current_level]==menu_cable_calibration && menu_count(menu_cable_calibration)==7);
   assert(cable_cal_menu_disabled(&menu_cable_calibration[5]));
   sub_rect_t done=sub_rect(5,7);click(done.x+done.w/2,done.y+done.h/2);
   assert(host_cable_cal_active && !cable_cal_progress());
@@ -863,7 +919,7 @@ static void test_cable_calibration_menu(void) {
   assert(!cable_cal_menu_disabled(&menu_cable_calibration[5]));
   assert(save_ppm("build/cable-calibration-ready.ppm"));
   click(done.x+done.w/2,done.y+done.h/2);assert(!host_cable_cal_active && menu_stack[menu_current_level]==menu_mode_cable_actions && cable_sd_header==1);
-  click(350,280);assert(host_cable_cal_active);sub_rect_t back=sub_rect(6,7);click(back.x+back.w/2,back.y+back.h/2);assert(!host_cable_cal_active && menu_stack[menu_current_level]==menu_mode_cable_actions);
+  click(350,180);assert(host_cable_cal_active);sub_rect_t back=sub_rect(6,7);click(back.x+back.w/2,back.y+back.h/2);assert(!host_cable_cal_active && menu_stack[menu_current_level]==menu_mode_cable_actions);
   click(350,280);cable_cal_menu_abandon();assert(!host_cable_cal_active);host_open_mode(H4_MODE_SWR);
   puts("Cable SOLT menu: shared layout / touch / disabled Done / checkmarks / Back / Done: PASS");
 }
@@ -896,8 +952,8 @@ static void test_settings_layout(void) {
   assert(save_ppm("build/calibration-source.ppm"));
   menu_stack[oldlevel]=menu_load_calibration;
   grid_fill(0,0,480,320,GRID_BG);breeze_header_begin("Load calibration",36);
-  const char *pick[]={"C0\n50 kHz\n900 MHz","C1\n1 MHz\n300 MHz",
-      "CABLOW.CAL\n50 kHz\n5 MHz","CABHIGH.CAL\n4 MHz\n250 MHz",
+  const char *pick[]={"C0\n50 kHz\n900 MHz",
+      "ANT.CAL\n1 MHz\n300 MHz","CABLOW.CAL\n50 kHz\n5 MHz","CABHIGH.CAL\n4 MHz\n250 MHz",
       "HF.CAL\n1 MHz\n30 MHz","VHF.CAL\n100 MHz\n200 MHz","Back","Prev","Next"};
   for(int i=0;i<9;++i){
     sub_rect_t r=sub_rect(i,9);assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,9)==i);
@@ -916,8 +972,8 @@ static void test_antenna_setup(void){
   h4_mode_view_for(H4_MODE_ANTENNA_ANALYSIS)->measure=H4_ANT_ANALYSIS_BOTH;
   assert(menu_stack[menu_current_level]==menu_response);
   menu_draw(-1);
-  assert(sub_rect(0,7).w==468 && sub_rect(3,7).w==116 && sub_rect(4,7).w==347);
-  assert(sub_rect(5,7).x==6 && sub_rect(5,7).y==247);
+  assert(sub_rect(0,7).w==467 && sub_rect(3,7).w==231 && sub_rect(4,7).w==231);
+  assert(sub_rect(5,7).x==7 && sub_rect(5,7).y==251);
   unsigned level=menu_current_level;
   for(unsigned a=0;a<H4_ANT_ANALYSIS_COUNT;++a){
     click(350,140);
@@ -936,7 +992,7 @@ static void test_antenna_setup(void){
   unsigned writes=host_flash_requests;
   for(unsigned g=0;g<3;++g){
     antenna_set_graph(g);set_sweep_range(10000000,20000000);
-    click(240,205);assert(ui_mode==UI_RESPONSE && plot_cache_antenna_owned());
+    click(350,280);assert(ui_mode==UI_RESPONSE && plot_cache_antenna_owned());
     breeze_response_workspace_t *w=&breeze_plot_memory.response;
     assert(w->ready && w->live.graph==BR_GRAPH_RX+g && w->marker==sweep_points/2);
     // Gamma=0.2+j0.1 -> Z=73.076923+j15.384615 Ohm; S21 is deliberately unrelated.
@@ -995,14 +1051,14 @@ static void test_antenna_setup(void){
   antenna_set_graph(3);menu_draw(-1);
   unsigned saved_smith_analysis=antenna_analysis();
   // The disabled Analysis tile is visible in the themed secondary color.
-  assert(frame[110][250]==GRID_TILE);
+  assert(frame[115][250]==GRID_TILE);
   unsigned disabled_ink=0;
   for(int y=110;y<170;++y)for(int x=250;x<470;++x)
     if(frame[y][x]==GRID_SECONDARY)++disabled_ink;
   assert(disabled_ink);click(350,140);
   assert(antenna_analysis()==saved_smith_analysis && antenna_graph()==3);
   writes=host_flash_requests;
-  click(240,205);assert(ui_mode==UI_RESPONSE && plot_cache_antenna_owned() && host_flash_requests==writes+1);
+  click(350,280);assert(ui_mode==UI_RESPONSE && plot_cache_antenna_owned() && host_flash_requests==writes+1);
   breeze_response_workspace_t *w=&breeze_plot_memory.response;
   assert(w->ready && w->live.graph==BR_GRAPH_SMITH);
   for(int i=0;i<sweep_points;++i){measured[0][i][0]=.5f;measured[0][i][1]=.2f;}
@@ -1186,7 +1242,7 @@ static void test_cable_screen(void) {
   assert(breeze_cal_state()==BREEZE_CAL_OFF && frame[4][337]==BREEZE_HEADER_BG);
   assert(!strcmp(cable_termination(),"OPEN"));
   assert(save_ppm("build/cable-analysis.ppm"));
-  assert(frame[282][6]==GRID_HIGHLIGHT && frame[283][7]==GRID_HIGHLIGHT && frame[284][8]==GRID_SELECTED);
+  assert(frame[282][7]==GRID_HIGHLIGHT && frame[283][8]==GRID_HIGHLIGHT && frame[284][9]==GRID_SELECTED);
   assert(frame[166][6]==AT_BG && frame[167][7]==AT_BG);
   // Termination-only updates must not touch the main number, footer or labels.
   memcpy(reference,frame,sizeof(frame));
@@ -1229,7 +1285,7 @@ static void test_cable_screen(void) {
   bulk_calls=pixels_written=0;ui_tune_frame(true);assert(!pixels_written);
   memcpy(reference,frame,sizeof(frame));
   cable_lever(EVT_UP);assert(w->focus==1 && !memcmp(reference,frame,282*LCD_WIDTH*sizeof(pixel_t)));
-  assert(frame[282][6]==GRID_BORDER && frame[283][7]==GRID_EXIT && frame[283][164]==GRID_HIGHLIGHT);
+  assert(frame[282][7]==GRID_BORDER && frame[283][8]==GRID_EXIT && frame[283][164]==GRID_HIGHLIGHT);
   cable_lever(EVT_DOWN);assert(w->focus==0 && !memcmp(reference,frame,sizeof(frame)));
   // Different menu/measurement backgrounds must not form a rectangle behind the large digits.
   pixel_t old_menu_bg=breeze_theme.menu_background,old_plot_bg=breeze_theme.background;
@@ -1379,6 +1435,119 @@ static void test_adaptive_sd_ui(void) {
   *p=saved;host_sd_status=BR_SD_ABSENT;cal_status=oldflags;velocity_factor=oldvf;
   puts("Adaptive SD UI: cyclic Analysis / footer / Details / cancellation / Back / retry / no fallback / one-shot Loss: PASS");
 }
+/* Independent double-precision Lanczos reference for lookup accuracy. */
+static double tdr_sinc_reference(const float *v,unsigned n,double t) {
+  double sum=0,norm=0;
+  for(int i=(int)n-3;i<=(int)n+4;++i) {
+    if(i<0 || i>=(int)BR_TDR_SAMPLES)continue;
+    double z=3.14159265358979323846*((int)n-i+t);
+    double weight=z==0?1:sin(z)/z*sin(z*.25)/(z*.25);
+    sum+=weight*v[i];norm+=weight;
+  }
+  return sum/norm;
+}
+static void test_tdr_sinc(void) {
+  float v[BR_TDR_SAMPLES],neg[BR_TDR_SAMPLES];
+  for(unsigned i=0;i<BR_TDR_SAMPLES;++i)v[i]=.32f;
+  for(unsigned i=0;i<BR_TDR_SAMPLES-1;++i)
+    for(unsigned j=0;j<20;++j)assert(fabsf(tdr_sinc(v,i,j*.05f)-.32f)<1e-6f);
+  for(unsigned i=0;i<BR_TDR_SAMPLES;++i){v[i]=sinf(i*.83f);neg[i]=-v[i];}
+  double sinc_error=0,linear_error=0;
+  for(unsigned i=0;i<BR_TDR_SAMPLES;++i) {
+    assert(tdr_sinc(v,i,0)==v[i]);
+    if(i==BR_TDR_SAMPLES-1)break;
+    for(unsigned j=1;j<20;++j) {
+      float t=j*.05f,y=tdr_sinc(v,i,t);
+      assert(isfinite(y));
+      assert(fabs(y-tdr_sinc_reference(v,i,t))<.003);
+      assert(fabsf(y+tdr_sinc(neg,i,t))<1e-6f);
+      if(i>=4 && i<BR_TDR_SAMPLES-5) {
+        double truth=sin((i+(double)t)*.83);
+        sinc_error+=fabs(y-truth);
+        linear_error+=fabs(v[i]+t*(v[i+1]-v[i])-truth);
+      }
+    }
+  }
+  assert(sinc_error<linear_error*.2);
+  // A peak outside the displayed range must still influence interpolation
+  // near that range edge; signed samples are never modified.
+  memset(v,0,sizeof v);v[103]=1;
+  assert(fabsf(tdr_sinc(v,100,.5f))>.01f);
+  puts("TDR Sinc: exact FFT nodes, DC preservation, signs, bounded edges, Lanczos reference and sine accuracy: PASS");
+}
+static void test_tdr_ui(void){
+  h4_mode_range *p=h4_mode_range_for(H4_MODE_TDR),saved=*p;
+  unsigned old_vf=velocity_factor;mode_active=H4_MODE_TDR;velocity_factor=69;
+  p->cable_len=5;p->expansion=5;p->swr_scale=BR_TDR_NORMAL;
+  host_tdr_status=BR_SD_USED;host_tdr_uhf=true;host_tdr_short=false;
+  unsigned n=host_tdr_scans;tdr_open(0);assert(ui_mode==UI_TDR && plot_cache_tdr_owned() && ui_cable_adaptive_idle());
+  breeze_tdr_ui_workspace_t *w=&breeze_plot_memory.tdr;
+  assert(!w->ready);tdr_frame(false);assert(w->ready && w->live[w->marker]>.5f && host_tdr_scans==n+1);
+  assert(tdr_peak()==w->marker && w->marker_labels[1][0][0]=='M' && w->marker_labels[1][0][1]=='2');
+  // Check auto selection on a signed response, ignore zero distance, no overshoot or alias outside display.
+  float fixture[BR_TDR_SAMPLES];memcpy(fixture,w->live,sizeof fixture);memset(w->live,0,sizeof w->live);
+  assert(tdr_peak()==0);w->live[0]=1;w->live[1]=.4f;w->live[2]=-.8f;
+  w->live[tdr_last_marker()+1]=2;
+  assert(tdr_peak()==2);
+  memcpy(w->live,fixture,sizeof fixture);
+  bulk_calls=pixels_written=0;tdr_frame(false);assert(host_tdr_scans==n+2 && !pixels_written);
+  unsigned saves=host_screen_captures;tdr_touch(300,298);assert(host_screen_captures==saves+1 && host_tdr_scans==n+2);
+  float spacing=w->plan.spacing_m;unsigned m=w->marker;
+  tdr_touch(180,298);assert(w->zoom==2 && w->plan.spacing_m==spacing && w->marker==m && host_tdr_scans==n+2);
+  tdr_touch(180,298);assert(w->zoom==4 && tdr_peak()==m && !memcmp(fixture,w->live,sizeof fixture));
+  // Flat trace: exact zoomed FFT sample center has a 3x3 dot; adjacent
+  // height outside the one-pixel interpolated line remains background.
+  float flat[BR_TDR_SAMPLES]={0};
+  int sx=tdr_visible_x(w->marker),tile=sx-4;
+  assert(sx>=46+4 && sx<46+422-4);
+  memset(spi_buffer,0,sizeof spi_buffer);
+  tdr_trace(flat,tile,9,breeze_theme.trace_1);
+  assert(spi_buffer[(tdr_y(0)-1)*9+4]==breeze_theme.trace_1);
+  tdr_touch(180,298);assert(w->zoom==1);
+  sx=tdr_visible_x(w->marker);tile=sx-4;
+  memset(spi_buffer,0,sizeof spi_buffer);
+  tdr_trace(flat,tile,9,breeze_theme.trace_1);
+  assert(spi_buffer[(tdr_y(0)-1)*9+4]==0);
+  tdr_touch(46,156);assert(w->marker==0);tdr_touch(467,156);assert(w->marker==tdr_last_marker() && tdr_distance()<=5);
+  tdr_lever(EVT_DOWN);assert(w->marker==tdr_last_marker()-1);
+  host_long_push=true;tdr_lever(EVT_BUTTON_SINGLE_CLICK);assert(w->controls && w->focus==0);
+  tdr_lever(EVT_UP);assert(w->focus==1);tdr_lever(EVT_BUTTON_SINGLE_CLICK);assert(w->zoom==2);
+  host_long_push=true;tdr_lever(EVT_BUTTON_SINGLE_CLICK);assert(!w->controls);
+  tdr_touch(410,298);assert(w->memory_menu);tdr_touch(240,81);assert(w->memory_valid && w->memory_visible);
+  tdr_frame(false);assert(host_tdr_scans==n+2);tdr_touch(120,270);assert(!w->memory_menu && tdr_memory_matches());
+  float old[BR_TDR_SAMPLES];memcpy(old,w->live,sizeof old);
+  host_tdr_status=BR_SD_ABORTED;tdr_frame(false);assert(!memcmp(old,w->live,sizeof old) && !w->stale);
+  host_tdr_status=BR_SD_ERROR;tdr_frame(false);assert(w->stale && w->ready && cable_sd_header==0 && !memcmp(old,w->live,sizeof old));
+  n=host_tdr_scans;tdr_frame(false);assert(host_tdr_scans==n);
+  host_ticks+=250;host_tdr_status=BR_SD_USED;host_tdr_short=true;tdr_frame(false);
+  assert(!w->stale && cable_sd_header==1 && tdr_memory_matches() && !memcmp(old,w->memory,sizeof old));
+  unsigned peak=(unsigned)(2.5f/w->plan.spacing_m+.5f);assert(w->live[peak]<-.5f && tdr_peak()==peak);
+  host_tdr_uhf=false;tdr_frame(false);assert(w->plan.reduced && !tdr_memory_matches() && w->memory_valid);
+  tdr_touch(410,298);tdr_touch(360,270);assert(!w->memory_valid);tdr_touch(120,270);
+  tdr_touch(60,298);assert(ui_mode==UI_MENU && plot_cache_breeze_owned() && !ui_cable_adaptive_idle());
+  p->cable_len=120;velocity_factor=1;p->expansion=0;tdr_open(0);assert(ui_mode==UI_MENU && plot_cache_breeze_owned());
+  p->cable_len=5;velocity_factor=69;p->expansion=5;host_tdr_status=BR_SD_ERROR;tdr_open(0);tdr_frame(false);assert(!w->ready && w->failed && !w->stale);tdr_touch(60,298);
+  *p=saved;velocity_factor=old_vf;host_tdr_uhf=true;host_tdr_short=false;host_tdr_status=BR_SD_USED;
+  puts("Cable TDR UI: continuous frames, signed curve, marker/zoom, joystick, memory, stale/retry, reduced bandwidth, cache release: PASS");
+}
+static bool launcher_available(int i){return i>=0 && i<9 && i!=5;}
+#include "launcher_shared.inc"
+static void test_launcher_icons(void){
+  for(unsigned i=0;i<9;i++) {
+    assert(!strstr(launcher_titles[i],S_RARROW));
+    unsigned end=i==8?sizeof breeze_icon_runs:breeze_icon_offsets[i+1],pixels=0;
+    for(unsigned j=breeze_icon_offsets[i];j<end;j++) pixels+=(breeze_icon_runs[j]>>5)+1;
+    assert(pixels==(i<6?56*40:28*28));
+  }
+  host_launcher=true;ui_mode=UI_MENU;selection=1;mode_active=H4_MODE_NONE;
+  simulated_mv=3980;menu_invalidate_display();grid_fill(0,0,480,320,GRID_BG);
+  breeze_header_begin("Measurements",36);grid_draw(~0u);
+  for(int i=0;i<3;i++)assert(frame[270][9+157*i]==GRID_TILE);
+  assert(save_ppm("build/measurements.ppm"));
+  bulk_calls=pixels_written=0;grid_draw(~0u);assert(!bulk_calls && !pixels_written);
+  mode_active=H4_MODE_RESPONSE;grid_draw(~0u);assert(bulk_calls);
+  puts("Launcher: six 56x40 and three 28x28 icons, split DMA, cached redraw and active mode: PASS");
+}
 static int selftest(void){
   test_graph_primitives();
   test_theme_marker_ink();
@@ -1394,9 +1563,9 @@ static int selftest(void){
   /* Exercise real band draft/apply callbacks, and host numeric input. */
   click(185,302);assert(menu_stack[menu_current_level]==menu_band_range);
   assert(band_visibility.applied && band_visibility.draft);
-  assert(frame[140][250]==GRID_BAND_SELECTED_BG);
+  assert(frame[140][250]==GRID_TILE);
   click(350,155);assert(!band_visibility.draft && band_visibility.applied);
-  assert(frame[140][250]==GRID_BAND_UNSELECTED_BG);
+  assert(frame[140][250]==GRID_TILE);
   click(220,280);assert(!band_visibility.draft && band_visibility.applied); // Cancel
   menu_band_open_cb(0,NULL);menu_draw(-1);assert(band_visibility.draft);
   click(240,80);assert(menu_stack[menu_current_level]==band_picker);
@@ -1467,6 +1636,10 @@ static int selftest(void){
     assert(!w->ready);ui_tune_frame(true);assert(!w->ready); // reject previous sweep
     simulate_measurements();ui_tune_frame(true);
     assert(w->ready && w->marker==sweep_points/2 && w->live.graph==g);
+    if(g==BR_GRAPH_S21_ONLY){
+      assert(!trace[1].enabled && response_curves()==1 && !w->axis[1].valid);
+      assert(save_ppm("build/s21-only.ppm"));
+    }
     // The full 20m band projects into the current span. Find a background
     // pixel in that stripe, away from grid/markers/labels.
     int bx=h4_band_plot_x(w->live.range,14200000,FR_X,FR_W);
@@ -1498,7 +1671,7 @@ static int selftest(void){
       click(122,175);click(358,270);
       assert(response_policy(1)==BR_SCALE_AUTO_MIN && host_flash_requests==++writes);
     } else assert(response_policy(0)==BR_SCALE_AUTO_BOTH && response_policy(1)==BR_SCALE_AUTO_MIN);
-    click(470,110);assert(w->scale_menu==2);click(358,270);
+    click(g==BR_GRAPH_S21_ONLY?10:470,110);assert(w->scale_menu==(g==BR_GRAPH_S21_ONLY?1:2));click(358,270);
     assert(!w->scale_menu && host_flash_requests==writes);
     assert(host_flash_start==10000000 && host_flash_stop==30000000);
     assert(sweep_start==zoom_start && sweep_stop==zoom_stop && w->marker==old_marker && w->ready);
@@ -1506,7 +1679,7 @@ static int selftest(void){
     assert(sweep_start==10000000 && sweep_stop==30000000);
     click(100,135);
   }
-  puts("Response band overlays: ON / OFF / Zoom / all three graphs: PASS");
+  puts("Response band overlays: ON / OFF / Zoom / all four graphs: PASS");
   button_t analysis_label={0};
   static const char *const analyses[]={"OFF","BPF","LPF","HPF","BSF"};
   for(unsigned a=0;a<BR_ANALYSIS_COUNT;++a){
@@ -1555,7 +1728,11 @@ static int selftest(void){
   test_profile_points_setup();
   test_settings_layout();
   test_cable_calibration_menu();
-  printf("UI redraw / Band Manager / RF models: %s\n",ok?"PASS":"FAIL");return ok?0:1;
+  printf("UI redraw / Band Manager / RF models: %s\n",ok?"PASS":"FAIL");
+  test_tdr_sinc();
+  test_tdr_ui();
+  test_launcher_icons();
+  return ok?0:1;
 }
 #ifndef HEADLESS
 static void title(SDL_Window *w){char t[160];snprintf(t,sizeof(t),"Breeze simulator | %s | offset %+0.1f%% | R %.0f ohm",rf_name(rf_model),detune*100,resistance);SDL_SetWindowTitle(w,t);}
@@ -1575,10 +1752,10 @@ static int interactive(void){
       if(editing>=0){if(key>=SDLK_0 && key<=SDLK_9)edit_key(key-SDLK_0);else if(key==SDLK_RETURN)edit_key(11);else if(key==SDLK_ESCAPE)edit_key(10);else if(key==SDLK_BACKSPACE)edit_key(-1);continue;}
       if(host_trace && key!=SDLK_t && key!=SDLK_ESCAPE && key!=SDLK_F12)continue;
       switch(key){
-      case SDLK_LEFT:case SDLK_DOWN:if(ui_mode==UI_TUNE)tune_lever(EVT_DOWN);else if(ui_mode==UI_MULTI)multi_lever(EVT_UP);else if(ui_mode==UI_RESPONSE)response_lever(EVT_DOWN);break;
-      case SDLK_RIGHT:case SDLK_UP:if(ui_mode==UI_TUNE)tune_lever(EVT_UP);else if(ui_mode==UI_MULTI)multi_lever(EVT_DOWN);else if(ui_mode==UI_RESPONSE)response_lever(EVT_UP);break;
-      case SDLK_RETURN:case SDLK_KP_ENTER:if(ui_mode==UI_MULTI)multi_lever(EVT_BUTTON_SINGLE_CLICK);else if(ui_mode==UI_RESPONSE)response_lever(EVT_BUTTON_SINGLE_CLICK);break;
-      case SDLK_z:if(ui_mode==UI_TUNE)tune_zoom();else if(ui_mode==UI_RESPONSE)response_analysis_or_zoom();break;
+      case SDLK_LEFT:case SDLK_DOWN:if(ui_mode==UI_TUNE)tune_lever(EVT_DOWN);else if(ui_mode==UI_MULTI)multi_lever(EVT_UP);else if(ui_mode==UI_RESPONSE)response_lever(EVT_DOWN);else if(ui_mode==UI_TDR)tdr_lever(EVT_DOWN);break;
+      case SDLK_RIGHT:case SDLK_UP:if(ui_mode==UI_TUNE)tune_lever(EVT_UP);else if(ui_mode==UI_MULTI)multi_lever(EVT_DOWN);else if(ui_mode==UI_RESPONSE)response_lever(EVT_UP);else if(ui_mode==UI_TDR)tdr_lever(EVT_UP);break;
+      case SDLK_RETURN:case SDLK_KP_ENTER:if(ui_mode==UI_MULTI)multi_lever(EVT_BUTTON_SINGLE_CLICK);else if(ui_mode==UI_RESPONSE)response_lever(EVT_BUTTON_SINGLE_CLICK);else if(ui_mode==UI_TDR)tdr_lever(EVT_BUTTON_SINGLE_CLICK);break;
+      case SDLK_z:if(ui_mode==UI_TUNE)tune_zoom();else if(ui_mode==UI_RESPONSE)response_analysis_or_zoom();else if(ui_mode==UI_TDR && !breeze_plot_memory.tdr.memory_menu)tdr_action(1);break;
       case SDLK_b:if(ui_mode==UI_TUNE)tune_menu(true);break;
       case SDLK_ESCAPE:if(host_trace){host_trace=false;at.fresh=true;break;}if(ui_mode==UI_TUNE)tune_menu(false);else if(ui_mode==UI_MULTI)multi_back();else if(ui_mode==UI_RESPONSE){if(breeze_plot_memory.response.detail_menu)response_detail_back();else if(breeze_plot_memory.response.memory_menu)response_memory_action(3);else if(breeze_plot_memory.response.scale_menu)response_scale_action(4);else response_back();}else if(host_cal){host_cal=false;menu_draw(-1);}else if(menu_current_level){menu_move_back(false);menu_draw(-1);}else if(host_launcher){host_open_mode(H4_MODE_SWR);menu_draw(-1);}else {host_show_launcher();menu_draw(-1);}break;
       case SDLK_t:if(ui_mode==UI_TUNE){host_trace=!host_trace;if(!host_trace)at.fresh=true;}break;
@@ -1598,10 +1775,14 @@ static int interactive(void){
 }
 #endif
 int main(int argc,char **argv){
-  bool test=false,details=false,controls=false;const char *shot=NULL;int antenna_plot=-1;
+  bool test=false,details=false,controls=false,tdr_preview=false;const char *shot=NULL;int antenna_plot=-1,tdr_zoom=1;
   for(int i=1;i<argc;++i){
     if(!strcmp(argv[i],"--selftest"))test=true;
     else if(!strcmp(argv[i],"--antenna-details"))details=true;
+    else if(!strcmp(argv[i],"--tdr-preview"))tdr_preview=true;
+    else if(!strcmp(argv[i],"--tdr-zoom") && i+1<argc){
+      tdr_zoom=atoi(argv[++i]);if(tdr_zoom!=1 && tdr_zoom!=2 && tdr_zoom!=4)return 2;
+    }
     else if(!strcmp(argv[i],"--s11-controls"))controls=true;
     else if(!strcmp(argv[i],"--s11-view") && i+1<argc){
       if(strcmp(argv[++i],"smith")){fprintf(stderr,"Only Smith is available in this view\n");return 2;}
@@ -1618,6 +1799,7 @@ int main(int argc,char **argv){
   }
   if(!init())return 2;
   if(test)return selftest();
+  if(tdr_preview){mode_active=H4_MODE_TDR;velocity_factor=69;h4_mode_range *p=h4_mode_range_for(H4_MODE_TDR);p->cable_len=20;p->expansion=5;p->swr_scale=BR_TDR_NORMAL;tdr_open(0);tick();while(breeze_plot_memory.tdr.zoom<tdr_zoom)tdr_action(1);}
   if(antenna_plot>=0){host_open_mode(H4_MODE_ANTENNA_ANALYSIS);antenna_set_graph(antenna_plot);response_plot_cb(0);tick();if(controls && antenna_plot==3)response_touch(6,250);}
   if(details){if(antenna_plot<0)return 2;response_detail_open();tick();}
   if(shot)return save_ppm(shot)?0:1;

@@ -65,7 +65,7 @@ with temporary colors and restore the built-in defaults.
 
 ### SD theme loading (0032)
 
-At startup, before drawing Measurements, Breeze reads `themes.ini` from the SD root.
+At startup, before drawing Measurements, Breeze reads `themes.ini` from `/Settings/`.
 Use the full five-theme file from `doc/themes.ini` or the Theme Editor 0.2.0.
 The active name comes from `[settings]` / `active=`; only that section is loaded.
 Known omitted keys inherit compiled Breeze defaults; unknown keys are ignored.
@@ -86,7 +86,7 @@ name adds 24 bytes of static CCM; the parser uses bounded temporary stack space
 and a read-only role table. No new SRAM allocation or heap use. Profi colors,
 profile storage and calibration are unchanged.
 
-To test on hardware, set `active=Day` (or any other section) in the SD-root
+To test on hardware, set `active=Day` (or any other section) in the `/Settings/`
 file using a PC, safely eject the card and restart H4. Test no-card fallback
 separately. Changing `active=` on the device and Reload SD will come in 0033.
 

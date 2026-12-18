@@ -8,10 +8,10 @@ static void cable_field(unsigned slot,int x,int y,int w,const char *s,const aa_f
   grid_text(x+w/2,y+h/2,s,font,w-2,fg,bg);
 }
 static void cable_buttons(void) {
-  static const char *const keys[]={"Back","Details","Save"};
+  static const char *const keys[]={S_LARROW " Back","Details","Save"};
   unsigned n=ca.details?2:3;
   for (unsigned i=0;i<n;++i) {
-    unsigned w=ca.details?232:154,x=6+i*(ca.details?236:157);
+    unsigned w=ca.details?231:152,x=7+i*(ca.details?236:157);
     const char *key=keys[ca.details && i==1?2:i];
     bool focused=i==ca.focus;
     if (!menu_tile_changed(12+i,focused,key)) continue;
@@ -176,10 +176,10 @@ static void cable_action(unsigned i) {
 }
 static void cable_touch(int x,int y) {
   if (!plot_cache_cable_owned() || ca.fresh) return;
-  if (y<282 || y>=314 || x<6 || x>=474) return;
+  if (y<282 || y>=314 || x<7 || x>=474) return;
   unsigned pitch=ca.details?236:157;
-  if ((x-6)%pitch>=(ca.details?232:154)) return;
-  touch_wait_release();cable_action((x-6)/pitch);
+  if ((x-7)%pitch>=(ca.details?231:152)) return;
+  touch_wait_release();cable_action((x-7)/pitch);
 }
 static void cable_lever(uint16_t status) {
   if (!plot_cache_cable_owned() || ca.fresh) return;
@@ -214,6 +214,10 @@ static bool cable_frame(bool completed) {
   return true;
 }
 bool ui_cable_adaptive_idle(void) {
-  return ui_mode==UI_CABLE && plot_cache_cable_owned();
+  return (ui_mode==UI_CABLE && plot_cache_cable_owned())
+#ifdef BREEZE_TDR_UI
+    || (ui_mode==UI_TDR && plot_cache_tdr_owned())
+#endif
+    ;
 }
 #undef ca

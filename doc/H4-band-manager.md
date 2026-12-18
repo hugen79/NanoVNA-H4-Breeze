@@ -36,7 +36,7 @@ plot geometry unchanged. Open Main menu → Frequency → Bands / range.
 
 ## File format
 
-As of 0026, `bands.ini` is a versioned CSV file in the root of a FAT-formatted
+As of 0026, `bands.ini` is a versioned CSV file in `/Settings/` on a FAT-formatted
 microSD. The first line must be `# Breeze bands v1`. The exact 22 default
 entries are in [bands.ini](bands.ini) (14 quick-list entries). The firmware
 creates this file from its built-in table if missing, at boot or Reload bands.

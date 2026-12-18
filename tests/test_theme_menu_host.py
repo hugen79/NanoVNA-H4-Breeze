@@ -29,7 +29,7 @@ static union {uint64_t align;unsigned char bytes[4096];} scratch;
 #define fs_volume ((FATFS *)(spi_buffer+sizeof(spi_buffer)-sizeof(FATFS)))
 #define fs_file ((FIL *)((unsigned char *)fs_volume-sizeof(FIL)))
 static struct {bool exists;unsigned len;char data[70000];} files[3];
-static const char *paths[]={"themes.ini","themes.tmp","themes.bak"};
+static const char *paths[]={"/Settings/themes.ini","/Settings/themes.tmp","/Settings/themes.bak"};
 static bool mounted,available=true,usb,fail_write,fail_read,fail_close;
 static unsigned writes,renames,fail_rename_mask,errors,redraws,read_cap=128;
 static bool breeze_usb_storage_active(void){return usb;}
@@ -63,9 +63,9 @@ geometry=ui[ui.index('#define SUB_X 7'):ui.index('static const char *sub_title(v
 geometry_head=r'''
 #define LCD_WIDTH 480
 static const menuitem_t menu_band_range[1],menu_reset_settings[1],menu_reset_cal[1],menu_reset_profiles[1],menu_reset_factory[1],menu_swr[1],menu_response[1],menu_config[1];
-static const menuitem_t menu_mode_cable_actions[1],menu_mode_cable[1],menu_cable_range[1],menu_mode_loss_actions[1],menu_loss_length[1];
+static const menuitem_t menu_mode_cable_actions[1],menu_mode_tdr_actions[1],menu_mode_cable[1],menu_mode_loss_actions[1],menu_loss_length[1];
 static const menuitem_t *menu_stack[1]={menu_theme};
-static const menuitem_t menu_grid_sweep[1],menu_sweep_points[2],menu_bandwidth[1],menu_power[1],menu_cal[1],menu_load_calibration[1];
+static const menuitem_t menu_grid_sweep[1],menu_cal[1],menu_load_calibration[1];
 static unsigned menu_current_level;
 '''
 main=r'''
@@ -77,7 +77,7 @@ static void select_night(void){menu_theme_open_cb(0);assert(level==1&&theme_edit
 int main(void){
  // Geometry is extracted from ui.c, not a separately drawn mock.
  for(int i=0;i<9;++i){sub_rect_t r=sub_rect(i,9);assert(r.x>=0&&r.y>=36&&r.x+r.w<=480&&r.y+r.h<=320);assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,9)==i);for(int j=0;j<i;++j){sub_rect_t a=sub_rect(j,9);assert(r.x>=a.x+a.w||a.x>=r.x+r.w||r.y>=a.y+a.h||a.y>=r.y+r.h);}}
- assert(sub_rect(7,9).x<sub_rect(8,9).x&&sub_rect(7,9).y==sub_rect(8,9).y&&sub_rect(6,9).w==466);
+ assert(sub_rect(7,9).x<sub_rect(8,9).x&&sub_rect(7,9).y==sub_rect(8,9).y&&sub_rect(6,9).w==467);
  menu_stack[0]=menu_config;assert(sub_hit_test(100,280,12)==11&&sub_hit_test(240,280,12)==9&&sub_hit_test(400,280,12)==10);menu_stack[0]=menu_theme;
  reset(original);assert(!strcmp(theme_active_name,"Breeze"));
  select_night();assert(theme_tile_state(&menu_theme[1])==2&&theme_tile_state(&menu_theme[0])==1&&!writes&&file_equals(0,original));

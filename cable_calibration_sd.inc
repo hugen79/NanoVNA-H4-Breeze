@@ -1,5 +1,5 @@
-/* Independent dual-range calibration. No ordinary properties/calibration
- * buffer, C0/C1, profile or calibration source is ever overwritten. The only
+/* Independent three-range calibration. No ordinary properties/calibration
+ * buffer, C0, profile or calibration source is ever overwritten. The only
  * large scratch is measured[][], already owned by the cable UI. Close and
  * unmount before any LCD drawing or RF sweep (shared SPI workspace). */
 #include "breeze_solt_terms.h"
@@ -11,8 +11,6 @@ static H4_UI_CCM_ZERO struct {
   uint8_t power,mask;
   bool active;
 } cable_cal_session;
-static freq_t cable_cal_start(unsigned b){return b?BR_CABLE_SD_HIGH_START:BR_CABLE_SD_START;}
-static freq_t cable_cal_stop(unsigned b){return b?BR_CABLE_SD_STOP:BR_CABLE_SD_LOW_STOP;}
 static bool cable_cal_mount(void) {
   if(breeze_usb_storage_active())return false;
   lcd_bulk_finish();
@@ -25,7 +23,7 @@ static bool cable_cal_discard(void) {
   if(!cable_cal_mount())return false;
   bool ok=cable_cal_recover();
   if(ok) {
-    for(unsigned b=0;b<2;++b)if(!cable_file_remove(cable_tmp_names[b]))ok=false;
+    for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b)if(!cable_file_remove(cable_tmp_names[b]))ok=false;
     if(!cable_file_remove(CAB_TXN_NEW))ok=false;
   }
   cable_cal_unmount();breeze_measure_sd_finish();return ok;
@@ -60,14 +58,15 @@ static bool cable_cal_create(unsigned b) {
 static bool cable_cal_begin(void) {
   cable_cal_session.active=false;cable_cal_session.mask=0;
   if(!cable_cal_mount())return false;
-  bool recovered=cable_cal_recover(),ok=recovered;
+  FRESULT dir=f_mkdir("/CalibrationAdv");
+  bool recovered=(dir==FR_OK || dir==FR_EXIST) && cable_cal_recover(),ok=recovered;
   if(ok) {
-    for(unsigned b=0;b<2;++b)if(!cable_file_remove(cable_tmp_names[b]))ok=false;
+    for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b)if(!cable_file_remove(cable_tmp_names[b]))ok=false;
     if(!cable_file_remove(CAB_TXN_NEW))ok=false;
   }
   cable_cal_session.power=current_props._power;cable_cal_session.bandwidth=config._bandwidth;
-  if(ok)ok=cable_cal_create(0) && cable_cal_create(1);
-  if(!ok && recovered)for(unsigned b=0;b<2;++b)(void)cable_file_remove(cable_tmp_names[b]);
+  for(unsigned b=0;ok && b<BR_CABLE_SD_BANDS;++b)ok=cable_cal_create(b);
+  if(!ok && recovered)for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b)(void)cable_file_remove(cable_tmp_names[b]);
   cable_cal_unmount();breeze_measure_sd_finish();
   cable_cal_session.active=ok;return ok;
 }
@@ -84,7 +83,7 @@ static bool cable_cal_collect(unsigned term) {
   if(term>=CAL_TYPE_COUNT || !cable_cal_unchanged())return false;
   cable_cal_session.mask&=~(1u<<term);
   unsigned channel=term==CAL_THRU || term==CAL_ISOLN;
-  for(unsigned b=0;b<2;++b) {
+  for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b) {
     if(!breeze_measure_sd_standard(cable_cal_start(b),cable_cal_stop(b),channel) ||
        !cable_cal_values(&measured[channel][0][0],SWEEP_POINTS_MAX*2u) || !cable_cal_mount()){
       breeze_measure_sd_finish();return false;
@@ -132,9 +131,10 @@ static bool cable_cal_finalize(unsigned b) {
   if(f_close(fs_file)!=FR_OK)ok=false;
   return ok;
 }
-static bool cable_cal_verify_pair(const char *const names[2]) {
+static bool cable_cal_verify_set(const char *const names[BR_CABLE_SD_BANDS]) {
   cable_sd_reader_t r={.transactional=true};
-  bool ok=cable_sd_open_named(&r,0,names[0]) && cable_sd_open_named(&r,1,names[1]);
+  bool ok=true;
+  for(unsigned b=0;ok && b<BR_CABLE_SD_BANDS;++b)ok=cable_sd_open_named(&r,b,names[b]);
   if(!cable_sd_close(&r))ok=false;
   return ok;
 }
@@ -142,10 +142,12 @@ static bool cable_cal_done(void) {
   if(!cable_cal_unchanged() || cable_cal_session.mask!=CAB_CAL_ALL || !cable_cal_mount())return false;
   // Finalization overwrites raw data in TMP; a failed Done ends the session.
   cable_cal_session.active=false;cable_cal_session.mask=0;
-  bool ok=cable_cal_finalize(0) && cable_cal_finalize(1) && cable_cal_verify_pair(cable_tmp_names);
-  if(ok)ok=cable_cal_begin_commit() && cable_cal_verify_pair(cable_sd_names) && cable_cal_commit_verified();
+  bool ok=true;
+  for(unsigned b=0;ok && b<BR_CABLE_SD_BANDS;++b)ok=cable_cal_finalize(b);
+  if(ok)ok=cable_cal_verify_set(cable_tmp_names);
+  if(ok)ok=cable_cal_begin_commit() && cable_cal_verify_set(cable_sd_names) && cable_cal_commit_verified();
   if(!ok && cable_cal_recover()){
-    for(unsigned b=0;b<2;++b)(void)cable_file_remove(cable_tmp_names[b]);
+    for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b)(void)cable_file_remove(cable_tmp_names[b]);
     (void)cable_file_remove(CAB_TXN_NEW);
   }
   cable_cal_unmount();breeze_measure_sd_finish();return ok;

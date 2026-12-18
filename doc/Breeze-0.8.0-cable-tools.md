@@ -117,7 +117,7 @@ shell control. Hardware and ARM size checks remain required.
 ## 0055 — Cable Loss
 
 Cable Loss uses the unused Bode profile ID 2. Existing 1720-byte version-2
-profile records, 218 KiB firmware partition and two calibration slots remain
+profile records, 234 KiB firmware partition and one calibration slot remain
 unchanged. The active mode has independent sweep, method (S11/S21), length
 mode (Not set/Manual/Auto), manual length and VF including tenths of a percent.
 There is no migration or change to the original Profi measurement algorithms.
@@ -163,7 +163,7 @@ verified. TDR and Components remain future work.
 
 ## 0055b — Experimental two-file adaptive S11
 
-Prepare both files in the SD root using the NEW firmware's existing full
+Prepare both files in `/CalibrationAdv/` using the NEW firmware's existing full
 OPEN/SHORT/LOAD/ISOLN/THRU calibration and Save to SD Card:
 
 | File | Calibration range | Points |
@@ -174,7 +174,7 @@ OPEN/SHORT/LOAD/ISOLN/THRU calibration and Save to SD Card:
 Use the same generator Power as the Cable mode, a 50-ohm LOAD and the same
 reference plane for both. The Save name keypad appends `.cal`; if Auto Name
 is enabled, rename the generated files on the PC. Reset calibration before
-collecting each new set. No C0/C1 save or recall is necessary for the adaptive
+collecting each new set. No C0 save or recall is necessary for the adaptive
 Cable Analysis experiment. Old SD files may have stale checksums: recreate
 these two with 0055b. All ordinary `.cal` saves on H4 now refresh the original
 rotate/add checksum; the legacy file layout and normal load path are unchanged.
@@ -214,7 +214,7 @@ Interpolation across a generator harmonic transition is rejected, not
 extrapolated. An input event aborts acquisition at the next check; a long SD
 operation may delay cancellation until it returns.
 
-The two files stay on SD, never copied to C0/C1. On the sweep/UI thread the
+The two files stay on SD, never copied to C0. On the sweep/UI thread the
 existing `measured` array (6416 B) temporarily caches up to 256 points of the
 three S11 error terms (6144 B). No second calibration array or new static
 sample buffer. File data are checked in chunks, then coefficient blocks are

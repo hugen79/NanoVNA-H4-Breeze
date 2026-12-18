@@ -1,9 +1,9 @@
 /* CPU-only Theme settings. SD is accessed only in the sweep/UI thread.
  * A preview is never written until Apply; all exit paths restore it on Back.
  * FatFs and LCD scratch are mutually exclusive. No LCD calls while mounted. */
-#define THEME_FILE "themes.ini"
-#define THEME_TMP  "themes.tmp"
-#define THEME_BAK  "themes.bak"
+#define THEME_FILE "/Settings/themes.ini"
+#define THEME_TMP  "/Settings/themes.tmp"
+#define THEME_BAK  "/Settings/themes.bak"
 static H4_UI_CCM_ZERO breeze_theme_page_t theme_page;
 static H4_UI_CCM_ZERO breeze_theme_t theme_saved, theme_candidate;
 static H4_UI_CCM_ZERO char theme_preview_name[BREEZE_THEME_NAME];

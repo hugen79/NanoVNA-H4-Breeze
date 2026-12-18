@@ -124,8 +124,8 @@ static void tune_menu(bool bands) {
 
 static void tune_touch(int x,int y) {
   touch_wait_release();
-  if (y<289 || y>=315 || x<7 || x>=473 || (x-7)%117>=114) return;
-  switch ((x-7)/117) {
+  if (y<289 || y>=315 || x<7 || x>=474 || (x-7)%118>=113) return;
+  switch ((x-7)/118) {
     case 0: tune_menu(false); break;
     case 1: tune_menu(true); break;
     case 2: tune_zoom(); break;
@@ -268,15 +268,15 @@ static void at_digits(const char *s,pixel_t color) {
 }
 
 static void tune_background(void) {
-  static const char *const keys[]={"Back","Bands","Zoom","Save"};
+  static const char *const keys[]={S_LARROW " Back","Bands","Zoom","Save"};
   grid_fill(0,0,480,320,AT_BG);
   breeze_header_begin("Antenna Tune",31);
   for (int i=0;i<4;i++) {
     grid_fill(188,59+25*i,285,1,GRID_BORDER);
-    int x=7+117*i;
+    int x=7+118*i;
     pixel_t bg=i?GRID_TILE:GRID_EXIT;
-    grid_fill(x,289,114,26,AT_RULE);
-    grid_fill(x+1,290,112,24,bg);
+    grid_fill(x,289,113,26,AT_RULE);
+    grid_fill(x+1,290,111,24,bg);
     char zoom_label[12];
     const char *key=keys[i];
     if (i==2) {plot_printf(zoom_label,sizeof(zoom_label),"Zoom x%u",at.zoom);key=zoom_label;}
@@ -666,15 +666,15 @@ static void multi_draw(void) {
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
 static void multi_background(void) {
-  static const char *const keys[]={"Back","Up","Down","Open"};
+  static const char *const keys[]={S_LARROW " Back","Up","Down","Open"};
   menu_invalidate_display();
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,AT_BG);
   breeze_header_begin("Multi Band SWR",31);
   for (int i=0;i<4;++i) {
-    int x=7+117*i;
+    int x=7+118*i;
     pixel_t bg=i?GRID_TILE:GRID_EXIT;
-    grid_fill(x,289,114,26,AT_RULE);
-    grid_fill(x+1,290,112,24,bg);
+    grid_fill(x,289,113,26,AT_RULE);
+    grid_fill(x+1,290,111,24,bg);
     grid_text(x+57,302,keys[i],band_tile_font(keys[i],110,22),110,GRID_TEXT,bg);
   }
   mb.full=true;
@@ -762,8 +762,8 @@ static void multi_touch(int x,int y) {
     }
     return;
   }
-  if (y<289 || y>=315 || x<7 || x>=473 || (x-7)%117>=114) return;
-  switch ((x-7)/117) {
+  if (y<289 || y>=315 || x<7 || x>=474 || (x-7)%118>=113) return;
+  switch ((x-7)/118) {
     case 0: multi_back();break;
     case 1: multi_step(-1);break;
     case 2: multi_step(1);break;
@@ -834,6 +834,9 @@ bool ui_tune_frame(bool completed) {
 #endif
 #ifdef BREEZE_CABLE_UI
   if (ui_mode==UI_CABLE) return cable_frame(completed);
+#endif
+#ifdef BREEZE_TDR_UI
+  if (ui_mode==UI_TDR) return tdr_frame(completed);
 #endif
   if (ui_mode==UI_MULTI) return multi_frame(completed);
   if (ui_mode!=UI_TUNE) return false;

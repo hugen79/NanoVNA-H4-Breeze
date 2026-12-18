@@ -29,13 +29,13 @@ band = [part(ui, 'static H4_UI_CCM_ZERO h4_band_t band_sd', '// Use the original
         part(ui, 'static unsigned response_graph(void)', '// Keep Cable Analysis setup'),
         part(ui, 'static UI_FUNCTION_ADV_CALLBACK(cable_selector_acb)', 'static UI_FUNCTION_CALLBACK(cable_back_cb)'),
         part(ui, 'static UI_FUNCTION_ADV_CALLBACK(cable_measure_acb)', '// Cable Loss shares the existing keypads'),
-        part(ui, '// Cable Loss shares the existing keypads', 'static const menuitem_t menu_mode_tdr_actions[]='),
+        part(ui, '// Cable Loss shares the existing keypads', '// TDR display range and window are independent'),
         part(ui, 'static int get_lines_count(', 'static void ensure_selection'),
         part(ui, '#define SUB_X 7', 'static const char *sub_title'),
         part(ui, '// One font policy for all Breeze menu buttons:', 'static void sub_draw')]
 Path(sys.argv[1]).with_name('band_shared.inc').write_text('\n'.join(band))
 
-Path(sys.argv[1]).with_name('header_shared.inc').write_text(part(ui, '// Shared H4 status header:', '// End shared H4 status header.'))
+Path(sys.argv[1]).with_name('header_shared.inc').write_text(part(ui, 'static bool breeze_header_cal_visible(void) {', '// Shared service screens') + part(ui, '// Shared H4 status header:', '// End shared H4 status header.'))
 
 # Compile the actual launcher/native transitions with a small UI hardware stub.
 navigation = [part(ui, 'static const menuitem_t menu_calop[] = {', '\nconst menuitem_t menu_save[]'),
@@ -60,3 +60,6 @@ cache = [part(plot, '// Trace data cache, for faster redraw cells', '\n#if 1'),
          part(plot, 'void redraw_marker(int8_t marker)', 'static void draw_frequencies(void)'),
          part(plot, 'void draw_all(void) {', '\n//*******')]
 Path(sys.argv[1]).with_name('cache_shared.inc').write_text('\n'.join(cache))
+
+# Use the actual launcher renderer for the icon and redraw test.
+Path(sys.argv[1]).with_name('launcher_shared.inc').write_text(part(ui, '#include "breeze_icons.h"', 'static int grid_hit_test(int x, int y) {'))
