@@ -227,6 +227,7 @@ static void measurementDataSmooth(uint16_t ch_mask){
 #endif
 
 static THD_WORKING_AREA(waThread1, 1536);
+#ifdef BREEZE_SHOW_STACK
 // 0060c: lowest observed untouched prefix of the sweep stack since boot.
 // Mirror chThdCreateStatic: the aligned thread descriptor lives at the top.
 unsigned breeze_sweep_stack_free(void) {
@@ -242,6 +243,7 @@ unsigned breeze_sweep_stack_free(void) {
 #error "Sweep stack diagnostics require CH_DBG_FILL_THREADS"
 #endif
 }
+#endif
 static THD_FUNCTION(Thread1, arg)
 {
   (void)arg;

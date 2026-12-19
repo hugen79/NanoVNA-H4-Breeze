@@ -4669,7 +4669,10 @@ static unsigned breeze_cal_state(void) {
   return BREEZE_CAL_OK;
 }
 // Independent of the tile cache (all menu tile slots remain available).
-static H4_UI_CCM_ZERO uint8_t breeze_header_cal,stack_y;
+static H4_UI_CCM_ZERO uint8_t breeze_header_cal;
+#ifdef BREEZE_SHOW_STACK
+static H4_UI_CCM_ZERO uint8_t stack_y;
+#endif
 static H4_UI_CCM_ZERO int16_t breeze_header_battery;
 static int breeze_header_update(bool force,bool hide_cal) {
   unsigned state=!hide_cal && breeze_header_cal_visible()?breeze_cal_state():BREEZE_CAL_HIDDEN;
@@ -4687,6 +4690,7 @@ static int breeze_header_update(bool force,bool hide_cal) {
 #endif
   pixel_t saved_bg=background_color;
   bool changed=force || breeze_header_cal!=state;
+#ifdef BREEZE_SHOW_STACK
   static H4_UI_CCM_ZERO uint16_t stack_shown;
   unsigned left=breeze_sweep_stack_free();
   if(!stack_y)stack_y=15;
@@ -4698,6 +4702,9 @@ static int breeze_header_update(bool force,bool hide_cal) {
     grid_text(286,stack_y,label,&aa_font_13,96,GRID_TEXT,BREEZE_HEADER_BG);
     stack_shown=left;
   }
+#else
+  const bool stack_changed=false;
+#endif
   if (changed && state==BREEZE_CAL_HIDDEN) {
     grid_fill(337,4,70,23,BREEZE_HEADER_BG);
     breeze_header_cal=state;
@@ -4739,7 +4746,9 @@ static void breeze_header_status(bool force) {
   (void)breeze_header_update(force,false);
 }
 static void breeze_header_title(const char *title,int cy,int max_width) {
+#ifdef BREEZE_SHOW_STACK
   stack_y=cy;
+#endif
   if(max_width>224)max_width=224;
   const aa_font_t *font=&aa_font_17;
   int w=aa_width(font,title);

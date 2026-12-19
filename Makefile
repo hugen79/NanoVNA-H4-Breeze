@@ -256,6 +256,10 @@ CPPWARN = -Wall -Wextra -Wundef
 # List all user C define here, like -D_DEBUG=1
 ifeq ($(TARGET),F303)
  UDEFS = -DARM_MATH_CM4 -DVERSION=\"$(VERSION)\" -DNANOVNA_F303
+ # Optional header diagnostics. Clean before switching builds.
+ ifeq ($(BREEZE_SHOW_STACK),1)
+  UDEFS += -DBREEZE_SHOW_STACK
+ endif
 else
  UDEFS = -DARM_MATH_CM0 -DVERSION=\"$(VERSION)\" 
 endif

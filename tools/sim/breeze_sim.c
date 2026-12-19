@@ -256,7 +256,9 @@ static bool lc_active;
 static void lc_enter(uint16_t data);
 static bool lc_frame(void);
 static unsigned sim_stack_free=1024;
+#ifdef BREEZE_SHOW_STACK
 static unsigned breeze_sweep_stack_free(void){return sim_stack_free;}
+#endif
 #include "header_shared.inc"
 static bool save_ppm(const char *path){
   FILE *fp=fopen(path,"wb"); if(!fp){perror(path);return false;}
@@ -1609,6 +1611,13 @@ static void test_about(void){
   int previous=-2;
   about_live("2026/12/19  12:34:56  (LSI)",breeze_header_update(true,true),&previous);
   assert(breeze_header_cal==BREEZE_CAL_HIDDEN && save_ppm("build/about.ppm"));
+  unsigned ink=0;
+  for(int y=7;y<23;y++)for(int x=238;x<334;x++)ink+=frame[y][x]!=BREEZE_HEADER_BG;
+#ifdef BREEZE_SHOW_STACK
+  assert(ink);
+#else
+  assert(!ink);
+#endif
   bulk_calls=pixels_written=0;
   about_live(NULL,breeze_header_update(false,true),&previous);
   assert(!pixels_written && !bulk_calls);
