@@ -1,374 +1,123 @@
-NanoVNA - Very tiny handheld Vector Network Analyzer
-==========================================================
-DIY的矢量网络分析仪，原项目地址[https://github.com/ttrftech/NanoVNA](https://github.com/ttrftech/NanoVNA),修改了部分电路，增加了电池管理电路，重新设计了PCB。改进了的频率算法，可以利用si5351的奇次谐波扩展支持到900MHz的测量频率，设计了金属屏蔽片，可以减少外部干扰提高测量精度，si5351直接输出的50K-300MHz频段提供优于70dB的动态。最新版本的rev3.5版本硬件可以扩展到1.5GHz以上，更多信息请参考[NanoVNA.com](https://nanovna.com/)。
+# Breeze for NanoVNA-H4
 
-We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  modified some circuits, added battery management circuits, and redesigned the PCB. The improved frequency algorithm can use the odd harmonic extension of si5351 to support the measurement frequency up to 900MHz. The metal shield is designed to reduce the external interference and improve the measurement accuracy. The 50k-300MHz frequency range of the si5351 direct output provides better than 70dB dynamic. The latest version of rev3.5 hardware can be extended to above 1.5GHz. For more information, please refer to [NanoVNA.com](https://nanovna.com/) .
+**Firmware 0.9.0-0066** · NanoVNA-H4 only · STM32F303 · 480 × 320 display
 
+Breeze puts six measurement modes on the home screen. Choose a task with the touchscreen or joystick, set the frequency range and open the plot. The **Profi** button opens the classic NanoVNA interface.
 
+[Interactive demo](doc/breeze/demo.html) · [Installation](#installation) · [Build from source](#build-from-source) · [Report an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues)
 
-![](doc/NanoVNA-H-2.jpg)
+| Measurements | Antenna Tune |
+| :---: | :---: |
+| ![Home screen with six measurement modes and shortcuts to Settings, Files and Profi](doc/breeze/measurements.png) | ![SWR at the target frequency and the minimum on the same sweep](doc/breeze/tune.png) |
 
+**Try it without an analyzer.** Open [demo.html](doc/breeze/demo.html) on GitHub, choose **Download raw file** and open the saved file in your browser. Select **Play demo** for a 60-second tour, or explore the menus and drag the markers on the SWR, Q and impedance plots. The demo works offline and covers selected controls.
 
-## Breeze 0060
+The screenshots below come from the Breeze simulator. The band-pass filter plot uses measured data. The other readings are simulated examples.
 
-LC Meter uses CH0 with independent three-band OSL and optional two-step fixture correction. See doc/Breeze-user-guide-notes-uk.md for the hardware test procedure.
+## Antennas
 
-## Breeze 0059d
+Start with **Multi Band SWR** to compare bands, then open a band in **Antenna SWR** for a closer look. In Antenna Tune, the yellow marker tracks your target frequency and the white marker shows the lowest SWR. The display also reports the 2:1 bandwidth.
 
-Settings, Files and Profi use theme-aware 28×28 icons. Only the launcher omits submenu arrows. Cable Analysis shares the Cable TDR grid, with Calibration at middle right and Measure cable at bottom right.
+Use **Antenna analysis** to see how resistance and reactance change with frequency or to inspect the match on a Smith chart.
 
-Frequency Response offers S21 LogMag alone after S21 LogMag + S21 Phase. The profile stores this selection with trace 2 disabled. The left axis controls scaling. Expert settings includes the former More controls. USB commands and /Settings/config.ini remain available after removal of the .cmd browser.
+| Multi Band SWR | Smith chart |
+| :---: | :---: |
+| ![Band list with minimum SWR and frequency for each band](doc/breeze/multi.png) | ![Smith chart with resistance and reactance at the marker](doc/breeze/smith.png) |
 
-## Settings (0059c)
+## Frequency response and filters
 
-Save config is first. Screen groups touch calibration, touch test, brightness and Flip display. Firmware contains Dump Firmware and Reset and enter DFU.
+Plot S21 magnitude alone or alongside S11 magnitude, SWR or S21 phase. Use a memory trace to compare sweeps. Filter analysis supports band-pass, low-pass, high-pass and band-stop responses.
 
-## Breeze menus (0059b)
+### Measured band-pass filter
 
-Files opens the Profi screenshot browser. Show bands displays ON or OFF. In measurement setup, Calibration sits beside Sweep Points and Plot sits beside Back.
+![Measured S21 and input SWR from 2 to 5 MHz with automatic lower and upper cutoff markers](doc/breeze/filter.png)
 
-## microSD (0059a)
+The yellow trace shows transmission and the cyan trace shows input SWR. The white **L** and **H** markers identify the two points 3 dB below peak transmission.
 
-Move ordinary .cal files to `/Calibration/`, cable calibration sets to `/CalibrationAdv/` and bands.ini, cables.ini, themes.ini, config.ini and profiles.bin to `/Settings/`. The firmware creates missing directories on startup and leaves old root files untouched. Screenshots, S1P, S2P and firmware dumps stay in the root.
+| Measurement | Result |
+| --- | ---: |
+| Sweep | 2–5 MHz, 201 points |
+| Peak S21 | −2.81 dB at 3.545 MHz |
+| Lower cutoff | 2.657 MHz |
+| Upper cutoff | 4.242 MHz |
+| 3 dB bandwidth | 1.585 MHz |
 
-## Breeze 0.8.0 development — Measurements (0058k)
+## Cable tools
 
-Six 56×40 icons use the active theme. Each icon is decoded in two 20-row
-strips using the existing SPI buffer. Original artwork is in tools/Breeze-icons.svg.
+- **Cable Analysis** measures length from a known velocity factor or estimates velocity factor from a known length. The details screen shows delay, electrical length and estimated characteristic impedance.
+- **Cable TDR** plots reflections along the cable. Set the velocity factor for your cable before reading the distance to a reflection.
+- **Cable Loss** measures attenuation using S11 reflection or S21 transmission.
 
-## Breeze 0.8.0 development — calibration (0058h)
+| Cable details | Time-domain reflectometry |
+| :---: | :---: |
+| ![Cable length, velocity factor, impedance and delay](doc/breeze/cable-details.png) | ![Impulse response with a marker on the reflected peak](doc/breeze/tdr.png) |
 
-Cable Analysis and Cable TDR show CAL OK for a valid cable pair. After SOLT,
-saving to C0 or microSD returns to Calibration. Cancel or failure keeps Save open.
+## LC Meter
 
-## Breeze 0.8.0 development — Cable TDR (0058f)
+Connect the fixture to **CH0**. Run the dedicated open, short and load calibration, then use the open and short fixture corrections to account for the contacts. Keep the connections short and repeat the correction when the fixture changes.
 
-- Measurements > Cable tools > Cable TDR: signed S11 low-pass impulse,
-  automatic harmonic grid, 201 bins + two DC probes, FFT512 and three Kaiser windows.
-- Continuous acquisition with distance/round-trip-delay marker, display-only
-  Zoom x1/x2/x4, Memory Trace and BMP Save. x2/x4 use local windowed sinc (Lanczos-4) with FFT sample
-  dots for live and memory; M2 marks the strongest absolute reflection. All graph work uses the existing
-  8020-byte shared plot workspace; no framebuffer or additional calibration slots.
-- Independent LOW/HIGH/UHF cable calibration. Missing/invalid UHF limits bandwidth
-  to 250 MHz where needed; an asterisk after the actual stop frequency indicates
-  reduced bandwidth. Missing required calibration prevents fresh results; a
-  previous result is marked stale until a successful new sweep.
-- Host validation uses simulated RF. Physical TDR accuracy, LCD timing and
-  target Flash/stack usage remain to be verified on H4. See the
-  [user guide notes](doc/Breeze-user-guide-notes-uk.md).
+Breeze selects a measurement frequency between **50 kHz and 100 MHz**. Once it identifies a component, it can extend the search for the first self-resonant frequency (SRF) up to **900 MHz**. That extension applies only to the resonance search. A missing SRF means the search did not identify a usable resonance.
 
-## Breeze 0.8.0 development — global Sweep and calibration (0056–0057a)
+| Inductance | Capacitance |
+| :---: | :---: |
+| ![4.70 microhenry inductor with the measurement frequency and SRF](doc/breeze/coil.png) | ![10 nanofarad capacitor with the measurement frequency and SRF](doc/breeze/cap.png) |
+| **Inductor quality factor Q** | **Capacitor impedance magnitude ∣Z∣** |
+| ![Quality factor versus frequency with manual and peak markers](doc/breeze/plot-q.png) | ![Impedance magnitude versus frequency with a minimum near series resonance](doc/breeze/plot-z.png) |
 
-- Settings > Sweep: global calibration point count, bandwidth, output
-  power and Enhanced Response (default OFF); measurement profiles retain their own point count. Save Config
-  persists global settings. Native Profi settings remain independent.
-- The five graphical measurement setups have a direct Sweep Points tile
-  (51/101/201/301/401), left of Calibration, for the current profile only. Cable
-  Analysis has a separate menu without Frequency range; its adaptive search
-  requires both valid SD calibrations. The old fixed-grid fallback is removed
-  in 0057a. Cable Loss checks both the ordinary calibration and the cable pair;
-  CAL CA takes precedence if the pair is not valid. See the [user guide notes](doc/Breeze-user-guide-notes-uk.md).
-- Manual Reload bands removed; bands load at startup.
-  The Calibration status tile opens Load calibration:
-  C0 appears first on page one only, with up to five SD files. Subsequent
-  pages hold six SD files each. File tiles show the filename
-  and calibration start/stop frequencies. The current calibration tile shows
-  C0, the active SD filename, or RAM. Back / Prev / Next. The separate
-  Apply and Recall buttons are removed in Breeze; Profi stays unchanged. See [profile storage](doc/Breeze-mode-storage.md).
+Use **Auto** to focus on the peak or dip, or **Full** to inspect the entire 50 kHz–100 MHz span. **Redraw** repeats the measurement while retaining the manual marker where the trace is valid.
 
-## Breeze 0.8.0 development — Flash layout (0058i)
+## Calibration and display
 
-- One internal calibration slot C0, 401 points unchanged. Firmware limit
-  234 KiB (239616 bytes), up 16 KiB. A/B profile pages moved; CONFIG unchanged.
-- Recalibrate and re-enter profile settings after update. Old internal
-  calibrations and profile sets referencing C1 are rejected, without migration.
-  SD calibration files and other user files are unchanged. See [Flash layout](doc/H4-flash-layout.md).
+| Guided calibration | Cable calibration example |
+| --- | :---: |
+| In the default Breeze theme, green marks completed steps and yellow marks the next standard. In this example, Open and Short are complete. Connect the load next. Check calibration status after changing the frequency range or test setup. | ![Cable calibration with Open and Short complete and Load highlighted](doc/breeze/cable-calibration-mid.png) |
 
-## Breeze 0.7.0 (NanoVNA-H4 only)
+Open **Settings → Theme** to switch palettes. The demo includes Breeze, Night, Day, Phosphor and Amber. Use **Files** on the instrument to review screenshots.
 
-- Antenna Analysis with four views: R + X, SWR + X, impedance magnitude +
-  impedance phase, and fullscreen S11 Smith Chart. The three rectangular
-  views reuse the Frequency Response renderer and independent axis policies.
-- Optional automatic RES / MIN analysis on the rectangular plots, independent
-  of M1 and Memory Trace. Cycle OFF, Resonance, Min SWR and RES + MIN directly
-  in setup or on the plot; this replaces Zoom only in Antenna Analysis.
-- Tap M1 information to open detailed impedance, SWR, return loss and series
-  equivalent L/C at the measurement reference plane.
-- Fullscreen Smith: 139 px radius, fixed dashed SWR=2 circle using existing
-  theme colors, cached information labels, complex S11 Memory Trace, and
-  temporary Back / Save / Memory controls (5 s). Save captures the chart
-  without controls. Analysis remains visible but disabled in Smith setup.
-- Independent Antenna Analysis profile, shared Bands / range and Calibration /
-  Sweep settings, existing 1720-byte profile format and 8020-byte plot union.
-  Cable Tools and Components remain disabled; Profi is preserved.
-- [0.7.0 release audit and validation status](doc/Breeze-0.7.0-audit.md).
+### microSD layout
 
-Build for H4 with `make TARGET=F303 -j$(nproc)`. Breeze About shows 0.7.0;
-console `version` remains 1.2.50 for client compatibility. Final reported target
-checkpoint (0051a): H4.bin 188476 B, remaining firmware Flash 18372 B, Heap
-reservation 1556 B, CCM 6428 B used. See the audit for stack validation limits.
+| Location | Contents |
+| --- | --- |
+| `/Calibration/` | General calibration files |
+| `/CalibrationAdv/` | Dedicated cable and LC calibration data |
+| `/Settings/` | Band definitions, cable presets, themes and measurement profiles |
+| Card root | Screenshots and firmware dumps |
 
-## Breeze 0.6.0 (historical)
+Back up an existing card before updating. Keep a copy of custom settings and plan to recalibrate if the stored calibration format changes.
 
-- Dedicated Frequency Response screen: S21 LogMag + S11 SWR (default),
-  S21 LogMag + S11 LogMag, or S21 LogMag + S21 Phase.
-- Independent left/right scale policies: Default, Auto Max, Auto Min and
-  Auto Min Max; shared across the three graph combinations and persisted
-  through the existing Breeze profile storage.
-- Independent manual M1, temporary 1x/2x/4x Zoom and BMP screenshots.
-- Optional BPF, LPF, HPF and BSF analysis at peak S21 minus 3 dB;
-  interpolated cutoff frequencies and bandwidth, without F0 or Q.
-- One temporary Memory Trace for comparison, with no markers or analysis
-  of the stored curve; no SD or Flash writes for Memory Trace.
-- Theme selection, preview, Apply/Back and Reload SD in Settings. Copy
-  [themes.ini](doc/themes.ini) to `/Settings/`; the active theme is stored
-  in the same file. One built-in Breeze palette is available without SD.
-- Select bands uses green/gray tiles, original preset names and Atkinson 22
-  with fallback for long names. Profi retains its native UI and palette.
-- No new static SRAM/CCM for Frequency Response; the 8,020-byte shared
-  plot workspace is reused. Three future measurement groups stay disabled.
-- [Release audit and hardware validation](doc/Breeze-0.6.0-audit.md).
+## Installation
 
-Build for H4 with `make TARGET=F303 -j$(nproc)`. The Breeze About header
-shows 0.6.0; the native NanoVNA console `version` remains 1.2.50 for client
-compatibility. Hardware tests are not a complete RF validation.
+**Check the model first.** This build targets the NanoVNA-H4 with an STM32F303. Do not flash it to a NanoVNA-H or another variant.
 
-## Breeze 0.5.2 (historical)
+1. Back up the current firmware and microSD card. If Breeze is already installed, **Settings → Firmware → Dump Firmware** saves a firmware image to the card.
+2. Obtain an H4 firmware binary or build it using the instructions below. The commands assume the file is named `build/H4.bin`.
+3. Connect the analyzer via a USB data cable. In Breeze, choose **Settings → Firmware → Reset and enter DFU**. For a first installation, follow the DFU procedure for your current firmware.
+4. Run `dfu-util -l`. Verify that the intended device appears as `0483:df11` with internal flash at `0x08000000` on alternate setting 0. Disconnect any other DFU devices before writing.
+5. Flash the image and wait for the transfer to finish before disconnecting USB.
 
-- Measurements launcher, global Settings and original NanoVNA Profi mode.
-- Independent Antenna SWR and Multi Band SWR profiles on microSD, with internal Flash A/B fallback; Profi
-  starts from native Flash/RTC state. Shared C0-C2 calibration slots and
-  401-point limit. Unfinished modes disabled.
-- 202 KiB firmware partition; 4 KiB for A/B Flash profile storage.
-  Recalibrate C0-C2; previous internal calibration layouts are not migrated.
-- Reuse the 8,020-byte native coordinate cache for specialized Breeze displays.
-- [Hybrid profile storage](doc/Breeze-mode-storage.md): automatic changed-only Apply/Plot saves;
-  save new calibrations to a slot before switching modes. No old profile migration.
-- [Versioned band table](tests/fixtures/bands-v1.ini): 22 defaults, 14 quick entries.
-  Missing or incompatible bands.ini is recreated; valid custom tables are retained.
-
-## Breeze 0.5.0 (NanoVNA-H4)
-
-- Antenna Tune: large Atkinson SWR readout, manual M1 and automatic minimum M2,
-  automatic amateur-band overlays, bandwidth and antenna-length guidance.
-- Temporary Zoom (1x/2x/4x/8x), incremental graph updates and SWR scale/limit
-  saved with measurement profiles on microSD.
-- Shared calibration and battery header; the standard NanoVNA graph is unchanged.
-- USB Mass Storage dialog omits calibration and battery indicators.
-- Independent [host simulator](tools/sim/README.md) for UI and Touchstone testing.
-
-See [CHANGELOG](CHANGELOG.md), [profile storage](doc/Breeze-mode-storage.md)
-and [UI style](doc/Breeze-ui-style.md).
-
-## Breeze 0.4.2 (NanoVNA-H4)
-
-Breeze adds task-oriented measurement menus, band selection and profiles on
-microSD, four internal calibration slots, and USB CDC / Mass Storage switching.
-The H4 firmware partition is 190 KiB. USB Mass Storage supports read/write with
-exclusive SD ownership and automatic return to CDC after a confirmed eject or
-1000 ms of continuous USB Suspend, subject to successful SD synchronization.
-Always use safe removal in the host OS: Suspend alone cannot prove its filesystem
-cache is flushed. See [USB mode and limitations](doc/Breeze-usb-mode.md),
-[measurement modes](doc/H4-measurement-modes.md) and
-[Flash layout](doc/H4-flash-layout.md). The MSC VID/PID is for private testing;
-use an authorized identity before public distribution.
-
-## 编译
-## Build firmware
-Breeze supports NanoVNA-H4 (`TARGET = F303`) only. The original upstream
-F072 target is not a supported Breeze build.
-
-
-
-It is recommended to compile with gcc-arm-none-eabi 8, and exceptions may occur with other versions of the compiler.
-Please sync the CibiOS submodule before compiling.
-
-```
-$ git submodule update --init --recursive
+```sh
+dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D build/H4.bin
 ```
 
+After restart, check **Settings → Version** and calibrate the measurement modes you intend to use.
 
+## Build from source
 
-### MacOSX
+Use GNU Make and the Arm GNU embedded toolchain (`arm-none-eabi-gcc`). The Makefile expects the ChibiOS sources in `ChibiOS/`. In a Linux or WSL shell, run the following from the repository root.
 
-Install cross tools and firmware updating tool.
-
-```
-$ brew tap px4/px4
-$ brew install gcc-arm-none-eabi-80
-$ brew install dfu-util
-
+```sh
+make TARGET=F303 -j"$(nproc)"
+arm-none-eabi-size build/H4.elf
 ```
 
-### Linux
+The flashable image is `build/H4.bin`. The development branch can advance beyond the version shown in the screenshots. Check [breeze_version.h](breeze_version.h) for the version in your checkout.
 
-Download arm cross tools from [here](https://developer.arm.com/tools-and-software/open-source-software/developer-tools/gnu-toolchain/gnu-rm/downloads).
+## Feedback
 
-```
-$ wget https://developer.arm.com/-/media/Files/downloads/gnu-rm/8-2018q4/gcc-arm-none-eabi-8-2018-q4-major-linux.tar.bz2
-$ sudo tar xfj -C /usr/local gcc-arm-none-eabi-8-2018-q4-major-linux.tar.bz2
-$ PATH=/usr/local/gcc-arm-none-eabi-8-2018-q4-major/bin:$PATH
-$ sudo apt install -y dfu-util
-```
+[Open an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues) with your H4 hardware revision, Breeze build, measurement mode, sweep range and calibration status. Include the steps to reproduce the problem, what you expected and what the display showed. A screenshot from the microSD card is especially useful for plot and marker issues.
 
-```
-$ make
-```
+## Credits and license
 
+Breeze builds on [hugen79/NanoVNA-H](https://github.com/hugen79/NanoVNA-H) version 1.2.50 and the original [NanoVNA](https://github.com/ttrftech/NanoVNA) by Tomohiro Takahashi (edy555). Thanks to DiSlord and the NanoVNA contributors.
 
-
-### Windows
-Follow [these instructions](https://gnu-mcu-eclipse.github.io/install/)to install gnu-mcu-eclipse.
-
-Existing Code as Makefile Projiect.
-Project > Properties > C/C++ Build > Setting:
-Confirm that Toolchains is "GNU MCU Eclipse ARM Embedded GCC (arm-none-eabi-gcc)"
-
-Project > Properties > C/C++ Build > Tool Chain Editor:
-```
-Current toolchain: ARM Cross GCC
-Current builder: Gnu Make Builder
-```
-
- Build Project.
-
-
-
-当前版本源码基于**[DiSlord](https://github.com/DiSlord)**的源码修改，如果编译失败，请参考[NanoVNA-D](https://github.com/DiSlord/NanoVNA-D)的说明
-
-The source code of the current version is based on the source code modification of **[DiSlord](https://github.com/DiSlord)**. If the compilation fails, please refer to [NanoVNA-D](https://github.com/DiSlord/NanoVNA- D) Description
-
-https://github.com/DiSlord/NanoVNA-D/issues/1#issuecomment-698945620
-
-
-
-### Debug use  Eclipse + cmsis-dap +openocd
-Debugger Configurations > GBD OpenOCD Debugging, Double click to create a new setting, Select “Debugger“ label, add  config option.
-```
--f NanoVNA_DAP.cfg
-```
-
-
-
-
-
-感谢[edy555](https://github.com/edy555)创建了这个项目，所有软件版权归edy555所有。
- Thanks to [edy555](https://github.com/edy555) for creating this project, all software copyrights are owned by edy555
-[https://github.com/ttrftech/NanoVNA](https://github.com/ttrftech/NanoVNA)；
-感谢[cho45](https://github.com/cho45)对项目做出重大改进。
-Thanks to cho45 for making major improvements to the project. [https://github.com/cho45/NanoVNA](https://github.com/cho45/NanoVNA) 
-
-感谢[DiSlord](https://github.com/DiSlord)对项目的持续改进。
-Thanks to [DiSlord](https://github.com/DiSlord) for continuous improvement of the project https://github.com/DiSlord/NanoVNA-D.
-
-以下为原项目自述
-==========================================================
-The following is the original project readme
-==========================================================
-# About
-
-NanoVNA is very tiny handheld Vector Network Analyzer (VNA). It is standalone with lcd display, portable device with battery. This project aim to provide an RF gadget but useful instrument for enthusiast.
-
-This repository contains source of NanoVNA firmware.
-
-## [](https://github.com/ttrftech/NanoVNA#prepare-arm-cross-tools)Prepare ARM Cross Tools
-
-**UPDATE**: Recent gcc version works to build NanoVNA, no need old version.
-
-### [](https://github.com/ttrftech/NanoVNA#macosx)MacOSX
-
-Install cross tools and firmware updating tool.
-
-```
-$ brew tap px4/px4
-$ brew install gcc-arm-none-eabi-80
-$ brew install dfu-util
-
-```
-
-### [](https://github.com/ttrftech/NanoVNA#linux-ubuntu)Linux (ubuntu)
-
-Download arm cross tools from [here](https://developer.arm.com/tools-and-software/open-source-software/developer-tools/gnu-toolchain/gnu-rm/downloads).
-
-```
-$ wget https://developer.arm.com/-/media/Files/downloads/gnu-rm/8-2018q4/gcc-arm-none-eabi-8-2018-q4-major-linux.tar.bz2
-$ sudo tar xfj -C /usr/local gcc-arm-none-eabi-8-2018-q4-major-linux.tar.bz2
-$ PATH=/usr/local/gcc-arm-none-eabi-8-2018-q4-major/bin:$PATH
-$ sudo apt install -y dfu-util
-
-```
-
-## [](https://github.com/ttrftech/NanoVNA#fetch-source-code)Fetch source code
-
-Fetch source and submodule.
-
-```
-$ git clone https://github.com/ttrftech/NanoVNA.git
-$ cd NanoVNA
-$ git submodule update --init --recursive
-
-```
-
-## [](https://github.com/ttrftech/NanoVNA#build)Build
-
-Just make in the directory.
-
-```
-$ make
-
-```
-
-### [](https://github.com/ttrftech/NanoVNA#build-firmware-using-docker)Build firmware using docker
-
-Using [this docker image](https://cloud.docker.com/u/edy555/repository/docker/edy555/arm-embedded) without installing arm toolchain.
-
-```
-$ cd NanoVNA
-$ docker run -it --rm -v $(PWD):/work edy555/arm-embedded:8.2 make
-
-```
-
-## [](https://github.com/ttrftech/NanoVNA#flash-firmware)Flash firmware
-
-First, make device enter DFU mode by one of following methods.
-
-*   Jumper BOOT0 pin at powering device
-*   Select menu Config->DFU (needs recent firmware)
-
-Then, flash firmware using dfu-util via USB.
-
-```
-$ dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D build/ch.bin
-
-```
-
-Or simply use make.
-
-```
-$ make flash
-
-```
-
-## [](https://github.com/ttrftech/NanoVNA#control-from-pc)Control from PC
-
-See [python directory](https://github.com/ttrftech/NanoVNA/blob/master/python/README.md).
-
-## [](https://github.com/ttrftech/NanoVNA#note)Note
-
-Hardware design material is disclosed to prevent bad quality clone. Please let me know if you would have your own unit.
-
-## [](https://github.com/ttrftech/NanoVNA#reference)Reference
-
-*   [Schematics](https://github.com/ttrftech/NanoVNA/blob/master/doc/nanovna-sch.pdf)
-*   [PCB Photo](https://github.com/ttrftech/NanoVNA/blob/master/doc/nanovna-pcb-photo.jpg)
-*   [Block Diagram](https://github.com/ttrftech/NanoVNA/blob/master/doc/nanovna-blockdiagram.png)
-*   Kit available from [https://ttrf.tk/kit/nanovna](https://ttrf.tk/kit/nanovna)
-
-## [](https://github.com/ttrftech/NanoVNA#credit)Credit
-
-*   [@edy555](https://github.com/edy555)
-
-### [](https://github.com/ttrftech/NanoVNA#contributors)Contributors
-
-*   [@hugen79](https://github.com/hugen79)
-*   [@cho45](https://github.com/cho45)
+The firmware is distributed under the [GNU General Public License, version 3 or later](https://www.gnu.org/licenses/gpl-3.0.html). Bundled third-party components retain their respective licenses and copyright notices.
