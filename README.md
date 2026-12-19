@@ -2,7 +2,9 @@
 
 **Firmware 0.9.0-0066** · NanoVNA-H4 only · STM32F303 · 480 × 320 display
 
-Breeze puts six measurement modes on the home screen. Choose a task with the touchscreen or joystick, set the frequency range and open the plot. The **Profi** button opens the classic NanoVNA interface.
+Breeze puts six measurement modes on the home screen. Choose a task with the touchscreen or joystick, set the frequency range and open the plot.
+
+**Classic NanoVNA mode and PC connectivity are preserved.** Select **Profi** on the home screen to open the original NanoVNA interface. You can also control the analyzer and transfer measurement data over USB, or access the microSD card without removing it.
 
 **[▶ Launch Interactive Demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/)** · [Measurement ranges](#measurement-ranges-and-limitations) · [Installation](#installation) · [Build from source](#build-from-source) · [Report an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues)
 
@@ -76,6 +78,15 @@ Use **Auto** to focus on the peak or dip, or **Full** to inspect the entire 50 k
 | In the default Breeze theme, green marks completed steps and yellow marks the next standard. In this example, Open and Short are complete. Connect the load next. Check calibration status after changing the frequency range or test setup. | ![Cable calibration with Open and Short complete and Load highlighted](doc/breeze/cable-calibration-mid.png) |
 
 Open **Settings → Theme** to switch palettes. The demo includes Breeze, Night, Day, Phosphor and Amber. Use **Files** on the instrument to review screenshots.
+
+## USB connection
+
+Connect the analyzer to a computer with a USB data cable. On the **USB connected** screen, choose one of two modes.
+
+- **Serial / CDC** lets compatible NanoVNA software control the analyzer and read measurement data.
+- **Mass Storage** makes the microSD card available as a USB drive. You can copy screenshots to your computer and update files in `/Settings/` without removing the card.
+
+Mass Storage pauses measurements and serial communication. Eject the drive on your computer before switching modes or unplugging the cable.
 
 ## microSD setup
 
