@@ -53,10 +53,6 @@ The screenshots in this gallery come from the Breeze simulator. The band-pass fi
 | ![S21 and S11 magnitude](doc/breeze/fr1.png) | ![S21 magnitude and phase](doc/breeze/fr2.png) |
 | Compare transmitted and reflected signals. | Track phase shift alongside transmission. |
 
-**Memory trace** — Compare the live S21 sweep with a stored reference.
-
-![Live S21 and stored memory trace](doc/breeze/memplot.png)
-
 ### Filter screens
 
 | Band-pass filter (BPF) | Band-stop filter (BSF) |
