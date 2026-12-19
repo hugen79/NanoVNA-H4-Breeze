@@ -6,18 +6,97 @@ Breeze puts six measurement modes on the home screen. Choose a task with the tou
 
 **Classic NanoVNA mode and PC connectivity are preserved.** Select **Profi** on the home screen to open the original NanoVNA interface. You can also control the analyzer and transfer measurement data over USB, or access the microSD card without removing it.
 
-**[▶ Launch Interactive Demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/)** · [Measurement ranges](#measurement-ranges-and-limitations) · [Installation](#installation) · [Build from source](#build-from-source) · [Report an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues)
+**[▶ Launch Interactive Demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/)** · [Screenshots](#measurement-screens) · [Measurement ranges](#measurement-ranges-and-limitations) · [Installation](#installation) · [Build from source](#build-from-source) · [Report an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues)
 
 > [!IMPORTANT]
 > **A microSD card is strongly recommended.** Keep it inserted to use the full set of advanced features, including dedicated cable and LC calibration, cable presets, custom themes, saved profiles and screenshots. [Set up the card before first use](#microsd-setup).
 
-| Measurements | Antenna Tune |
-| :---: | :---: |
-| ![Home screen with six measurement modes and shortcuts to Settings, Files and Profi](doc/breeze/measurements.png) | ![SWR at the target frequency and the minimum on the same sweep](doc/breeze/tune.png) |
+## Measurement screens
 
 **Try it without an analyzer.** [Open Breeze in your browser](https://ozzysv.github.io/NanoVNA-H4-Breeze/). Select **Play demo** for a 60-second tour, or explore the menus and drag the markers on the SWR, Q and impedance plots. The demo works offline and covers selected controls.
 
-The screenshots below come from the Breeze simulator. The band-pass filter plot uses measured data. The other readings are simulated examples.
+The screenshots in this gallery come from the Breeze simulator. The band-pass filter plot uses measured data. The other readings are simulated examples.
+
+[Antennas](#antenna-screens) · [Frequency response](#response-screens) · [Filters](#filter-screens) · [Cable tools](#cable-screens) · [LC Meter](#component-screens)
+
+| Measurements | Antenna Tune |
+| :---: | :---: |
+| ![Measurements](doc/breeze/measurements.png) | ![Antenna Tune](doc/breeze/tune.png) |
+| Choose one of six measurement modes. | Compare target SWR with the minimum and check the 2:1 bandwidth. |
+
+### Antenna screens
+
+| Multi Band SWR | Antenna details |
+| :---: | :---: |
+| ![Multi Band SWR](doc/breeze/multi.png) | ![Antenna details](doc/breeze/antenna-details.png) |
+| Compare the best match on each band. | Read SWR, return loss and equivalent circuit values at the marker. |
+
+| Resistance and reactance | SWR and reactance |
+| :---: | :---: |
+| ![Resistance and reactance](doc/breeze/rx.png) | ![SWR and reactance](doc/breeze/swr-x.png) |
+| See where reactance crosses zero. | Compare the SWR minimum with the zero crossing. |
+
+| Impedance magnitude and phase | Smith chart |
+| :---: | :---: |
+| ![Impedance magnitude and phase](doc/breeze/z-phase.png) | ![Smith chart](doc/breeze/smith.png) |
+| Read the impedance in ohms and its phase in degrees. | Follow the impedance trace and inspect the load at the marker. |
+
+### Response screens
+
+| S21 magnitude | S21 magnitude and input SWR |
+| :---: | :---: |
+| ![S21 magnitude](doc/breeze/fr3.png) | ![S21 magnitude and input SWR](doc/breeze/fr0.png) |
+| Inspect transmission on a single dB scale. | Compare transmission with the input match. |
+
+| S21 and S11 magnitude | S21 magnitude and phase |
+| :---: | :---: |
+| ![S21 and S11 magnitude](doc/breeze/fr1.png) | ![S21 magnitude and phase](doc/breeze/fr2.png) |
+| Compare transmitted and reflected signals. | Track phase shift alongside transmission. |
+
+**Memory trace** — Compare the live S21 sweep with a stored reference.
+
+![Live S21 and stored memory trace](doc/breeze/memplot.png)
+
+### Filter screens
+
+| Band-pass filter (BPF) | Band-stop filter (BSF) |
+| :---: | :---: |
+| ![Band-pass filter (BPF)](doc/breeze/filter.png) | ![Band-stop filter (BSF)](doc/breeze/bsf.png) |
+| Measured sweep from 2 to 5 MHz. [See the results](#measured-band-pass-filter). | Locate the notch and its two cutoff frequencies. |
+
+| Low-pass filter (LPF) | High-pass filter (HPF) |
+| :---: | :---: |
+| ![Low-pass filter (LPF)](doc/breeze/lpf.png) | ![High-pass filter (HPF)](doc/breeze/hpf.png) |
+| Find the upper cutoff of the passband. | Find the lower cutoff of the passband. |
+
+### Cable screens
+
+| Cable length | Velocity factor |
+| :---: | :---: |
+| ![Cable length](doc/breeze/cable-analysis.png) | ![Velocity factor](doc/breeze/cable-vf.png) |
+| Measure length using a known velocity factor. | Use a known length to estimate propagation speed. |
+
+| Cable details | Cable TDR |
+| :---: | :---: |
+| ![Cable details](doc/breeze/cable-details.png) | ![Cable TDR](doc/breeze/tdr.png) |
+| Review delay, electrical length and estimated impedance. | Locate a reflection by its delay and distance. |
+
+| Cable loss · S11 reflection | Cable loss · S21 transmission |
+| :---: | :---: |
+| ![Cable loss · S11 reflection](doc/breeze/cable-loss-s11.png) | ![Cable loss · S21 transmission](doc/breeze/cable-loss-s21.png) |
+| Estimate attenuation from the reflected signal. | Measure attenuation between the two ports. |
+
+### Component screens
+
+| LC Meter · Inductance | LC Meter · Capacitance |
+| :---: | :---: |
+| ![LC Meter · Inductance](doc/breeze/coil.png) | ![LC Meter · Capacitance](doc/breeze/cap.png) |
+| Read the inductance and self-resonant frequency of a 4.70 µH coil. | Read the capacitance and self-resonant frequency of a 10 nF capacitor. |
+
+| Inductor quality factor Q | Capacitor impedance magnitude ∣Z∣ |
+| :---: | :---: |
+| ![Inductor quality factor Q](doc/breeze/plot-q.png) | ![Capacitor impedance magnitude ∣Z∣](doc/breeze/plot-z.png) |
+| Compare Q at the marker with its peak value. | Find the impedance minimum near series resonance. |
 
 ## Antennas
 
@@ -25,19 +104,13 @@ Start with **Multi Band SWR** to compare bands, then open a band in **Antenna SW
 
 Use **Antenna analysis** to see how resistance and reactance change with frequency or to inspect the match on a Smith chart.
 
-| Multi Band SWR | Smith chart |
-| :---: | :---: |
-| ![Band list with minimum SWR and frequency for each band](doc/breeze/multi.png) | ![Smith chart with resistance and reactance at the marker](doc/breeze/smith.png) |
-
 ## Frequency response and filters
 
 Plot S21 magnitude alone or alongside S11 magnitude, SWR or S21 phase. Use a memory trace to compare sweeps. Filter analysis supports band-pass, low-pass, high-pass and band-stop responses.
 
 ### Measured band-pass filter
 
-![Measured S21 and input SWR from 2 to 5 MHz with automatic lower and upper cutoff markers](doc/breeze/filter.png)
-
-The yellow trace shows transmission and the cyan trace shows input SWR. The white **L** and **H** markers identify the two points 3 dB below peak transmission.
+In the [band-pass plot](#filter-screens), the yellow trace shows transmission and the cyan trace shows input SWR. The white **L** and **H** markers identify the two points 3 dB below peak transmission.
 
 | Measurement | Result |
 | --- | ---: |
@@ -53,21 +126,11 @@ The yellow trace shows transmission and the cyan trace shows input SWR. The whit
 - **Cable TDR** plots reflections along the cable. Set the velocity factor for your cable before reading the distance to a reflection.
 - **Cable Loss** measures attenuation using S11 reflection or S21 transmission.
 
-| Cable details | Time-domain reflectometry |
-| :---: | :---: |
-| ![Cable length, velocity factor, impedance and delay](doc/breeze/cable-details.png) | ![Impulse response with a marker on the reflected peak](doc/breeze/tdr.png) |
-
 ## LC Meter
 
 Connect the fixture to **CH0**. Run the dedicated open, short and load calibration, then use the open and short fixture corrections to account for the contacts. Keep the connections short and repeat the correction when the fixture changes.
 
 Breeze selects a measurement frequency between **50 kHz and 100 MHz**. Once it identifies a component, it can extend the search for the first self-resonant frequency (SRF) up to **900 MHz**. That extension applies only to the resonance search. A missing SRF means the search did not identify a usable resonance.
-
-| Inductance | Capacitance |
-| :---: | :---: |
-| ![4.70 microhenry inductor with the measurement frequency and SRF](doc/breeze/coil.png) | ![10 nanofarad capacitor with the measurement frequency and SRF](doc/breeze/cap.png) |
-| **Inductor quality factor Q** | **Capacitor impedance magnitude ∣Z∣** |
-| ![Quality factor versus frequency with manual and peak markers](doc/breeze/plot-q.png) | ![Impedance magnitude versus frequency with a minimum near series resonance](doc/breeze/plot-z.png) |
 
 Use **Auto** to focus on the peak or dip, or **Full** to inspect the entire 50 kHz–100 MHz span. **Redraw** repeats the measurement while retaining the manual marker where the trace is valid.
 
