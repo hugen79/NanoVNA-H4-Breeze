@@ -1,3 +1,4 @@
+#include "breeze_cal_steps.h"
 /* Independent three-range Cable SOLT menu. The backend owns all session state.
  * Rendering only reads the mask; no SD access or acquisition from draw code. */
 static const menuitem_t menu_cable_calibration[];
@@ -43,19 +44,13 @@ static UI_FUNCTION_CALLBACK(cable_cal_open_cb) {
   selection=0;
 }
 static UI_FUNCTION_ADV_CALLBACK(cable_cal_step_acb) {
-  if(b) {
-    if(cable_cal_progress()&(1u<<data))b->icon=BUTTON_ICON_CHECK;
-    return;
-  }
+  if(b)return;
   last_button=0;
   if(!cable_cal_collect(data)) {
     cable_cal_menu_finish(false,"Measurement / SD error");return;
   }
   sweep_mode|=SWEEP_ONCE;
-  // Focus the first unmeasured standard, or Done when all five are ready.
-  unsigned mask=cable_cal_progress();
-  for(selection=0;selection<OSL_COUNT;++selection)
-    if(!(mask&(1u<<menu_cable_calibration[selection].data)))break;
+  selection=cal_next_index(menu_cable_calibration,cable_cal_progress(),OSL_COUNT);
 }
 static UI_FUNCTION_CALLBACK(cable_cal_done_cb) {
   (void)data;
@@ -80,5 +75,8 @@ static const menuitem_t menu_cable_calibration[]={
 static bool cable_cal_menu_disabled(const menuitem_t *m) {
   return m && m->reference==(const void *)cable_cal_done_cb &&
          cable_cal_progress()!=((1u<<OSL_COUNT)-1u);
+}
+static inline unsigned cable_cal_tile_state(unsigned i) {
+  return cal_tile_state(menu_cable_calibration,cable_cal_progress(),OSL_COUNT,i);
 }
 #undef OSL_COUNT

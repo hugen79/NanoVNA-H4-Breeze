@@ -34,8 +34,15 @@ STUB_MENU(menu_mode_cable);
 static int opened_mode=-1;
 static void menu_mode_open_cb(uint16_t d){opened_mode=d;}
 STUB_CB(menu_measure_cb) STUB_CB(menu_cal_reset_cb)
-enum {CAL_OPEN, CAL_SHORT, CAL_LOAD, CAL_ISOLN, CAL_THRU};
-STUB_ACB(menu_calop_acb)
+enum {CAL_LOAD, CAL_OPEN, CAL_SHORT, CAL_THRU, CAL_ISOLN, CAL_TYPE_COUNT};
+enum {CALSTAT_LOAD=1,CALSTAT_OPEN=2,CALSTAT_SHORT=4,CALSTAT_THRU=8,CALSTAT_ISOLN=16};
+#define UI_FUNCTION_ADV_CALLBACK(name) void name(uint16_t data,button_t *b)
+typedef struct {int icon;} button_t;
+#define BUTTON_ICON_CHECK 1
+static int last_button,cal_status=31;
+static void cal_collect(unsigned d){cal_status|=1u<<d;}
+static void breeze_cal_prepare(void){}
+static void breeze_apply_global_enhanced(void){}
 static int done_calls,done_data,restore_calls;
 static void menu_caldone_cb(uint16_t d){++done_calls;done_data=d;}
 static void menu_back_cb(uint16_t d);
@@ -79,26 +86,80 @@ static bool cable_cal_menu_disabled(const menuitem_t *m){(void)m;return false;}
 #define FMT_BMP_FILE 1
 static void menu_sdcard_browse_cb(uint16_t data){assert(data==FMT_BMP_FILE);}
 static void lc_enter(uint16_t data){opened_mode=data;}
+#define EVT_UP 1
+#define EVT_DOWN 2
+#define EVT_BUTTON_SINGLE_CLICK 4
+#define LCD_WIDTH 480
+#define MENU_BUTTON_Y_OFFSET 0
+STUB_MENU(menu_response);
+static int antenna_graph(void){return 0;}
+static int sub_hit_test(int x,int y,int n){(void)x;(void)y;(void)n;return -1;}
+static unsigned menu_selection_mask(int i){return i<0?0:1u<<i;}
+static void touch_wait_release(void){}
+static void chThdSleepMilliseconds(int ms){(void)ms;}
+static int btn_wait_release(void){return 0;}
 #include "navigation_shared.inc"
 static void menu_back_cb(uint16_t d){(void)d;menu_move_back(false);}
 static void solt_navigation_check(void){
   breeze_show_launcher();
   restore_calls=0;
-  menu_push_submenu(menu_calop);
+  // Use the shared Calibrate submenu entry, with stale completion flags.
+  solt_progress=31;
+  menu_push_submenu(menu_profi_cal);
+  menu_invoke(0);
+  assert(!solt_progress && !selection);
   assert(current_menu_get_count()==7);
   for(int i=0;i<6;i++)assert(current_menu_item(i)==&menu_calop[i]);
   assert(current_menu_item(6)==menu_back);
   assert(current_menu_item(7)==NULL);
+  menu_invoke(5);assert(!done_calls);
+  menu_invoke(2);assert(selection==0);
+  menu_invoke(0);assert(selection==1);
+  menu_invoke(0);assert(selection==1);
+  menu_invoke(1);assert(selection==3);
+  menu_invoke(4);assert(selection==3);
+  menu_invoke(5);assert(!done_calls);
+  menu_invoke(3);assert(selection==5);
   menu_invoke(5);assert(done_calls==1 && done_data==0);
-  menu_invoke(6);assert(menu_current_level==0 && done_calls==1 && restore_calls==1);
+  menu_invoke(6);assert(menu_current_level==1 && done_calls==1 && restore_calls==1);
+  menu_invoke(0);assert(!solt_progress && selection==0);
+  menu_invoke(5);assert(done_calls==1);
+  menu_invoke(6);
+  menu_move_back(false);
   profi_active=true;
   menu_push_submenu(menu_calop);
   assert(current_menu_get_count()==8);
   assert(current_menu_item(6)==&menu_calop[6]);
   assert(current_menu_item(7)==menu_back);
   menu_invoke(6);assert(done_calls==2 && done_data==1);
-  menu_invoke(7);assert(menu_current_level==0 && restore_calls==1);
+  menu_invoke(7);assert(menu_current_level==0 && restore_calls==2);
   puts("Shared SOLT: Breeze skips RAM entry, Back works; Profi retains both: PASS");
+}
+static void focus_check(void){
+  for(int touch=0;touch<2;touch++)for(int i=0;i<9;i++){
+    grid_rect_t r=grid_rect(i);
+    if(touch)ui_menu_touch(r.x+r.w/2,r.y+r.h/2);
+    else{
+      for(int n=0;n<9 && selection!=i;n++)ui_menu_lever(EVT_UP);
+      assert(selection==i);
+      ui_menu_lever(EVT_BUTTON_SINGLE_CLICK);
+    }
+    // Mode callbacks are stubbed. Reproduce their submenu or direct return.
+    if(i<4)menu_push_submenu(menu_response);
+    selection=-1;
+    if(i==8){ui_mode_menu();menu_invoke(7);}
+    else if(i==5 || i==7)breeze_show_launcher();
+    else{
+      menu_push_submenu(menu_display);
+      menu_move_back(false);
+      selection=0;
+      menu_move_back(false);
+    }
+    assert(!profi_active && ui_mode==UI_MENU && menu_is_grid() && selection==i);
+    ui_menu_touch(2,2);
+    assert(selection==i);
+  }
+  puts("Launcher focus: nine tiles, touch, joystick, nested Back and direct returns: PASS");
 }
 int main(void){
   breeze_show_launcher();
@@ -134,6 +195,7 @@ int main(void){
   menu_invoke(4);assert(menu_current_level==1 && menu_stack[1]==menu_mode_cable);
   menu_move_back(false);assert(menu_current_level==0);
   puts("Measurements / Settings / Profi transitions, disabled modes and cache ownership: PASS");
+  focus_check();
   solt_navigation_check();
   return 0;
 }

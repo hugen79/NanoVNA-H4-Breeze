@@ -38,7 +38,7 @@ def lcd565(value):
     word = ((r>>3)<<11) | ((g>>2)<<5) | (b>>3)
     return f'{((word&255)<<8)|(word>>8):04x}'
 
-assert len(compiled) == 40
+assert len(compiled) == 42
 assert set(ini.sections()) == {'settings','Breeze','Night','Day','Phosphor','Amber'}
 for section in ini.sections():
     if section == 'settings':
@@ -53,4 +53,4 @@ for section in ini.sections():
             actual = lcd565(value)
             if section == 'Breeze':
                 assert actual == compiled[key], key
-print('Theme v1 schema: 39 RGB565 colors + opacity, five SD palettes, built-in defaults: PASS (80 B)')
+print('Theme v1 schema: 41 RGB565 colors + opacity, five SD palettes, built-in defaults: PASS (84 B)')

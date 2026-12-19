@@ -38,7 +38,8 @@ Path(sys.argv[1]).with_name('band_shared.inc').write_text('\n'.join(band))
 Path(sys.argv[1]).with_name('header_shared.inc').write_text(part(ui, 'static bool breeze_header_cal_visible(void) {', '// Shared service screens') + part(ui, '// Shared H4 status header:', '// End shared H4 status header.'))
 
 # Compile the actual launcher/native transitions with a small UI hardware stub.
-navigation = [part(ui, 'static const menuitem_t menu_calop[] = {', '\nconst menuitem_t menu_save[]'),
+navigation = [part(ui, '#ifdef H4_GRID_MENU\n#include "breeze_cal_steps.h"', 'static UI_FUNCTION_ADV_CALLBACK(menu_cal_enh_acb)'),
+              part(ui, 'static const menuitem_t menu_calop[] = {', '\nconst menuitem_t menu_save[]'),
               part(ui, 'static UI_FUNCTION_CALLBACK(menu_settings_open_cb)', '// UI-only limits'),
               part(ui, 'static const menuitem_t menu_profi_cal[]={', '\n#endif\n\nconst menuitem_t menu_top'),
               part(ui, 'const menuitem_t menu_top[] = {', '\n#ifdef H4_GRID_MENU\nstatic bool band_back_apply'),
@@ -48,7 +49,9 @@ navigation = [part(ui, 'static const menuitem_t menu_calop[] = {', '\nconst menu
               part(ui, 'static int grid_hit_test(int x, int y) {', '\n// UI 0.2:'),
               part(ui, 'static void breeze_show_launcher(void) {', '\n#endif\n\n//  Menu mode processing'),
               part(ui, 'static void ui_mode_menu(void) {', 'static void ui_menu_lever'),
-              part(ui, 'static void ui_mode_normal(void) {', '#define MARKER_SPEEDUP')]
+              part(ui, 'static void ui_mode_normal(void) {', '#define MARKER_SPEEDUP'),
+              part(ui, 'static bool menu_is_grid(void) {', '// Group menus'),
+              part(ui, 'static void ui_menu_lever(uint16_t status) {', '//====================================== end menu processing')]
 Path(sys.argv[1]).with_name('navigation_shared.inc').write_text('\n'.join(navigation))
 
 # Exercise actual plot-cache ownership, public access guards and redraw dispatch.

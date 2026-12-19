@@ -5,6 +5,9 @@
 // Same strip discipline as launcher_icon, with 4 run bits and 3 coverage
 // bits. A run can span both scan lines and DMA transfers.
 static void about_art(int x,int y,int w,int h,const uint8_t *src,pixel_t ink){
+  // About marks use plain RLE. Preserve both decoder states across strips.
+  bool logo=src==about_logo;
+  unsigned pending=AA_NO_RUN;
   int rows=SPI_BUFFER_SIZE/w,left=0;
   pixel_t color=GRID_BG;
   while(h){
@@ -12,7 +15,7 @@ static void about_art(int x,int y,int w,int h,const uint8_t *src,pixel_t ink){
     lcd_bulk_finish();
     for(int i=0;i<w*rows;i++){
       if(!left){
-        unsigned c=*src++;
+        unsigned c=logo?pair_next_run(&src,&pending,about_logo_pairs):*src++;
         left=(c>>4)+1;
         color=aa_mix(c&8?GRID_TEXT:ink,GRID_BG,((c&7)*15+3)/7);
       }

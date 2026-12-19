@@ -924,6 +924,12 @@ static bool select_lever_mode(int mode) {
   return true;
 }
 
+#ifdef H4_GRID_MENU
+#include "breeze_cal_steps.h"
+static const menuitem_t menu_calop[];
+// Previously saved coefficients must not count as measurements in a new session.
+static uint8_t solt_progress;
+#endif
 static UI_FUNCTION_ADV_CALLBACK(menu_calop_acb) {
   static const struct {uint8_t mask, next;} c_list[5]={
      [CAL_LOAD] = {CALSTAT_LOAD,  3},
@@ -933,6 +939,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_calop_acb) {
      [CAL_ISOLN]= {CALSTAT_ISOLN, 4},
   };
   if (b){
+#ifdef H4_GRID_MENU
+    if (!profi_active) return;
+#endif
     if (cal_status & c_list[data].mask) b->icon = BUTTON_ICON_CHECK;
     return;
   }
@@ -943,7 +952,12 @@ static UI_FUNCTION_ADV_CALLBACK(menu_calop_acb) {
 #endif
   cal_collect(data);
 #ifdef H4_GRID_MENU
-  if (!profi_active) breeze_apply_global_enhanced();
+  if (!profi_active) {
+    breeze_apply_global_enhanced();
+    solt_progress |= 1u<<data;
+    selection=cal_next_index(menu_calop,solt_progress,CAL_TYPE_COUNT);
+    return;
+  }
 #endif
   selection = c_list[data].next;
 }
@@ -4237,6 +4251,11 @@ static int get_lines_count(const char *label) {
   return n;
 }
 
+#ifdef H4_GRID_MENU
+// Session-only focus. Submenus, the browser and LC reuse selection.
+static int8_t launcher_focus=1; // Antenna SWR at power-on
+#endif
+
 static void ensure_selection(void) {
   int i = current_menu_get_count();
   if (selection < 0)
@@ -4256,6 +4275,8 @@ static void menu_move_back(bool leave_ui) {
 #endif
   menu_current_level--;
 #ifdef H4_GRID_MENU
+  if (!profi_active && menu_current_level==0 && menu_stack[0]==menu_top)
+    selection=launcher_focus;
   if (settings_session && menu_current_level==0) {
     settings_session=false;
     leave_ui=false;
@@ -4292,16 +4313,22 @@ menu_move_top(void)
 static bool launcher_available(int i) {
   return i>=0 && i<9;
 }
+static bool calibration_disabled(const menuitem_t *m) {
+  return (m==&menu_calop[CAL_TYPE_COUNT] && solt_progress!=((1u<<CAL_TYPE_COUNT)-1u)) ||
+         cable_cal_menu_disabled(m);
+}
 #endif
 static void menu_invoke(int item) {
 #ifdef H4_GRID_MENU
-  if (!profi_active && menu_current_level==0 && menu_stack[0]==menu_top &&
-      !launcher_available(item)) return;
+  if (!profi_active && menu_current_level==0 && menu_stack[0]==menu_top) {
+    if (!launcher_available(item)) return;
+    launcher_focus=item;
+  }
 #endif
   const menuitem_t *menu = current_menu_item(item);
   if (menu == NULL) return;
 #ifdef H4_GRID_MENU
-  if (!profi_active && (cal_pick_disabled(menu) || loss_menu_disabled(menu) || cable_cal_menu_disabled(menu))) return;
+  if (!profi_active && (cal_pick_disabled(menu) || loss_menu_disabled(menu) || calibration_disabled(menu))) return;
 #endif
   switch (menu->type) {
   case MT_CALLBACK:
@@ -4314,6 +4341,12 @@ static void menu_invoke(int item) {
 
   case MT_SUBMENU:
     menu_push_submenu((const menuitem_t*)menu->reference);
+#ifdef H4_GRID_MENU
+    if (!profi_active && menu->reference==menu_calop) {
+      solt_progress=0;
+      selection=0;
+    }
+#endif
     break;
   }
   // Redraw menu after if UI in menu mode
@@ -4506,13 +4539,18 @@ static void aa_palette(pixel_t *palette, pixel_t fg, pixel_t bg) {
   for (unsigned i=0; i<16; ++i) palette[i]=aa_mix(fg,bg,i);
 }
 
+_Static_assert(AA_NO_RUN==35u, "Repack icon and logo dictionaries if the pair sentinel changes");
 // Low byte first. The high byte can be zero (one transparent pixel).
-static inline unsigned aa_next_run(const uint8_t **src, unsigned *pending) {
+static inline unsigned pair_next_run(const uint8_t **src, unsigned *pending, const uint16_t *pairs) {
   unsigned code=*pending;
-  if (code==AA_NO_RUN) code=aa_pairs[*(*src)++];
+  if (code==AA_NO_RUN) code=pairs[*(*src)++];
   else { *pending=AA_NO_RUN; return code; }
   *pending=code>>8;
   return code&255u;
+}
+
+static inline unsigned aa_next_run(const uint8_t **src, unsigned *pending) {
+  return pair_next_run(src,pending,aa_pairs);
 }
 
 static int aa_draw_glyph(const aa_font_t *font, unsigned ch, int x, int y,
@@ -4759,13 +4797,13 @@ static void launcher_icon(int x,int y,unsigned id,pixel_t ink,pixel_t detail,pix
   // Mode icons use two strips, footer icons fit in one transfer.
   const int width=id<6?56:28, rows=id<6?20:28;
   _Static_assert(56*20<=SPI_BUFFER_SIZE,"launcher icon strip");
-  unsigned left=0;
+  unsigned left=0,pending=AA_NO_RUN;
   pixel_t color=bg;
   for (int row=0;row<(id<6?40:28);row+=rows) {
     lcd_bulk_finish();
     for (int n=0;n<width*rows;n++) {
       if (!left) {
-        unsigned code=*src++;
+        unsigned code=pair_next_run(&src,&pending,breeze_icon_pairs);
         left=(code>>5)+1;
         color=aa_mix((code&16)?detail:ink,bg,code&15);
       }
@@ -5122,7 +5160,7 @@ static void sub_draw(uint32_t mask) {
   for (int i=0; i<count && m; ++i, m=menu_next_item(m)) {
     if (!(mask & menu_selection_mask(i))) continue;
     sub_rect_t r=sub_rect(i,count);
-    bool disabled=cal_pick_disabled(m) || loss_menu_disabled(m) || cable_cal_menu_disabled(m) || (m==&menu_response[2] && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3);
+    bool disabled=cal_pick_disabled(m) || loss_menu_disabled(m) || calibration_disabled(m) || (m==&menu_response[2] && mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3);
     bool focused=i==selection && !disabled;
     button_t b={0};
     b.fg=LCD_MENU_TEXT_COLOR;
@@ -5166,6 +5204,10 @@ static void sub_draw(uint32_t mask) {
     if (arrow) right-=FONT_WIDTH+4;
     unsigned band_state=band_tile_state(m);
     if (!band_state) band_state=theme_tile_state(m);
+    if (menu_stack[menu_current_level]==menu_calop)
+      band_state=cal_tile_state(menu_calop,solt_progress,CAL_TYPE_COUNT,i);
+    if (menu_stack[menu_current_level]==menu_cable_calibration)
+      band_state=cable_cal_tile_state(i);
     char pretty[64];
     if (band_state) {
       // Preserve band and theme names exactly as supplied by their files.
@@ -5255,8 +5297,8 @@ static void sub_draw(uint32_t mask) {
     pixel_t bg=focused ? GRID_SELECTED : (back ? GRID_EXIT : GRID_TILE);
     pixel_t fg=disabled?GRID_SECONDARY:GRID_TEXT;
     if (band_state) {
-      bg=band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
-      fg=band_state==2?GRID_BAND_SELECTED_TEXT:GRID_BAND_UNSELECTED_TEXT;
+      bg=band_state==3?breeze_theme.cal_next_bg:band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
+      fg=band_state==3?breeze_theme.cal_next_text:band_state==2?GRID_BAND_SELECTED_TEXT:GRID_BAND_UNSELECTED_TEXT;
     }
     menu_tile_paint(r.x,r.y,r.w,r.h,focused?2:1,focused?GRID_HIGHLIGHT:GRID_BORDER,bg);
     if (custom) grid_fill(r.x+2,r.y+2,4,r.h-4,stripe);
@@ -5368,7 +5410,7 @@ static void breeze_show_launcher(void) {
   ui_mode=UI_MENU;
   menu_current_level=0;
   menu_stack[0]=menu_top;
-  selection=1;
+  selection=launcher_focus;
   ensure_selection();
   menu_invalidate_display();
   set_area_size(0,0);
@@ -5406,7 +5448,7 @@ static void ui_menu_lever(uint16_t status) {
         if (status & EVT_UP) selection = (selection < 0 || selection >= count-1) ? 0 : selection+1;
         else if (status & EVT_DOWN) selection = selection <= 0 ? count-1 : selection-1;
         else break;
-      } while ((menu_is_grid() && !launcher_available(selection)) || cal_pick_disabled(current_menu_item(selection)) || loss_menu_disabled(current_menu_item(selection)) || cable_cal_menu_disabled(current_menu_item(selection)) ||
+      } while ((menu_is_grid() && !launcher_available(selection)) || cal_pick_disabled(current_menu_item(selection)) || loss_menu_disabled(current_menu_item(selection)) || calibration_disabled(current_menu_item(selection)) ||
                (selection==2 && menu_stack[menu_current_level]==menu_response &&
                 mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3));
       if (!(status & (EVT_UP|EVT_DOWN))) break;
@@ -5442,7 +5484,7 @@ static void ui_menu_touch(int touch_x, int touch_y) {
 #ifdef H4_GRID_MENU
   if (!profi_active) {
     int i = menu_is_grid() ? grid_hit_test(touch_x,touch_y) : sub_hit_test(touch_x,touch_y,current_menu_get_count());
-    if (i >= 0 && (!menu_is_grid() || launcher_available(i)) && !cal_pick_disabled(current_menu_item(i)) && !loss_menu_disabled(current_menu_item(i)) && !cable_cal_menu_disabled(current_menu_item(i)) &&
+    if (i >= 0 && (!menu_is_grid() || launcher_available(i)) && !cal_pick_disabled(current_menu_item(i)) && !loss_menu_disabled(current_menu_item(i)) && !calibration_disabled(current_menu_item(i)) &&
         !(i==2 && menu_stack[menu_current_level]==menu_response &&
           mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==3)) {
       int old = selection;

@@ -189,7 +189,7 @@ int main(void){
   // Drive the real menu callbacks against the same production backend.
   cable_cal_open_cb(0);assert(menu_level==1 && opened==menu_cable_calibration && !cable_cal_progress());
   assert(cable_cal_menu_disabled(&menu_cable_calibration[5]));cable_cal_done_cb(0);assert(menu_level==1);
-  for(unsigned i=0;i<5;++i){standard=menu_cable_calibration[i].data;button_t b={0};cable_cal_step_acb(standard,&b);assert(!b.icon);cable_cal_step_acb(standard,NULL);cable_cal_step_acb(standard,&b);assert(b.icon==BUTTON_ICON_CHECK);}
+  for(unsigned i=0;i<5;++i){standard=menu_cable_calibration[i].data;button_t b={0};cable_cal_step_acb(standard,&b);assert(!b.icon);cable_cal_step_acb(standard,NULL);cable_cal_step_acb(standard,&b);assert(!b.icon && cable_cal_tile_state(i)==2 && cable_cal_tile_state(i+1)==3);}
   assert(selection==5&&!cable_cal_menu_disabled(&menu_cable_calibration[5]));cable_cal_done_cb(0);assert(!menu_level&&cable_sd_header==1);expect_set();
   memcpy(old,files,sizeof old);cable_cal_open_cb(0);standard=CAL_OPEN;cable_cal_step_acb(standard,NULL);cable_cal_back_cb(0);assert(!menu_level&&cable_sd_header==2&&!files[3].exists&&!files[4].exists&&!files[5].exists&&!memcmp(old,files,sizeof old));
   cable_cal_open_cb(0);standard=CAL_LOAD;fail_sweep=true;cable_cal_step_acb(standard,NULL);fail_sweep=false;assert(!menu_level&&errors==1&&!memcmp(old,files,sizeof old));
@@ -199,6 +199,7 @@ int main(void){
   memcpy(old,files,sizeof old);lc_active=true;sweeps=0;
   cable_cal_open_cb(0);
   for(unsigned i=0;i<3;i++){standard=menu_cable_calibration[i].data;cable_cal_step_acb(standard,NULL);}
+  assert(cable_cal_tile_state(3)==3 && !cable_cal_tile_state(4));
   assert(selection==3 && !cable_cal_menu_disabled(&menu_cable_calibration[5]));
   cable_cal_done_cb(0);assert(!menu_level&&sweeps==12);
   for(int j=0;j<4;j++){

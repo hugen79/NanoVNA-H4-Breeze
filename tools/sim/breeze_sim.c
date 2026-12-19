@@ -62,6 +62,7 @@ static void lcd_fill(int x,int y,int w,int h) {
 static void lcd_set_colors(int f,int b){(void)f;(void)b;}
 #define ARM_MATH_CM4 1
 #define CHPRINTF_USE_FLOAT 1
+#define S_OHM "\x1e"
 #define S_MICRO "\x1d"
 #define S_INFINITY "\x19"
 #define DIGIT_SEPARATOR '.'
@@ -427,11 +428,14 @@ static void menu_draw(int mask){
     if(back)strcpy(b.label,S_LARROW " Back");
     if(item->reference==(const void*)menu_show_bands_cb)strcpy(b.label,band_visibility.draft?"Show bands\nON":"Show bands\nOFF");
     unsigned band_state=band_tile_state(item);
+    if(m==menu_cable_calibration)band_state=cable_cal_tile_state(i);
     if(band_state){
-      bg=band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
-      fg=band_state==2?GRID_BAND_SELECTED_TEXT:GRID_BAND_UNSELECTED_TEXT;
+      bg=band_state==3?breeze_theme.cal_next_bg:band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
+      fg=band_state==3?breeze_theme.cal_next_text:band_state==2?GRID_BAND_SELECTED_TEXT:GRID_BAND_UNSELECTED_TEXT;
     }
-    grid_fill(r.x,r.y,r.w,r.h,GRID_BORDER);grid_fill(r.x+1,r.y+1,r.w-2,r.h-2,bg);
+    int edge=m==menu_cable_calibration && i==selection?2:1;
+    grid_fill(r.x,r.y,r.w,r.h,edge==2?GRID_HIGHLIGHT:GRID_BORDER);
+    grid_fill(r.x+edge,r.y+edge,r.w-2*edge,r.h-2*edge,bg);
     if(b.icon>=0){grid_fill(r.x+8,r.y+r.h/2-7,14,14,GRID_GREEN);if(!b.icon)grid_fill(r.x+10,r.y+r.h/2-5,10,10,bg);}
     if(band_state)
       grid_text(r.x+r.w/2,r.y+r.h/2,b.label,band_tile_font(b.label,r.w-16,r.h-4),r.w-16,fg,bg);
@@ -949,7 +953,9 @@ static void test_cable_calibration_menu(void) {
   sub_rect_t done=sub_rect(5,7);click(done.x+done.w/2,done.y+done.h/2);
   assert(host_cable_cal_active && !cable_cal_progress());
   assert(save_ppm("build/cable-calibration-start.ppm"));
-  for(int i=0;i<5;++i){sub_rect_t r=sub_rect(i,7);click(r.x+r.w/2,r.y+r.h/2);assert(cable_cal_progress()&(1u<<menu_cable_calibration[i].data));}
+  for(int i=0;i<5;++i){sub_rect_t r=sub_rect(i,7);click(r.x+r.w/2,r.y+r.h/2);assert(cable_cal_progress()&(1u<<menu_cable_calibration[i].data));
+    if(i==1)assert(save_ppm("build/cable-calibration-mid.ppm"));
+  }
   assert(!cable_cal_menu_disabled(&menu_cable_calibration[5]));
   assert(save_ppm("build/cable-calibration-ready.ppm"));
   click(done.x+done.w/2,done.y+done.h/2);assert(!host_cable_cal_active && menu_stack[menu_current_level]==menu_mode_cable_actions && cable_sd_header==1);
@@ -1567,7 +1573,34 @@ static void test_tdr_ui(void){
 static bool launcher_available(int i){return i>=0 && i<9;}
 #include "launcher_shared.inc"
 #include "breeze_about.inc"
+static void check_art(const uint8_t *src,const uint8_t *end,const uint16_t *pairs,
+                      unsigned shift,unsigned pixels,unsigned expected){
+  unsigned pending=AA_NO_RUN,hash=2166136261u;
+  while(src<end || pending!=AA_NO_RUN){
+    unsigned code=pair_next_run(&src,&pending,pairs);
+    hash=(hash^code)*16777619u;
+    unsigned n=(code>>shift)+1;
+    assert(n<=pixels);
+    pixels-=n;
+  }
+  assert(!pixels && hash==expected);
+}
+static void test_digit_pairs(void){
+  // FNV-1a of each original 0061a RLE stream, including dot and minus.
+  static const unsigned original[]={
+    0xa78a4efdu,0x8a3e2427u,0xec9480f4u,0xbd5c3986u,
+    0x710e5e17u,0x06dfc31eu,0xb224ee7eu,0x4e2b0ab3u,
+    0xdd5f45f5u,0x92aef6c0u,0xc5252416u,0x7fef94cau,
+  };
+  for(unsigned i=0;i<12;i++){
+    unsigned end=i==11?sizeof swr_runs:swr_glyphs[i+1].offset;
+    assert(swr_glyphs[i].offset<end && end<=sizeof swr_runs);
+    check_art(swr_runs+swr_glyphs[i].offset,swr_runs+end,swr_pairs,4,
+              swr_glyphs[i].width*SWR_GLYPH_HEIGHT,original[i]);
+  }
+}
 static void test_about(void){
+  check_art(about_logo,about_logo+sizeof about_logo,about_logo_pairs,4,312*58,0x8083df7fu);
   simulated_mv=3980;sim_stack_free=464;lc_active=false;sweep_points=401;
   grid_fill(0,0,480,36,BREEZE_HEADER_BG);
   grid_fill(0,35,480,1,BREEZE_HEADER_RULE);
@@ -1715,9 +1748,10 @@ static void test_lc_screen(void){
 static void test_launcher_icons(void){
   for(unsigned i=0;i<9;i++) {
     assert(!strstr(launcher_titles[i],S_RARROW));
-    unsigned end=i==8?sizeof breeze_icon_runs:breeze_icon_offsets[i+1],pixels=0;
-    for(unsigned j=breeze_icon_offsets[i];j<end;j++) pixels+=(breeze_icon_runs[j]>>5)+1;
-    assert(pixels==(i<6?56*40:28*28));
+    static const unsigned original[]={0xf3267fd9u,0x9bdf3c9au,0xb438b1c5u,0xed6af27du,0xd912bbb8u,0x8a4a9cb9u,0x248dac36u,0x43115fd5u,0x56dd1bu};
+    unsigned end=i==8?sizeof breeze_icon_runs:breeze_icon_offsets[i+1];
+    check_art(breeze_icon_runs+breeze_icon_offsets[i],breeze_icon_runs+end,
+              breeze_icon_pairs,5,i<6?56*40:28*28,original[i]);
   }
   host_launcher=true;ui_mode=UI_MENU;selection=1;mode_active=H4_MODE_NONE;
   simulated_mv=3980;menu_invalidate_display();grid_fill(0,0,480,320,GRID_BG);
@@ -1735,6 +1769,7 @@ static int selftest(void){
   test_theme_marker_ink();
   test_shared_workspace();
   test_header();
+  test_digit_pairs();
   test_swr_digits();
   bool ok=true;assert(markers[0].index==200 && at.zoom==1);uint32_t base0=at.base_start,base1=at.base_stop;
   for(int z=0;z<3;++z){

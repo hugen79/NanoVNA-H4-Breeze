@@ -10,7 +10,7 @@ static void lc_buttons(void) {
   static const char *const plot_keys[]={S_LARROW " Back","Auto","Redraw","Save"};
   for(unsigned i=0;i<4;i++){
     int w=113,x=7+(w+5)*i;
-    const char *key=meter.plot?(i==1 && meter.q_full?"Full":plot_keys[i]):i==3 && meter.ready && meter.nominal<0?"Plot Z":keys[i];
+    const char *key=meter.plot?(i==1 && meter.q_full?"Full":plot_keys[i]):i==3 && meter.ready && meter.nominal<0?"Plot |Z|":keys[i];
     bool disabled=meter.plot?(i==3 && !meter.ready):((i==3 && !q_available()) || (i==2 && !meter.cal));
     bool focus=i==meter.focus && !disabled;
     if(!menu_tile_changed(8+i,2*disabled+focus,key))continue;
@@ -133,7 +133,7 @@ static __attribute__((noinline)) void q_plot(int old){
   for(unsigned k=0;k<(old<0?2u:1u);k++){
     int x=117+k*242;
     unsigned i=k?meter.peak:meter.cursor,q=meter.q[i];
-    if(old<0)grid_text(x,46,z?(k?"Z min (Ohm)":"Marker (Ohm)"):k?"Q max":"Marker",&aa_font_13,220,GRID_SECONDARY,AT_BG);
+    if(old<0)grid_text(x,46,z?(k?"|Z| min (" S_OHM ")":"Marker |Z| (" S_OHM ")"):k?"Q max":"Marker",&aa_font_13,220,GRID_SECONDARY,AT_BG);
     grid_fill(x-113,55,226,25,AT_BG);
     if(z)plot_printf(buf,sizeof buf,meter.impedance[i]<1?"%.3qHz  %.3f":"%.3qHz  %.3F",
                      qhz(i),meter.impedance[i]);
@@ -144,6 +144,7 @@ static __attribute__((noinline)) void q_plot(int old){
   // Positions of 50 kHz, 200 kHz, 1, 5, 20 and 100 MHz on a log axis.
   static const uint16_t tick[]={0,79,170,262,341,432};
   if(old<0){
+    if(z)grid_text(17,46,"|Z|, " S_OHM,&aa_font_13,34,GRID_SECONDARY,AT_BG);
     if(meter.mask==3)grid_fill(239,39,1,39,AT_RULE);
     for(unsigned i=0;i<=6;i++){
       unsigned t=i*step;
@@ -244,7 +245,7 @@ static void lc_action(unsigned i) {
   if(i==3 && q_available()){
     meter.z_plot=meter.nominal<0;meter.plot=true;meter.q_full=false;meter.focus=4;
     menu_invalidate_display();
-    breeze_header_begin(meter.z_plot?"LC Meter   /   Plot Z":"LC Meter   /   Plot Q",31);
+    breeze_header_begin(meter.z_plot?"LC Meter   /   |Z|(f)":"LC Meter   /   Plot Q",31);
     q_request(false);lc_buttons();return;
   }
   if(meter.choice){
@@ -338,7 +339,7 @@ static __attribute__((noinline)) bool lc_frame(void) {
         q_plot(-1);
       }
       else{
-        grid_text(240,150,meter.notice[0]?meter.notice:meter.z_plot?"No valid Z":"No valid Q",&aa_font_22,460,GRID_TEXT,AT_BG);
+        grid_text(240,150,meter.notice[0]?meter.notice:meter.z_plot?"No valid |Z|":"No valid Q",&aa_font_22,460,GRID_TEXT,AT_BG);
       }
       lc_buttons();
     }

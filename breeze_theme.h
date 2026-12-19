@@ -36,6 +36,8 @@
   X(band_unselected_text, 224, 229, 234) \
   X(scan_background, 32, 75, 112) \
   X(selection, 255, 255, 0) \
+  X(cal_next_bg, 80, 69, 24) \
+  X(cal_next_text, 255, 228, 119) \
   X(cal_ok, 0, 255, 0) \
   X(cal_int, 255, 255, 0) \
   X(cal_pwr, 255, 165, 0) \
@@ -68,5 +70,5 @@ static inline uint16_t breeze_theme_marker_ink(uint16_t color) {
   return light>=116400000u?0x0000u:0xffffu;
 }
 
-_Static_assert(sizeof(breeze_theme_t)==80, "H4 palette storage budget");
+_Static_assert(sizeof(breeze_theme_t)==84, "H4 palette storage budget");
 #endif

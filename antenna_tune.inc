@@ -167,9 +167,9 @@ static void at_right(int right,int cy,int width,const char *s,pixel_t fg,pixel_t
 #define AT_DIGIT_W 181
 #define AT_DIGIT_H 110
 
-static inline unsigned at_digit_ink(const uint8_t **p,unsigned *left,unsigned *ink) {
+static inline unsigned at_digit_ink(const uint8_t **p,unsigned *pending,unsigned *left,unsigned *ink) {
   if (!*left) {
-    unsigned code=*(*p)++;
+    unsigned code=pair_next_run(p,pending,swr_pairs);
     *left=(code>>4)+1;
     *ink=code&15;
   }
@@ -180,13 +180,14 @@ static inline unsigned at_digit_ink(const uint8_t **p,unsigned *left,unsigned *i
 static void at_digit_draw(const aa_glyph_t *glyph,int x,int y,int w,int h,
                           const pixel_t *palette) {
   const uint8_t *p=swr_runs+glyph->offset;
-  unsigned left=0,ink=0;
+  // Keep the second run across scan lines and DMA strip boundaries.
+  unsigned pending=AA_NO_RUN,left=0,ink=0;
   int sw=glyph->width;
   if (w==sw && h==SWR_GLYPH_HEIGHT) {
     int rows=SPI_BUFFER_SIZE/w;
     for (int row=0;row<h;row+=rows) {
       int n=rows<h-row?rows:h-row;
-      for (int j=0;j<w*n;++j) spi_buffer[j]=palette[at_digit_ink(&p,&left,&ink)];
+      for (int j=0;j<w*n;++j) spi_buffer[j]=palette[at_digit_ink(&p,&pending,&left,&ink)];
       lcd_bulk(x,y+row,w,n);
     }
     return;
@@ -208,7 +209,7 @@ static void at_digit_draw(const aa_glyph_t *glyph,int x,int y,int w,int h,
         int sx=0;
         for (int c=0;c<w;++c) {
           unsigned acc=sum[c];
-          for (;sx<ends[c];++sx) acc+=at_digit_ink(&p,&left,&ink);
+          for (;sx<ends[c];++sx) acc+=at_digit_ink(&p,&pending,&left,&ink);
           sum[c]=acc;
         }
       }

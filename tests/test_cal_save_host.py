@@ -53,7 +53,8 @@ typedef int (*file_save_cb_t)(int,int);
 enum {UI_NORMAL,UI_MENU,UI_KEYPAD,K_DONE,K_CANCEL,TXT_KEYBOARD,FILE_OPT_REDRAW,
       MENU_BUTTON_MIN=1,MENU_BUTTON_MAX=8,SWEEP_ENABLE=1,KM_S1P_NAME=0,
       FR_OK=0,FR_DISK_ERR=1,FMT_CAL_FILE=1,NO_SAVE_SLOT=-1,PROPERTIES_MAGIC=42};
-static const int menu_save[1],menu_calop[1],menu_cal[1],*menu_stack[5];
+static int launcher_focus=1;
+static const int menu_top[1],menu_save[1],menu_calop[1],menu_cal[1],*menu_stack[5];
 static int ui_mode,menu_current_level,selection,menu_button_height,keyboard_temp,
  keypad_menu_focus,keypad_mode,sweep_mode,fs_file,lastsaveid,automatic,fault,writes;
 static bool profi_active,settings_session,keypad_from_menu;
