@@ -17,7 +17,7 @@ Breeze puts six measurement modes on the home screen. Choose a task with the tou
 
 The screenshots in this gallery come from the Breeze simulator. The band-pass filter plot uses measured data. The other readings are simulated examples.
 
-[Antennas](#antenna-screens) · [Frequency response](#response-screens) · [Filters](#filter-screens) · [Cable tools](#cable-screens) · [LC Meter](#component-screens) · [Display themes](#antenna-tune-themes)
+[Antennas](#antenna-screens) · [Frequency response](#response-screens) · [Filters](#filter-screens) · [Cable tools](#cable-screens) · [LC Meter](#component-screens) · [Display themes](#band-pass-filter-themes)
 
 | Measurements | Antenna Tune |
 | :---: | :---: |
@@ -138,15 +138,17 @@ Use **Auto** to focus on the peak or dip, or **Full** to inspect the entire 50 k
 
 Use **Files** on the instrument to review screenshots.
 
-### Antenna Tune themes
+### Band-pass filter themes
 
-The [first Antenna Tune screenshot](#measurement-screens) shows the default **Breeze** theme. The four alternatives below use the same sweep and marker position. Choose **Settings → Theme** on the instrument or try all five palettes in the [interactive demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/).
+The [band-pass plot in the filter gallery](#filter-screens) uses the default **Breeze** theme. Compare the same measured 2–5 MHz sweep below. The cutoff markers and the 3.545 MHz peak stay fixed across all five themes.
 
-| Antenna Tune · Night | Antenna Tune · Day |
+Choose **Settings → Theme** on the instrument or try the palettes in the [interactive demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/).
+
+| Band-pass filter · Night | Band-pass filter · Day |
 | :---: | :---: |
-| ![Antenna Tune in Night](doc/breeze/tune-night.png) | ![Antenna Tune in Day](doc/breeze/tune-day.png) |
-| **Antenna Tune · Phosphor** | **Antenna Tune · Amber** |
-| ![Antenna Tune in Phosphor](doc/breeze/tune-phosphor.png) | ![Antenna Tune in Amber](doc/breeze/tune-amber.png) |
+| ![Band-pass filter in Night](doc/breeze/filter-night.png) | ![Band-pass filter in Day](doc/breeze/filter-day.png) |
+| **Band-pass filter · Phosphor** | **Band-pass filter · Amber** |
+| ![Band-pass filter in Phosphor](doc/breeze/filter-phosphor.png) | ![Band-pass filter in Amber](doc/breeze/filter-amber.png) |
 
 ## USB connection
 
