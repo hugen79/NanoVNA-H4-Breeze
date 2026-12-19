@@ -17,12 +17,22 @@ Breeze puts six measurement modes on the home screen. Choose a task with the tou
 
 The screenshots in this gallery come from the Breeze simulator. The band-pass filter plot uses measured data. The other readings are simulated examples.
 
-[Antennas](#antenna-screens) · [Frequency response](#response-screens) · [Filters](#filter-screens) · [Cable tools](#cable-screens) · [LC Meter](#component-screens)
+[Display themes](#antenna-tune-themes) · [Antennas](#antenna-screens) · [Frequency response](#response-screens) · [Filters](#filter-screens) · [Cable tools](#cable-screens) · [LC Meter](#component-screens)
 
-| Measurements | Antenna Tune |
+### Antenna Tune themes
+
+Choose **Settings → Theme** to switch palettes. All five Antenna Tune screenshots show the same sweep and marker position so you can compare the colors of the trace, grid and readings.
+
+| Measurements · Home | Antenna Tune · Breeze (default) |
 | :---: | :---: |
-| ![Measurements](doc/breeze/measurements.png) | ![Antenna Tune](doc/breeze/tune.png) |
+| ![Measurements](doc/breeze/measurements.png) | ![Antenna Tune in Breeze](doc/breeze/tune.png) |
 | Choose one of six measurement modes. | Compare target SWR with the minimum and check the 2:1 bandwidth. |
+
+| Antenna Tune · Night | Antenna Tune · Day |
+| :---: | :---: |
+| ![Antenna Tune in Night](doc/breeze/tune-night.png) | ![Antenna Tune in Day](doc/breeze/tune-day.png) |
+| **Antenna Tune · Phosphor** | **Antenna Tune · Amber** |
+| ![Antenna Tune in Phosphor](doc/breeze/tune-phosphor.png) | ![Antenna Tune in Amber](doc/breeze/tune-amber.png) |
 
 ### Antenna screens
 
@@ -136,7 +146,7 @@ Use **Auto** to focus on the peak or dip, or **Full** to inspect the entire 50 k
 | --- | :---: |
 | In the default Breeze theme, green marks completed steps and yellow marks the next standard. In this example, Open and Short are complete. Connect the load next. Check calibration status after changing the frequency range or test setup. | ![Cable calibration with Open and Short complete and Load highlighted](doc/breeze/cable-calibration-mid.png) |
 
-Open **Settings → Theme** to switch palettes. The demo includes Breeze, Night, Day, Phosphor and Amber. Use **Files** on the instrument to review screenshots.
+Compare the [five display themes](#antenna-tune-themes) or try them in the [interactive demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/). Use **Files** on the instrument to review screenshots.
 
 ## USB connection
 
