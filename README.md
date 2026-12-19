@@ -4,7 +4,7 @@
 
 Breeze puts six measurement modes on the home screen. Choose a task with the touchscreen or joystick, set the frequency range and open the plot. The **Profi** button opens the classic NanoVNA interface.
 
-**[▶ Launch Interactive Demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/)** · [Installation](#installation) · [Build from source](#build-from-source) · [Report an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues)
+**[▶ Launch Interactive Demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/)** · [Measurement ranges](#measurement-ranges-and-limitations) · [Installation](#installation) · [Build from source](#build-from-source) · [Report an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues)
 
 > [!IMPORTANT]
 > **A microSD card is strongly recommended.** Keep it inserted to use the full set of advanced features, including dedicated cable and LC calibration, cable presets, custom themes, saved profiles and screenshots. [Set up the card before first use](#microsd-setup).
@@ -98,6 +98,34 @@ Insert the card before powering on the analyzer. Breeze creates the calibration 
 | Card root | Screenshots and firmware dumps |
 
 Back up an existing card before updating. Keep a copy of custom settings and plan to recalibrate if the stored calibration format changes.
+
+## Measurement ranges and limitations
+
+These ranges are guidelines. Accuracy across the full ranges has not been verified.
+
+### Cable Analysis
+
+| Parameter | Design range |
+| --- | ---: |
+| Cable length | 0.4–120 m |
+| Velocity factor | 50–95% |
+
+These ranges apply to automatic Cable Analysis. High attenuation, impedance discontinuities or an imperfect open or short can bias the result or prevent detection. Check the velocity factor before measuring length.
+
+### LC Meter operating ranges
+
+| Parameter | Suggested range or limit |
+| --- | ---: |
+| Inductance | 10 nH–500 µH |
+| Capacitance | 5 pF–200 nF |
+| L/C measurement sweep | 50 kHz–100 MHz |
+| Self-resonant frequency (SRF) search | Up to 900 MHz |
+
+The component values are suggested working ranges. Breeze may display a value outside them, but the reading can be unreliable. The 900 MHz limit applies only to the SRF search.
+
+- Discharge capacitors before connecting them to CH0.
+- Use short, rigid contacts and repeat OPEN/SHORT compensation after changing the fixture. Even small fixture parasitics can affect readings near the lower limits.
+- High component losses can cause unstable readings or make resonance difficult to detect.
 
 ## Installation
 
