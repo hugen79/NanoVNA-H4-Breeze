@@ -4,13 +4,16 @@
 
 Breeze puts six measurement modes on the home screen. Choose a task with the touchscreen or joystick, set the frequency range and open the plot. The **Profi** button opens the classic NanoVNA interface.
 
-[Interactive demo](doc/breeze/demo.html) · [Installation](#installation) · [Build from source](#build-from-source) · [Report an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues)
+**[▶ Launch Interactive Demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/)** · [Installation](#installation) · [Build from source](#build-from-source) · [Report an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues)
+
+> [!IMPORTANT]
+> **A microSD card is strongly recommended.** Keep it inserted to use the full set of advanced features, including dedicated cable and LC calibration, cable presets, custom themes, saved profiles and screenshots. [Set up the card before first use](#microsd-setup).
 
 | Measurements | Antenna Tune |
 | :---: | :---: |
 | ![Home screen with six measurement modes and shortcuts to Settings, Files and Profi](doc/breeze/measurements.png) | ![SWR at the target frequency and the minimum on the same sweep](doc/breeze/tune.png) |
 
-**Try it without an analyzer.** Open [demo.html](doc/breeze/demo.html) on GitHub, choose **Download raw file** and open the saved file in your browser. Select **Play demo** for a 60-second tour, or explore the menus and drag the markers on the SWR, Q and impedance plots. The demo works offline and covers selected controls.
+**Try it without an analyzer.** [Open Breeze in your browser](https://ozzysv.github.io/NanoVNA-H4-Breeze/). Select **Play demo** for a 60-second tour, or explore the menus and drag the markers on the SWR, Q and impedance plots. The demo works offline and covers selected controls.
 
 The screenshots below come from the Breeze simulator. The band-pass filter plot uses measured data. The other readings are simulated examples.
 
@@ -74,7 +77,18 @@ Use **Auto** to focus on the peak or dip, or **Full** to inspect the entire 50 k
 
 Open **Settings → Theme** to switch palettes. The demo includes Breeze, Night, Day, Phosphor and Amber. Use **Files** on the instrument to review screenshots.
 
-### microSD layout
+## microSD setup
+
+For a new card, create a folder named `Settings` at the root of the card. Copy these two files from the repository into that folder. If you download them from GitHub, use **Download raw file** and keep the original filenames.
+
+| Repository file | Destination on microSD | Purpose |
+| --- | --- | --- |
+| [cables.ini](doc/cables.ini) | `/Settings/cables.ini` | Cable names and velocity factors for Cable Tools |
+| [themes.ini](doc/themes.ini) | `/Settings/themes.ini` | All five display themes and their calibration colors |
+
+Insert the card before powering on the analyzer. Breeze creates the calibration folders and a default `/Settings/bands.ini` if missing. It can also generate a basic theme file. Copy the supplied `themes.ini` to get all five palettes.
+
+### Card layout
 
 | Location | Contents |
 | --- | --- |
