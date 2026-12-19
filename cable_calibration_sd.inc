@@ -3,10 +3,11 @@
  * large scratch is measured[][], already owned by the cable UI. Close and
  * unmount before any LCD drawing or RF sweep (shared SPI workspace). */
 #include "breeze_solt_terms.h"
-#define CAB_CAL_ALL ((1u<<CAL_TYPE_COUNT)-1u)
+#define CAB_CAL_ALL (lc_active?7u:((1u<<CAL_TYPE_COUNT)-1u))
 #define CAB_CAL_BLOCK 128u
 _Static_assert(CAL_TYPE_COUNT*CAB_CAL_BLOCK*2*sizeof(float)<=sizeof measured,"SD SOLT scratch fits");
 static H4_UI_CCM_ZERO struct {
+  uint32_t generation;
   uint16_t bandwidth;
   uint8_t power,mask;
   bool active;
@@ -23,7 +24,7 @@ static bool cable_cal_discard(void) {
   if(!cable_cal_mount())return false;
   bool ok=cable_cal_recover();
   if(ok) {
-    for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b)if(!cable_file_remove(cable_tmp_names[b]))ok=false;
+    for(unsigned b=0;b<SD_GRID_COUNT;++b)if(!cable_file_remove(cable_tmp_names[b]))ok=false;
     if(!cable_file_remove(CAB_TXN_NEW))ok=false;
   }
   cable_cal_unmount();breeze_measure_sd_finish();return ok;
@@ -43,14 +44,20 @@ static bool cable_cal_create(unsigned b) {
   unsigned char *h=(unsigned char *)measured;
   memcpy(h,&current_props,CAB_SD_HEADER);
 #define CAB_PUT(field,value) do { __typeof__(current_props.field) v=(value); memcpy(h+offsetof(properties_t,field),&v,sizeof v); } while(0)
-  CAB_PUT(magic,PROPERTIES_MAGIC);CAB_PUT(_frequency0,cable_cal_start(b));CAB_PUT(_frequency1,cable_cal_stop(b));
-  CAB_PUT(_cal_frequency0,cable_cal_start(b));CAB_PUT(_cal_frequency1,cable_cal_stop(b));
+  CAB_PUT(magic,PROPERTIES_MAGIC);CAB_PUT(_frequency0,sd_grid_edge(b,0));CAB_PUT(_frequency1,sd_grid_edge(b,1));
+  CAB_PUT(_cal_frequency0,sd_grid_edge(b,0));CAB_PUT(_cal_frequency1,sd_grid_edge(b,1));
   CAB_PUT(_sweep_points,SWEEP_POINTS_MAX);CAB_PUT(_cal_sweep_points,SWEEP_POINTS_MAX);
   CAB_PUT(_power,cable_cal_session.power);CAB_PUT(_cal_power,cable_cal_session.power);
   CAB_PUT(_cal_status,0);CAB_PUT(_cal_load_r,50.0f);
+  if(lc_active)CAB_PUT(_reserved1[6],cable_cal_session.generation);
 #undef CAB_PUT
   bool ok=cable_cal_write(h,CAB_SD_HEADER);
   // Preallocate only; every raw term must be written before finalization.
+  if(ok && lc_active) {
+    // Preallocation via seek alone leaves undefined bytes in unused terms.
+    memset(measured,0,sizeof measured);
+    ok=f_lseek(fs_file,CAB_SD_HEADER+3*sizeof measured[0])==FR_OK && cable_cal_write(measured,sizeof measured);
+  }
   if(ok)ok=f_lseek(fs_file,sizeof(properties_t)-1)==FR_OK && cable_cal_write("",1);
   if(f_close(fs_file)!=FR_OK)ok=false;
   return ok;
@@ -61,12 +68,15 @@ static bool cable_cal_begin(void) {
   FRESULT dir=f_mkdir("/CalibrationAdv");
   bool recovered=(dir==FR_OK || dir==FR_EXIST) && cable_cal_recover(),ok=recovered;
   if(ok) {
-    for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b)if(!cable_file_remove(cable_tmp_names[b]))ok=false;
+    for(unsigned b=0;b<SD_GRID_COUNT;++b)if(!cable_file_remove(cable_tmp_names[b]))ok=false;
     if(!cable_file_remove(CAB_TXN_NEW))ok=false;
   }
+#ifdef BREEZE_LC
+  if(lc_active)cable_cal_session.generation=chVTGetSystemTimeX()|1u;
+#endif
   cable_cal_session.power=current_props._power;cable_cal_session.bandwidth=config._bandwidth;
-  for(unsigned b=0;ok && b<BR_CABLE_SD_BANDS;++b)ok=cable_cal_create(b);
-  if(!ok && recovered)for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b)(void)cable_file_remove(cable_tmp_names[b]);
+  for(unsigned b=0;ok && b<SD_GRID_COUNT;++b)ok=cable_cal_create(b);
+  if(!ok && recovered)for(unsigned b=0;b<SD_GRID_COUNT;++b)(void)cable_file_remove(cable_tmp_names[b]);
   cable_cal_unmount();breeze_measure_sd_finish();
   cable_cal_session.active=ok;return ok;
 }
@@ -80,11 +90,11 @@ static uint32_t cable_cal_offset(unsigned term,unsigned point) {
   return CAB_SD_HEADER+((term*SWEEP_POINTS_MAX+point)*2u)*sizeof(float);
 }
 static bool cable_cal_collect(unsigned term) {
-  if(term>=CAL_TYPE_COUNT || !cable_cal_unchanged())return false;
+  if(term>=(lc_active?3u:CAL_TYPE_COUNT) || !cable_cal_unchanged())return false;
   cable_cal_session.mask&=~(1u<<term);
   unsigned channel=term==CAL_THRU || term==CAL_ISOLN;
-  for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b) {
-    if(!breeze_measure_sd_standard(cable_cal_start(b),cable_cal_stop(b),channel) ||
+  for(unsigned b=0;b<SD_GRID_COUNT;++b) {
+    if(!breeze_measure_sd_standard(sd_grid_edge(b,0),sd_grid_edge(b,1),channel) ||
        !cable_cal_values(&measured[channel][0][0],SWEEP_POINTS_MAX*2u) || !cable_cal_mount()){
       breeze_measure_sd_finish();return false;
     }
@@ -103,24 +113,35 @@ static bool cable_cal_finalize(unsigned b) {
   if(f_open(fs_file,cable_tmp_names[b],FA_READ|FA_WRITE)!=FR_OK)return false;
   bool ok=f_size(fs_file)==sizeof(properties_t);
   float (*v)[CAB_CAL_BLOCK][2]=(void *)measured;
+  unsigned terms=lc_active?3u:CAL_TYPE_COUNT;
   for(unsigned base=0;ok && base<SWEEP_POINTS_MAX;base+=CAB_CAL_BLOCK) {
     unsigned n=SWEEP_POINTS_MAX-base;if(n>CAB_CAL_BLOCK)n=CAB_CAL_BLOCK;
-    for(unsigned t=0;ok && t<CAL_TYPE_COUNT;++t)
+    for(unsigned t=0;ok && t<terms;++t)
       ok=f_lseek(fs_file,cable_cal_offset(t,base))==FR_OK && cable_cal_read(v[t],n*2*sizeof(float)) && cable_cal_values(&v[t][0][0],n*2);
     if(!ok)break;
     for(unsigned i=0;i<n;++i) {
       // Reject degenerate standard pairs instead of writing NaNs/Infs.
       float dr=v[CAL_OPEN][i][0]-v[CAL_SHORT][i][0],di=v[CAL_OPEN][i][1]-v[CAL_SHORT][i][1];
-      float tr=v[CAL_THRU][i][0]-v[CAL_ISOLN][i][0],ti=v[CAL_THRU][i][1]-v[CAL_ISOLN][i][1];
-      if(!(dr*dr+di*di>0.0f) || !(tr*tr+ti*ti>0.0f)){ok=false;break;}
+      if(!(dr*dr+di*di>0.0f)){ok=false;break;}
+      if(lc_active){
+        for(unsigned t=CAL_OPEN;t<=CAL_SHORT;t++){
+          float dx=v[t][i][0]-v[CAL_LOAD][i][0],dy=v[t][i][1]-v[CAL_LOAD][i][1];
+          if(dx*dx+dy*dy<1e-8f)ok=false;
+        }
+        if(!ok || dr*dr+di*di<1e-8f){ok=false;break;}
+      }
+      if(!lc_active) {
+        float tr=v[CAL_THRU][i][0]-v[CAL_ISOLN][i][0],ti=v[CAL_THRU][i][1]-v[CAL_ISOLN][i][1];
+        if(!(tr*tr+ti*ti>0.0f)){ok=false;break;}
+        solt_et(v[CAL_THRU][i],v[CAL_ISOLN][i],v[ETERM_ET][i]);
+      }
       solt_es(v[CAL_OPEN][i],v[CAL_SHORT][i],v[CAL_LOAD][i],v[ETERM_ES][i]);
       solt_er(v[CAL_SHORT][i],v[CAL_LOAD][i],v[ETERM_ES][i],-1,v[ETERM_ER][i]);
-      solt_et(v[CAL_THRU][i],v[CAL_ISOLN][i],v[ETERM_ET][i]);
     }
-    for(unsigned t=0;ok && t<CAL_TYPE_COUNT;++t)
+    for(unsigned t=0;ok && t<terms;++t)
       ok=cable_cal_values(&v[t][0][0],n*2) && f_lseek(fs_file,cable_cal_offset(t,base))==FR_OK && cable_cal_write(v[t],n*2*sizeof(float));
   }
-  const uint16_t status=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_EX;
+  const uint16_t status=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER|(lc_active?0:CALSTAT_ET|CALSTAT_EX);
   if(ok)ok=f_lseek(fs_file,offsetof(properties_t,_cal_status))==FR_OK && cable_cal_write(&status,sizeof status) && f_lseek(fs_file,0)==FR_OK;
   uint32_t sum=0;size_t left=offsetof(properties_t,checksum);
   while(ok && left) {
@@ -131,10 +152,10 @@ static bool cable_cal_finalize(unsigned b) {
   if(f_close(fs_file)!=FR_OK)ok=false;
   return ok;
 }
-static bool cable_cal_verify_set(const char *const names[BR_CABLE_SD_BANDS]) {
+static bool cable_cal_verify_set(const char *const names[]) {
   cable_sd_reader_t r={.transactional=true};
   bool ok=true;
-  for(unsigned b=0;ok && b<BR_CABLE_SD_BANDS;++b)ok=cable_sd_open_named(&r,b,names[b]);
+  for(unsigned b=0;ok && b<SD_GRID_COUNT;++b)ok=cable_sd_open_named(&r,b,names[b]);
   if(!cable_sd_close(&r))ok=false;
   return ok;
 }
@@ -143,11 +164,11 @@ static bool cable_cal_done(void) {
   // Finalization overwrites raw data in TMP; a failed Done ends the session.
   cable_cal_session.active=false;cable_cal_session.mask=0;
   bool ok=true;
-  for(unsigned b=0;ok && b<BR_CABLE_SD_BANDS;++b)ok=cable_cal_finalize(b);
+  for(unsigned b=0;ok && b<SD_GRID_COUNT;++b)ok=cable_cal_finalize(b);
   if(ok)ok=cable_cal_verify_set(cable_tmp_names);
   if(ok)ok=cable_cal_begin_commit() && cable_cal_verify_set(cable_sd_names) && cable_cal_commit_verified();
   if(!ok && cable_cal_recover()){
-    for(unsigned b=0;b<BR_CABLE_SD_BANDS;++b)(void)cable_file_remove(cable_tmp_names[b]);
+    for(unsigned b=0;b<SD_GRID_COUNT;++b)(void)cable_file_remove(cable_tmp_names[b]);
     (void)cable_file_remove(CAB_TXN_NEW);
   }
   cable_cal_unmount();breeze_measure_sd_finish();return ok;

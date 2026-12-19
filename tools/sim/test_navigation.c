@@ -78,6 +78,7 @@ static void cable_cal_menu_abandon(void){}
 static bool cable_cal_menu_disabled(const menuitem_t *m){(void)m;return false;}
 #define FMT_BMP_FILE 1
 static void menu_sdcard_browse_cb(uint16_t data){assert(data==FMT_BMP_FILE);}
+static void lc_enter(uint16_t data){opened_mode=data;}
 #include "navigation_shared.inc"
 static void menu_back_cb(uint16_t d){(void)d;menu_move_back(false);}
 static void solt_navigation_check(void){
@@ -103,10 +104,7 @@ int main(void){
   breeze_show_launcher();
   assert(ui_mode==UI_MENU && !profi_active && menu_stack[0]==menu_top && area_w==0);
   assert(current_menu_get_count()==9 && !native_owned && selection==1);
-  for(int i=0;i<6;i++) if(i==5) {
-    int old=draws;menu_invoke(i);
-    assert(!native_owned && menu_current_level==0 && draws==old);
-  }
+  menu_invoke(5);assert(opened_mode==H4_MODE_COMPONENTS && menu_current_level==0);
   menu_invoke(2);assert(opened_mode==H4_MODE_ANTENNA_ANALYSIS && menu_current_level==0);
   assert(!strcmp(menu_top[6].label,"Settings") && !strcmp(menu_top[7].label,"Files") && !strcmp(menu_top[8].label,"Profi"));
   for(int i=0;i<9;i++){

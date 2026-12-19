@@ -48,7 +48,7 @@ static const menuitem_t menu_band_range[]={1}, ordinary[]={2}, launcher[]={3}, a
 static const menuitem_t menu_reset_settings[]={7},menu_reset_cal[]={8},menu_reset_profiles[]={9},menu_reset_factory[]={10};
 static menuitem_t band_picker[]={4};
 static const menuitem_t menu_grid_sweep[]={13},menu_sweep_points[]={14,18},menu_bandwidth[]={15},menu_power[]={16},menu_cal[]={17},menu_load_calibration[]={19},menu_save[]={20};
-static const menuitem_t menu_mode_cable_actions[1],menu_mode_tdr_actions[1],menu_mode_cable[1],menu_cable_range[1],menu_mode_loss_actions[1],menu_loss_length[1];
+static const menuitem_t menu_mode_actions[1],menu_mode_cable_actions[1],menu_mode_tdr_actions[1],menu_mode_cable[1],menu_cable_range[1],menu_mode_loss_actions[1],menu_loss_length[1];
 static const menuitem_t menu_theme[]={11}, menu_config[]={12};
 static const menuitem_t *menu_stack[1]={menu_band_range};
 static int menu_current_level;
@@ -69,7 +69,10 @@ static struct {uint32_t state; char label[64];} menu_tile_cache[16];
 #define H4_TILE_CACHE_MAX 16u
 typedef int aa_font_t;
 static const aa_font_t aa_font_22=22,aa_font_17=17,aa_font_13=13;
+static unsigned char painted[320][480];
+static bool checking;
 static void grid_fill(int x,int y,int w,int h,int color) {
+ if(checking)for(int j=y;j<y+h;j++)for(int i=x;i<x+w;i++)++painted[j][i];
  assert(x>=0&&y>=0&&w>0&&h>0&&x+w<=480&&y+h<=320); ++fills;
  if(x==0&&y==19&&w==330&&h==16&&color==BREEZE_HEADER_BG) ++range_clears;
  if(x==0&&y==36&&w==480&&h==284&&color==GRID_BG) ++body_clears;
@@ -90,7 +93,14 @@ static bool menu_is_grid(void){return menu_is_launcher();}
 static int current_menu_get_count(void){return count;}
 static const char *sub_title(void){return menu_stack[0]==menu_band_range?"Band range":menu_stack[0]==band_picker?"Select bands":"Ordinary";}
 '''
-cache = part('static bool menu_tile_changed(', 'static void menu_invalidate_display(')
+cache = part('static bool menu_tile_changed(', '\n#endif')
+flip = part('      lcd_set_flip(VNA_MODE(VNA_MODE_FLIP_DISPLAY));', '    break;')
+cache += '''
+#define VNA_MODE(x) true
+static void lcd_set_flip(bool f){assert(f);}
+static void draw_all(void){}
+static void flip_menu(void){
+''' + flip + '}\n'
 label = part('static unsigned band_selected_count(', 'static void band_sync_plot(') + part('static void band_selection_label(', 'static UI_FUNCTION_ADV_CALLBACK(menu_band_select_acb)')
 geometry = part('#define SUB_X 7', 'static const char *sub_title(')
 # Draw only mock tiles through the actual cache; count header/body fills from
@@ -102,7 +112,9 @@ static void sub_draw(uint32_t mask){
 }
 static void grid_draw(uint32_t mask){sub_draw(mask);}
 '''.replace('i==changed_index','(int)i==changed_index')
-render = part('static void menu_draw(uint32_t mask) {', '\n#if 0\nstatic void erase_menu_buttons')
+render = part('typedef struct {int x,y,w,h;} grid_rect_t;', 'static void menu_tile_paint(') + part('static void menu_clear_gaps(', 'static bool sub_keep_word(') + part('static void menu_draw(uint32_t mask) {', '\n#if 0\nstatic void erase_menu_buttons')
+picker = (root/'cable_picker.inc').read_text()
+render += '\n#define H4_CABLE_PAGE 6\n' + picker[picker.index('static sub_rect_t cable_picker_rect'):picker.index('// Paint one row')]
 main = r'''
 static void geometry_check(void){
  for(int i=0;i<8;i++){
@@ -219,20 +231,45 @@ int main(void){
  for(unsigned i=0;i<32;i++) {memset(&long_bands[i],0,sizeof(long_bands[i]));snprintf(long_bands[i].name,16,"WWWWWWWWWWWWW%02u",i);long_bands[i].start=1000000000u;long_bands[i].stop=1500000000u;}
  band_table=long_bands;band_count=32;band_mask=UINT32_MAX;
  for(unsigned cap=24;cap<=64;cap++) {memset(text,0x55,sizeof(text));band_selection_label(text,cap);assert(strlen(text)<cap&&strchr(text,'\n'));if(cap<64)assert(text[cap]==0x55);if(cap==64)assert(strstr(text,"\n1.000 000 000 GHz - 1.500 000 000 GHz"));}
- menu_draw(UINT32_MAX);assert(full_clears==1&&plot_labels==0&&tile_writes==8);
+ menu_draw(UINT32_MAX);assert(full_clears==0&&plot_labels==0&&tile_writes==8);
  unsigned oldfills=fills;menu_draw(UINT32_MAX);assert(fills==oldfills&&tile_writes==8);
  changed_index=2;menu_draw(UINT32_MAX);assert(fills==oldfills&&tile_writes==9);
- menu_stack[0]=ordinary;menu_draw(UINT32_MAX);assert(body_clears==1&&plot_labels==0&&tile_writes==17);
+ menu_stack[0]=ordinary;menu_draw(UINT32_MAX);assert(body_clears==0&&plot_labels==0&&tile_writes==17);
  assert(sub_hit_test(425,18,8)==-1);
- menu_stack[0]=menu_band_range;menu_draw(UINT32_MAX);assert(body_clears==2&&plot_labels==0&&tile_writes==25);
- menu_stack[0]=band_picker;menu_draw(UINT32_MAX);assert(body_clears==3&&plot_labels==0&&sub_hit_test(425,18,8)==-1);
+ menu_stack[0]=menu_band_range;menu_draw(UINT32_MAX);assert(body_clears==0&&plot_labels==0&&tile_writes==25);
+ menu_stack[0]=band_picker;menu_draw(UINT32_MAX);assert(body_clears==0&&plot_labels==0&&sub_hit_test(425,18,8)==-1);
  assert(range_labels==1&&!strcmp(last_range,"6.940 000 MHz - 14.455 000 MHz"));
  oldfills=fills;menu_draw(UINT32_MAX);assert(fills==oldfills&&range_labels==1);
  band_draft=(h4_range_t){5897500,15452500};menu_draw(UINT32_MAX);
  assert(range_labels==2&&range_clears==1&&!strcmp(last_range,"5.897 500 MHz - 15.452 500 MHz"));
- assert(body_clears==3&&full_clears==1);
+ assert(body_clears==0&&full_clears==0);
  menu_stack[0]=launcher;count=9;menu_draw(UINT32_MAX);assert(menu_drawn_layout==101&&plot_labels==0);
  menu_stack[0]=advanced;menu_draw(UINT32_MAX);assert(menu_drawn_layout==(int)count&&plot_labels==0);
+ unsigned prior=tile_writes;
+ flip_menu();assert(!menu_tile_valid && !menu_drawn_title && menu_drawn_layout<0);
+ menu_draw(UINT32_MAX);assert(tile_writes==prior+9 && menu_stack[0]==advanced);
+ menu_draw(UINT32_MAX);assert(tile_writes==prior+9);
+ const struct {const menuitem_t *menu;unsigned n;} cases[]={
+   {launcher,9},{menu_swr,7},{menu_response,7},{menu_mode_cable,4},
+   {menu_mode_cable_actions,5},{menu_mode_loss_actions,7},{menu_mode_tdr_actions,6},
+   {menu_mode_actions,6},{menu_theme,9},{menu_band_range,8},{menu_cal,5},{menu_cal,6},
+   {menu_grid_sweep,5},{menu_load_calibration,9},{menu_save,3},{menu_cable_range,3},
+   {menu_loss_length,4},{menu_reset_cal,2},{band_picker,10},{band_picker,11},
+   {band_picker,12},{ordinary,1},{ordinary,2},{ordinary,3},{ordinary,4},
+   {ordinary,5},{ordinary,6},{ordinary,7},{ordinary,8},{ordinary,9},{NULL,9}
+ };
+ checking=true;
+ for(unsigned k=0;k<sizeof cases/sizeof cases[0];k++){
+   menu_stack[0]=cases[k].menu;count=cases[k].n;memset(painted,0,sizeof painted);
+   bool cables=!menu_stack[0];
+   menu_clear_gaps(!k,count,cables?cable_picker_rect:NULL);
+   for(unsigned i=0;i<count;i++){
+     if(k){sub_rect_t r=cables?cable_picker_rect(i):sub_rect(i,count);grid_fill(r.x,r.y,r.w,r.h,0);}
+     else {grid_rect_t r=grid_rect(i);grid_fill(r.x,r.y,r.w,r.h,0);}
+   }
+   for(int y=0;y<320;y++)for(int x=0;x<480;x++)assert(painted[y][x]==(y>=36));
+ }
+ puts("Menu coverage: 31 layouts, no gaps, overlap or header writes: PASS");
  puts("Band layout, labels, hidden Plot, and partial redraw routing passed.");
 }
 '''

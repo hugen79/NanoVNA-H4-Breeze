@@ -46,8 +46,8 @@ are absent.
   Invalid Apply, Cancel, Back, mode transitions, Zoom, marker movement and
   opening multi-band detail do not write profiles. Repeating Apply/Plot without
   changed settings does not write the selected store, even when switching between already
-  saved modes or moving SWR markers. The last active mode is recorded when
-  settings actually change. The separate Mode profiles menu is removed.
+  saved modes or moving SWR markers. Startup loads profiles without applying a mode. New saves
+  write H4_MODE_NONE in the existing active-mode field. The separate Mode profiles menu is removed.
   A failed SD write falls back to Flash A/B; a failed Flash write reports an
   error and leaves the previous valid page available. If neither source is
   valid, startup uses defaults.
@@ -130,7 +130,7 @@ access while the computer owns the card.
 
 The two pages at 0x0803A800 and 0x0803B000 are 2048 bytes each. A record is
 1720 bytes: six 32-bit header words (magic, version, record size, sequence,
-band hash, last active mode), nine 188-byte Breeze profiles, and a final
+band hash, unused active-mode field), nine 188-byte Breeze profiles, and a final
 CRC-32/ISO-HDLC word. It contains no Profi record. Each profile is a 68-byte
 range and a 120-byte view. Version 2 rejects previous slot mappings and version-1 records; the existing
 recovery path creates defaults without migration. Future incompatible layouts must bump the version;

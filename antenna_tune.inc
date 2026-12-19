@@ -427,9 +427,9 @@ static void tune_graph_text(int left,int w,int x,int cy,const char *s,
     const aa_glyph_t *g=aa_glyph(font,(unsigned char)*s);
     if (x+g->width>left) {
       const uint8_t *p=font->data+g->offset;
-      unsigned n=0,count=g->width*font->height;
+      unsigned n=0,pending=AA_NO_RUN,count=g->width*font->height;
       while (n<count) {
-        unsigned code=*p++,run=(code>>4)+1;
+        unsigned code=aa_next_run(&p,&pending),run=(code>>4)+1;
         if (run>count-n) break;
         while (run--) {
           tune_pixel(x+n%g->width,y+n/g->width,left,w,palette[code&15]);
@@ -829,7 +829,10 @@ bool ui_tune_frame(bool completed) {
 #ifdef BREEZE_USB
   if (breeze_usb_dialog_active()) return false;
 #endif
-  #ifdef BREEZE_RESPONSE_UI
+#ifdef BREEZE_LC
+  if (ui_mode==UI_LC) return lc_frame();
+#endif
+#ifdef BREEZE_RESPONSE_UI
   if (ui_mode==UI_RESPONSE) return response_frame(completed);
 #endif
 #ifdef BREEZE_CABLE_UI

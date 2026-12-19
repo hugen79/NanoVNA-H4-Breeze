@@ -50,7 +50,7 @@ static void cable_picker_draw_item(unsigned i) {
     if (i>=cp.count) {grid_fill(r.x,r.y,r.w,r.h,GRID_BG);return;}
     bool focused=cp.focus==i;
     pixel_t bg=focused?GRID_SELECTED:GRID_TILE;
-    grid_tile_frame(r.x,r.y,r.w,r.h,bg,focused);
+    menu_tile_paint(r.x,r.y,r.w,r.h,focused?2:1,focused?GRID_HIGHLIGHT:GRID_BORDER,bg);
     char v[12];unsigned n=cp.row[i].tenth;
     plot_printf(v,sizeof(v),"%u.%u%%",n/10,n%10);
     int name_w=r.w-106;
@@ -65,7 +65,7 @@ static void cable_picker_draw_item(unsigned i) {
   bool active=j==0 || (j==1?cp.page!=0:cp.more);
   bool focused=cp.focus==i;
   pixel_t bg=focused && active?GRID_SELECTED:j==0?GRID_EXIT:GRID_TILE;
-  grid_tile_frame(r.x,r.y,r.w,r.h,bg,focused);
+  menu_tile_paint(r.x,r.y,r.w,r.h,focused?2:1,focused?GRID_HIGHLIGHT:GRID_BORDER,bg);
   grid_text(r.x+r.w/2,r.y+r.h/2,labels[j],&aa_font_22,r.w-16,active?GRID_TEXT:GRID_SECONDARY,bg);
 }
 static void cable_picker_message(void) {
@@ -75,9 +75,9 @@ static void cable_picker_open(void) {
   plot_cache_set_cable();memset(&cp,0,sizeof(cp));
   ui_mode=UI_CABLE_PICKER;menu_invalidate_display();
   cable_picker_read();cp.focus=cp.count?0:H4_CABLE_PAGE;
-  grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
+  menu_clear_gaps(false,H4_CABLE_PAGE+3,cable_picker_rect);
   breeze_header_begin("Select cable",36);
-  for (unsigned i=0;i<cp.count;++i) cable_picker_draw_item(i);
+  for (unsigned i=0;i<H4_CABLE_PAGE;++i) cable_picker_draw_item(i);
   if (!cp.count) cable_picker_message();
   for (unsigned i=H4_CABLE_PAGE;i<H4_CABLE_PAGE+3;++i) cable_picker_draw_item(i);
 }

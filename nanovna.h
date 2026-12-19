@@ -1088,6 +1088,7 @@ bool plot_cache_breeze_owned(void); // SWR family only
 void plot_cache_set_response(void);
 void plot_cache_set_antenna(void);
 void plot_cache_set_cable(void);
+void plot_cache_set_lc(void);
 void plot_cache_set_tdr(void);
 bool plot_cache_tdr_owned(void);
 bool plot_cache_cable_owned(void);
@@ -1423,6 +1424,7 @@ void load_default_properties(void);
 uint32_t caldata_checksum_update(uint32_t value, const void *start, size_t len);
 bool breeze_measure_sd_s11(freq_t hz, float terms[CAL_TYPE_COUNT][2], float out[2], bool first);
 bool breeze_measure_sd_standard(freq_t start,freq_t stop,unsigned channel);
+unsigned breeze_sweep_stack_free(void);
 void breeze_measure_sd_finish(void);
 bool ui_cable_adaptive_idle(void);
 int caldata_save_only(uint32_t id);

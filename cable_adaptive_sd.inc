@@ -4,6 +4,19 @@
  * no screen drawing, capture, or profile writes while a file is open.
  * measured[][] is scratch until a fresh ordinary sweep has completed. */
 #include "breeze_cable_adaptive.h"
+#ifdef BREEZE_LC
+#include "breeze_lc.h"
+#endif
+// Shared by OSL acquisition, the file header and validation on read.
+static uint32_t sd_grid_edge(unsigned band, unsigned end) {
+#ifdef BREEZE_LC
+  if(lc_active) {
+    static const uint32_t edge[]={BR_CABLE_SD_START,LC_MID_HZ,LC_HIGH_HZ,LC_MAX_HZ,BR_CABLE_SD_UHF_STOP};
+    return edge[band+end];
+  }
+#endif
+  return end?cable_cal_stop(band):cable_cal_start(band);
+}
 #define CAB_SD_BLOCK 256u
 #define CAB_SD_TERMS 3u
 #define CAB_SD_HEADER offsetof(properties_t,_cal_data)
@@ -17,11 +30,24 @@ typedef struct {
   uint16_t base,count;
   uint8_t band,verified;
   bool open,first,transactional;
+#ifdef BREEZE_LC
+  uint32_t *checksums,generation;
+  bool cancelled,cached;
+#endif
 } cable_sd_reader_t;
 
+static bool cable_sd_cancel(cable_sd_reader_t *r) {
+  if(!operation_requested)return false;
+#ifdef BREEZE_LC
+  r->cancelled=true;
+#else
+  (void)r;
+#endif
+  return true;
+}
 static bool cable_sd_read_exact(cable_sd_reader_t *r,void *dst,UINT bytes) {
   UINT n=0;
-  return (r->transactional || !operation_requested) && f_read(fs_file,dst,bytes,&n)==FR_OK && n==bytes;
+  return (r->transactional || !cable_sd_cancel(r)) && f_read(fs_file,dst,bytes,&n)==FR_OK && n==bytes;
 }
 static bool cable_sd_close(cable_sd_reader_t *r) {
   if(!r->open)return true;
@@ -29,9 +55,13 @@ static bool cable_sd_close(cable_sd_reader_t *r) {
   return f_close(fs_file)==FR_OK;
 }
 static bool cable_sd_open_named(cable_sd_reader_t *r,unsigned band,const char *name) {
+#ifdef BREEZE_LC
+  if(band>=SD_GRID_COUNT)return false;
+#else
   if(band>=BR_CABLE_SD_BANDS)return false;
+#endif
   if(r->open && r->band==band)return true;
-  if(!cable_sd_close(r)||(!r->transactional && operation_requested))return false;
+  if(!cable_sd_close(r)||(!r->transactional && cable_sd_cancel(r)))return false;
   if(f_open(fs_file,name,FA_OPEN_EXISTING|FA_READ)!=FR_OK)return false;
   r->open=true;r->band=band;r->count=0;
   if(f_size(fs_file)!=sizeof(properties_t))return false;
@@ -43,12 +73,32 @@ static bool cable_sd_open_named(cable_sd_reader_t *r,unsigned band,const char *n
   CAB_FIELD(magic,magic);CAB_FIELD(start,_cal_frequency0);CAB_FIELD(stop,_cal_frequency1);
   CAB_FIELD(points,_cal_sweep_points);CAB_FIELD(status,_cal_status);CAB_FIELD(power,_cal_power);CAB_FIELD(load,_cal_load_r);
 #undef CAB_FIELD
-  const uint16_t required=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_EX;
-  if(magic!=PROPERTIES_MAGIC || start!=cable_cal_start(band) ||
-     stop!=cable_cal_stop(band) || points!=SWEEP_POINTS_MAX ||
+  uint16_t required=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER|CALSTAT_ET|CALSTAT_EX;
+#ifdef BREEZE_LC
+  if(lc_active){
+    uint32_t id;
+    memcpy(&id,scratch+offsetof(properties_t,_reserved1[6]),sizeof id);
+    required=CALSTAT_APPLY|CALSTAT_ED|CALSTAT_ES|CALSTAT_ER;
+    if(status!=required || !id || (r->generation && r->generation!=id))return false;
+    r->generation=id;
+  }
+#endif
+  if(magic!=PROPERTIES_MAGIC || start!=sd_grid_edge(band,0) ||
+     stop!=sd_grid_edge(band,1) || points!=SWEEP_POINTS_MAX ||
      (status&required)!=required || power!=current_props._power || load!=50.0f)return false;
   r->start=start;r->stop=stop;
   if(r->verified&(1u<<band))return true;
+#ifdef BREEZE_LC
+  // During idle retries check the generation, header and stored checksum.
+  // Entry, zero, periodic validation and error recovery always hash all bytes.
+  if(r->cached){
+    uint32_t stored;
+    if(f_lseek(fs_file,offsetof(properties_t,checksum))!=FR_OK ||
+       !cable_sd_read_exact(r,&stored,sizeof stored) || stored!=r->checksums[band])return false;
+    r->verified|=1u<<band;
+    return true;
+  }
+#endif
   // Same rotate/add checksum as internal Flash, WITHOUT the internal slot tag.
   // Verify the whole existing .cal, including all five error terms and header.
   uint32_t sum=caldata_checksum_update(0,scratch,CAB_SD_HEADER);
@@ -60,15 +110,17 @@ static bool cable_sd_open_named(cable_sd_reader_t *r,unsigned band,const char *n
   }
   uint32_t stored;
   if(!cable_sd_read_exact(r,&stored,sizeof stored) || stored!=sum)return false;
+#ifdef BREEZE_LC
+  if(r->checksums)r->checksums[band]=stored;
+#endif
   r->verified|=1u<<band;
   return true;
 }
 static bool cable_sd_open(cable_sd_reader_t *r,unsigned band) {
   return cable_sd_open_named(r,band,cable_sd_names[band]);
 }
-static bool cable_sd_sample(void *ctx,unsigned band,uint32_t hz,float out[2]) {
-  cable_sd_reader_t *r=ctx;
-  if(operation_requested || !cable_sd_open(r,band) || hz<r->start || hz>r->stop)return false;
+static bool cable_sd_terms(cable_sd_reader_t *r,unsigned band,uint32_t hz,float terms[][2],unsigned *index,float *weight) {
+  if(cable_sd_cancel(r) || !cable_sd_open(r,band) || hz<r->start || hz>r->stop)return false;
   const uint32_t n=SWEEP_POINTS_MAX-1,span=r->stop-r->start;
   uint32_t i=(uint64_t)(hz-r->start)*n/span;
   if(i>=n)i=n-1;
@@ -103,13 +155,20 @@ static bool cable_sd_sample(void *ctx,unsigned band,uint32_t hz,float out[2]) {
     r->base=base;r->count=count;
   }
   float k=(float)((int32_t)hz-(int32_t)f0)/(float)(f1-f0);
-  float terms[CAL_TYPE_COUNT][2];
+  if(index)*index=i;
+  if(weight)*weight=k;
   unsigned char *scratch=(unsigned char *)&measured;
   for(unsigned t=0;t<CAB_SD_TERMS;++t) {
     float v[2][2];
     memcpy(v,scratch+(t*CAB_SD_BLOCK+i-r->base)*2*sizeof(float),sizeof v);
     for(unsigned c=0;c<2;++c)terms[t][c]=hz==f0?v[0][c]:hz==f1?v[1][c]:v[0][c]+k*(v[1][c]-v[0][c]);
   }
+  return true;
+}
+static bool cable_sd_sample(void *ctx,unsigned band,uint32_t hz,float out[2]) {
+  cable_sd_reader_t *r=ctx;
+  float terms[CAL_TYPE_COUNT][2];
+  if(!cable_sd_terms(r,band,hz,terms,NULL,NULL))return false;
   bool ok=breeze_measure_sd_s11(hz,terms,out,r->first);
   r->first=false;
   return ok;

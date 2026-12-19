@@ -364,6 +364,11 @@ static void profiles_check(void){
  assert(lastsaveid==NO_SAVE_SLOT&&!(cal_status&CALSTAT_APPLY));
  puts("Independent SWR/Multi/Profi setup, pause, CW, corrections, shared C0, unsaved/incompatible/missing calibration: PASS");
 }
+static void load_then_select(h4_mode_id id){
+ mode_disk_load();
+ assert(mode_active==H4_MODE_NONE);
+ menu_mode_open_cb(id);
+}
 static void storage_check(void){
  memset(pages,0xff,sizeof(pages));
  uint32_t previous=start;mode_disk_load();assert(start==previous&&save_errors==0);
@@ -375,15 +380,21 @@ static void storage_check(void){
  menu_mode_open_cb(H4_MODE_SWR);mode_disk_save(true);assert(write_count==w);
  set_sweep_range(7000000,7100000);mode_disk_save(false);assert(write_count==w);
  mode_disk_save(true);assert(write_count==w+1&&h4_store_valid(&pages[1].record,&mode_disk_limits));
- set_sweep_range(3500000,3800000);mode_disk_load();assert(mode_active==H4_MODE_SWR&&start==7000000&&stop==7100000);
+ assert(pages[1].record.active==H4_MODE_NONE);
+ // A previously saved mode must not replace the live boot range.
+ h4_store_pack(&pages[1].record,pages[1].record.sequence,mode_band_hash(),H4_MODE_SWR);
+ assert(pages[1].record.active==H4_MODE_SWR);
+ set_sweep_range(3500000,3800000);mode_disk_load();
+ assert(mode_active==H4_MODE_NONE && start==3500000 && stop==3800000);
+ menu_mode_open_cb(H4_MODE_SWR);assert(mode_active==H4_MODE_SWR&&start==7000000&&stop==7100000);
  assert(h4_mode_range_for(H4_MODE_MULTI)->range.start==14000000&&h4_mode_range_for(H4_MODE_PROFI)->range.start==433000000);
  h4_mode_range_for(H4_MODE_PROFI)->range.start=12345678;
- mode_disk_load();assert(h4_mode_range_for(H4_MODE_PROFI)->range.start==12345678);
+ load_then_select(H4_MODE_SWR);assert(h4_mode_range_for(H4_MODE_PROFI)->range.start==12345678);
  fail_write=true;set_sweep_range(1800000,2000000);mode_disk_save(true);fail_write=false;
  assert(save_errors==1);
- mode_disk_load();assert(start==7000000&&stop==7100000);
+ load_then_select(H4_MODE_SWR);assert(start==7000000&&stop==7100000);
  menu_profi_open_cb(0);w=write_count;mode_disk_save(true);mode_disk_load();assert(write_count==w&&profi_active);
- menu_profi_back_cb(0);mode_active=H4_MODE_NONE;mode_disk_load();assert(!profi_active&&stop==7100000);
+ menu_profi_back_cb(0);mode_active=H4_MODE_NONE;load_then_select(H4_MODE_SWR);assert(!profi_active&&stop==7100000);
  // Independent selected-band masks survive the same boot loader.
  menu_mode_open_cb(H4_MODE_SWR);
  band_last_mask=1u<<3;band_last_manual=false;band_applied=true;
@@ -397,7 +408,7 @@ static void storage_check(void){
  set_sweep_range(band_last.start,band_last.stop);mode_disk_save(true);
  memset(h4_mode_range_for(H4_MODE_SWR),0,sizeof(h4_mode_range));
  memset(h4_mode_range_for(H4_MODE_MULTI),0,sizeof(h4_mode_range));
- mode_active=H4_MODE_NONE;mode_disk_load();
+ mode_active=H4_MODE_NONE;load_then_select(H4_MODE_MULTI);
  assert(mode_active==H4_MODE_MULTI&&band_last_mask==((1u<<1)|(1u<<5))&&band_visibility.applied);
  menu_mode_open_cb(H4_MODE_SWR);assert(band_last_mask==(1u<<3)&&start==7000000&&stop==7200000&&!band_visibility.applied);
  puts("Profile Flash adapter: changed-only Apply/Plot saves, A/B, independent band masks, interrupted write, independent Profi: PASS");
@@ -415,21 +426,21 @@ static void hybrid_check(void){
  mode_disk_save(true);assert(sd_writes==2&&write_count==w);
  // SD remains authoritative even when the Flash fallback later gets a newer sequence.
  sd_present=false;set_sweep_range(28000000,29000000);mode_disk_save(true);assert(write_count==w+1);
- sd_present=true;mode_disk_load();assert(start==10000000&&stop==10100000);
+ sd_present=true;load_then_select(H4_MODE_SWR);assert(start==10000000&&stop==10100000);
  w=write_count;unsigned d=sd_deletes,sw=sd_writes;
  // A version mismatch is replaced by the newest Flash profile, without migration.
- sd_file.record.version++;mode_disk_load();assert(start==28000000&&stop==29000000);
+ sd_file.record.version++;load_then_select(H4_MODE_SWR);assert(start==28000000&&stop==29000000);
  assert(sd_deletes==d+1&&sd_writes==sw+1&&write_count==w);
  assert(h4_store_valid(&sd_file.record,&mode_disk_limits));
  // CRC damage and truncated file are also replaced, but read errors never delete files.
- sd_file.record.checksum^=1;mode_disk_load();assert(sd_deletes==d+2&&sd_writes==sw+2);
- sd_length=12;mode_disk_load();assert(sd_deletes==d+3&&sd_writes==sw+3);
- d=sd_deletes;sw=sd_writes;sd_read_error=true;mode_disk_load();assert(start==28000000&&sd_deletes==d&&sd_writes==sw);
+ sd_file.record.checksum^=1;load_then_select(H4_MODE_SWR);assert(sd_deletes==d+2&&sd_writes==sw+2);
+ sd_length=12;load_then_select(H4_MODE_SWR);assert(sd_deletes==d+3&&sd_writes==sw+3);
+ d=sd_deletes;sw=sd_writes;sd_read_error=true;load_then_select(H4_MODE_SWR);assert(start==28000000&&sd_deletes==d&&sd_writes==sw);
  set_sweep_range(7000000,7100000);mode_disk_save(true);assert(write_count==w+1&&sd_deletes==d&&sd_writes==sw&&sd_errors==1);
- sd_read_error=false;mode_disk_load();assert(start==28000000); // valid SD wins by policy
+ sd_read_error=false;load_then_select(H4_MODE_SWR);assert(start==28000000); // valid SD wins by policy
  // If SD write fails, Flash fallback is still available without the card.
  sd_write_error=true;set_sweep_range(3500000,3800000);mode_disk_save(true);assert(write_count==w+2&&sd_errors==2);
- sd_write_error=false;sd_present=false;mode_disk_load();assert(start==3500000&&stop==3800000);
+ sd_write_error=false;sd_present=false;load_then_select(H4_MODE_SWR);assert(start==3500000&&stop==3800000);
  // USB MSC owns the SD workspace; neither load nor save may access it.
  sd_present=true;sd_usb=true;w=write_count;mode_disk_save(true);mode_disk_load();assert(write_count==w&&sd_writes==sw&&!mode_sd_reset());sd_usb=false;
  // Reset removes only the profile file; absent card/file is harmless.
@@ -474,7 +485,7 @@ static void response_profile_check(void){
  assert(sd_file.record.profile[H4_MODE_RESPONSE].range.swr_limit==BR_SCALE_AUTO_MIN);
  set_sweep_range(10000000,30000000);mode_disk_save(true);
  assert(rr->swr_scale==BR_SCALE_AUTO_BOTH && rr->swr_limit==BR_SCALE_AUTO_MIN);
- menu_mode_open_cb(H4_MODE_SWR);mode_active=H4_MODE_NONE;mode_disk_load();
+ menu_mode_open_cb(H4_MODE_SWR);mode_active=H4_MODE_NONE;load_then_select(H4_MODE_RESPONSE);
  assert(mode_active==H4_MODE_RESPONSE && start==10000000 && stop==30000000 && !band_visibility.applied);
  assert(sweep_points==301&&config._bandwidth==11&&current_props._power==3);
  assert(trace[1].type==TRC_PHASE && trace[1].channel==1 && current_props._measure==MEASURE_NONE);
@@ -483,7 +494,7 @@ static void response_profile_check(void){
  response_graph_acb(0,NULL);
  assert(response_graph()==BR_GRAPH_S21_ONLY && !trace[1].enabled);
  mode_disk_save(true);
- menu_mode_open_cb(H4_MODE_SWR);mode_active=H4_MODE_NONE;mode_disk_load();
+ menu_mode_open_cb(H4_MODE_SWR);mode_active=H4_MODE_NONE;load_then_select(H4_MODE_RESPONSE);
  assert(mode_active==H4_MODE_RESPONSE && response_graph()==BR_GRAPH_S21_ONLY);
  assert(trace[0].enabled && trace[0].channel==1 && trace[0].type==TRC_LOGMAG);
  response_graph_acb(0,NULL);assert(response_graph()==BR_GRAPH_S21_SWR && trace[1].enabled);
@@ -535,7 +546,7 @@ static void antenna_profile_check(void){
  band_visibility.applied=false;
  h4_mode_range *r=h4_mode_range_for(H4_MODE_ANTENNA_ANALYSIS);r->swr_scale=3;r->swr_limit=2;
  response_plot_cb(0);assert(response_open_calls==1);assert(h4_store_valid(&sd_file.record,&mode_disk_limits));
- assert(sd_file.record.active==H4_MODE_ANTENNA_ANALYSIS);
+ assert(sd_file.record.active==H4_MODE_NONE);
  assert(sd_file.record.profile[H4_MODE_ANTENNA_ANALYSIS].view.measure==H4_ANT_ANALYSIS_RES);
  assert(sd_file.record.profile[H4_MODE_ANTENNA_ANALYSIS].view.tr[1].type==TRC_ZPHASE);
  assert(sd_file.record.profile[H4_MODE_ANTENNA_ANALYSIS].view.tr[3].smith==1);
@@ -548,7 +559,7 @@ static void antenna_profile_check(void){
  assert(sweep_points==301 && config._bandwidth==19 && current_props._power==2);
  menu_profi_open_cb(0);assert(profi_active && mode_active==H4_MODE_PROFI);
  set_sweep_points(101);set_bandwidth(7);set_power(0);menu_profi_back_cb(0);
- mode_active=H4_MODE_NONE;mode_disk_load();
+ mode_active=H4_MODE_NONE;load_then_select(H4_MODE_ANTENNA_ANALYSIS);
  assert(mode_active==H4_MODE_ANTENNA_ANALYSIS && antenna_graph()==2 && current_props._measure==MEASURE_NONE);
  assert(antenna_analysis()==H4_ANT_ANALYSIS_RES);
  assert(sweep_points==201 && config._bandwidth==19 && current_props._power==2 && !band_visibility.applied);
@@ -579,7 +590,7 @@ static void cable_profile_check(void){
  mode_disk_save(true);
  menu_mode_open_cb(H4_MODE_RESPONSE);menu_mode_open_cb(H4_MODE_CABLE);
  assert(r->swr_scale==1&&r->swr_limit==1&&velocity_factor==82&&r->expansion==5&&real_cable_len==12.5f);
- mode_active=H4_MODE_NONE;mode_disk_load();
+ mode_active=H4_MODE_NONE;load_then_select(H4_MODE_CABLE);
  assert(mode_active==H4_MODE_CABLE&&r->swr_scale==1&&r->swr_limit==1&&velocity_factor==82&&r->expansion==5&&real_cable_len==12.5f);
  assert(current_props._measure==MEASURE_NONE&&sizeof(h4_store_record)==1720);
  puts("Cable Analysis: defaults, selector persistence, SD reload, native measurement disabled: PASS");
@@ -597,7 +608,7 @@ static void loss_profile_check(void){
  menu_mode_open_cb(H4_MODE_CABLE);assert(velocity_factor==82);
  menu_mode_open_cb(H4_MODE_CABLE_LOSS);
  assert(r->swr_scale==H4_LENGTH_AUTO && r->swr_limit==1 && velocity_factor==69 && r->expansion==5 && real_cable_len==15.0f);
- mode_disk_save(true);mode_active=H4_MODE_NONE;mode_disk_load();
+ mode_disk_save(true);mode_active=H4_MODE_NONE;load_then_select(H4_MODE_CABLE_LOSS);
  assert(mode_active==H4_MODE_CABLE_LOSS && r->swr_scale==H4_LENGTH_AUTO && r->swr_limit==1 && velocity_factor==69 && r->expansion==5);
  puts("Cable Loss profile: independent method / length mode / VF / SD reload, unchanged record: PASS");
 }
@@ -619,7 +630,7 @@ static void tdr_profile_check(void){
  tdr_range_acb(0,NULL);tdr_window_acb(0,NULL);mode_disk_save(true);
  menu_mode_open_cb(H4_MODE_CABLE);assert(velocity_factor==82 && c->expansion==5);
  menu_mode_open_cb(H4_MODE_TDR);assert(r->cable_len==50 && r->swr_scale==2 && velocity_factor==82 && r->expansion==3);
- mode_disk_save(true);mode_active=H4_MODE_NONE;mode_disk_load();
+ mode_disk_save(true);mode_active=H4_MODE_NONE;load_then_select(H4_MODE_TDR);
  assert(mode_active==H4_MODE_TDR && r->cable_len==50 && r->swr_scale==2 && r->expansion==3 && sizeof(h4_store_record)==1720);
  puts("Cable TDR profile: six ranges, three windows, fractional VF, independent mode and SD reload: PASS");
 }

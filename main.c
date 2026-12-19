@@ -131,7 +131,8 @@ static uint16_t p_sweep = 0;
 float measured[2][SWEEP_POINTS_MAX][2];
 
 #undef VERSION
-#define VERSION "1.2.50"
+#include "breeze_version.h"
+#define VERSION BREEZE_BASE_VERSION
 
 // Version text, displayed in Config->Version menu, also send by info command
 const char *info_about[]={
@@ -225,7 +226,22 @@ static void measurementDataSmooth(uint16_t ch_mask){
 }
 #endif
 
-static THD_WORKING_AREA(waThread1, 1024);
+static THD_WORKING_AREA(waThread1, 1536);
+// 0060c: lowest observed untouched prefix of the sweep stack since boot.
+// Mirror chThdCreateStatic: the aligned thread descriptor lives at the top.
+unsigned breeze_sweep_stack_free(void) {
+#if CH_DBG_FILL_THREADS == TRUE
+  static uint16_t minimum = sizeof(waThread1) - PORT_GUARD_PAGE_SIZE -
+                            MEM_ALIGN_NEXT(sizeof(thread_t), PORT_STACK_ALIGN);
+  const volatile uint8_t *base = (const volatile uint8_t *)waThread1 + PORT_GUARD_PAGE_SIZE;
+  unsigned n = 0;
+  while (n < minimum && base[n] == CH_DBG_STACK_FILL_VALUE) ++n;
+  minimum = n;
+  return n;
+#else
+#error "Sweep stack diagnostics require CH_DBG_FILL_THREADS"
+#endif
+}
 static THD_FUNCTION(Thread1, arg)
 {
   (void)arg;

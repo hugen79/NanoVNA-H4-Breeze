@@ -59,7 +59,7 @@ breeze_plot_memory_t breeze_plot_memory;
 #define trace_index (breeze_plot_memory.native)
 _Static_assert(TRACE_INDEX_COUNT==5, "H4 native trace count");
 // Ownership changes only in the sweep/UI thread, never in DMA or IRQs.
-enum {PLOT_OWNER_SWR, PLOT_OWNER_NATIVE, PLOT_OWNER_RESPONSE, PLOT_OWNER_ANTENNA, PLOT_OWNER_CABLE, PLOT_OWNER_TDR};
+enum {PLOT_OWNER_SWR, PLOT_OWNER_NATIVE, PLOT_OWNER_RESPONSE, PLOT_OWNER_ANTENNA, PLOT_OWNER_CABLE, PLOT_OWNER_TDR, PLOT_OWNER_LC};
 static uint8_t plot_owner; // BSS starts in the SWR family.
 static bool native_cache_ready;
 _Static_assert(sizeof(trace_index)==8020, "H4 native cache size");
@@ -927,6 +927,7 @@ void plot_cache_set_native(bool native) {
 void plot_cache_set_response(void) {plot_cache_set_owner(PLOT_OWNER_RESPONSE);}
 void plot_cache_set_antenna(void) {plot_cache_set_owner(PLOT_OWNER_ANTENNA);}
 void plot_cache_set_tdr(void) {plot_cache_set_owner(PLOT_OWNER_TDR);}
+void plot_cache_set_lc(void) {plot_cache_set_owner(PLOT_OWNER_LC);}
 void plot_cache_set_cable(void) {plot_cache_set_owner(PLOT_OWNER_CABLE);}
 #endif
 

@@ -44,9 +44,9 @@ navigation = [part(ui, 'static const menuitem_t menu_calop[] = {', '\nconst menu
               part(ui, 'const menuitem_t menu_top[] = {', '\n#ifdef H4_GRID_MENU\nstatic bool band_back_apply'),
               part(ui, 'static int current_menu_get_count(void) {', '\n/*\nstatic void\nmenu_move_top'),
               part(ui, '#ifdef H4_GRID_MENU\nstatic bool launcher_available(int i) {', '\n//===='),
-              part(ui, 'typedef struct {int x,y,w,h;} grid_rect_t;', 'static bool launcher_active'),
+              part(ui, 'typedef struct {int x,y,w,h;} grid_rect_t;', 'static void menu_tile_paint('),
               part(ui, 'static int grid_hit_test(int x, int y) {', '\n// UI 0.2:'),
-              part(ui, 'static void breeze_show_launcher(void) {', '\n#endif'),
+              part(ui, 'static void breeze_show_launcher(void) {', '\n#endif\n\n//  Menu mode processing'),
               part(ui, 'static void ui_mode_menu(void) {', 'static void ui_menu_lever'),
               part(ui, 'static void ui_mode_normal(void) {', '#define MARKER_SPEEDUP')]
 Path(sys.argv[1]).with_name('navigation_shared.inc').write_text('\n'.join(navigation))

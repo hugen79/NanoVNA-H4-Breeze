@@ -22,6 +22,7 @@
 #define H4_UI_CCM_ZERO
 #define H4_UI_CCM_INIT
 #define _USE_MARKER_SET_ 2
+#define MARKERS_MAX 8
 #define _BMP8(d) ((d)&255)
 #define _BMP16(d) (((d)>>8)&255),((d)&255)
 #define _BMP24(d) (((d)>>16)&255),_BMP16(d)
@@ -77,7 +78,7 @@ static bool grid_menu_visible;
 static int menu_drawn_layout;
 static const char *menu_drawn_title;
 #include "shared.inc"
-enum { UI_MENU, UI_TUNE, UI_MULTI, UI_RESPONSE, UI_CABLE, UI_TDR };
+enum { UI_MENU, UI_TUNE, UI_MULTI, UI_RESPONSE, UI_CABLE, UI_TDR, UI_LC };
 #define EVT_UP 1
 #define EVT_DOWN 2
 #define EVT_BUTTON_SINGLE_CLICK 4
@@ -237,7 +238,10 @@ static void mode_open_actions(void){menu_current_level=0;plot_cache_set_native(f
 static void menu_draw(int mask);
 static void touch_wait_release(void){}
 static bool host_long_push;
-static uint16_t btn_wait_release(void){if(host_long_push){host_long_push=false;return EVT_BUTTON_DOWN_LONG;}return 0;}
+static unsigned sim_q_repeats;
+static uint16_t btn_wait_release(void){
+  if(sim_q_repeats){--sim_q_repeats;return EVT_UP;}
+  if(host_long_push){host_long_push=false;return EVT_BUTTON_DOWN_LONG;}return 0;}
 static unsigned get_buttons(void){return 0;}
 static void chThdSleepMilliseconds(unsigned ms){host_ticks+=ms;}
 static int simulated_mv=3980;
@@ -246,6 +250,12 @@ static int adc_vbat_read(void){return simulated_mv;}
 #define CH_CFG_ST_FREQUENCY 1000u
 #include "breeze_cable_adaptive.h"
 static bool menu_is_grid(void){return host_launcher;}
+#define BREEZE_LC 1
+static bool lc_active;
+static void lc_enter(uint16_t data);
+static bool lc_frame(void);
+static unsigned sim_stack_free=1024;
+static unsigned breeze_sweep_stack_free(void){return sim_stack_free;}
 #include "header_shared.inc"
 static bool save_ppm(const char *path){
   FILE *fp=fopen(path,"wb"); if(!fp){perror(path);return false;}
@@ -345,6 +355,30 @@ static void ui_mode_normal(void){mode_open_actions();tune_open(0);}
 static void host_show_launcher(void){
   host_launcher=true;ui_mode=UI_MENU;menu_invalidate_display();
 }
+// Render actual LC control and display code with mock RF/SD boundary.
+#define meter (breeze_plot_memory.lc)
+static void plot_cache_set_lc(void){plot_cache_set_cable();}
+static void breeze_show_launcher(void){lc_active=false;host_show_launcher();}
+static bool breeze_usb_storage_active(void){return false;}
+#include "breeze_lc.inc"
+static bool sim_q_read(uint32_t f,lc_sample *v){
+  if(meter.z_plot){
+    double omega=2*M_PI*f;
+    v->x=omega*4.052847e-9-1/(omega*1e-8);
+    v->r=.16;v->mag2=v->r*v->r+v->x*v->x;
+    return true;
+  }
+  double mhz=f*1.e-6,w=2*M_PI*mhz,r=.38+.82*sqrt(mhz),x=w*4.7;
+  double a=1-w*.000005*x,b=w*.000005*r;
+  v->r=r/(a*a+b*b);v->x=(x*a-r*b)/(a*a+b*b);return true;
+}
+static void lc_refresh(void){
+  meter.first=false;meter.cal=true;meter.ready=true;meter.notice[0]=0;
+  if(meter.plot)lc_q_scan(&meter,sim_q_read);
+}
+static bool lc_track(void){return true;}
+static void lc_reset_adapter(void){meter.mask=0;meter.ready=false;}
+#include "lc_meter.inc"
 static void host_open_mode(h4_mode_id id){
   mode_active=id;mode_open_actions();ui_mode=UI_MENU;
 }
@@ -1530,8 +1564,154 @@ static void test_tdr_ui(void){
   *p=saved;velocity_factor=old_vf;host_tdr_uhf=true;host_tdr_short=false;host_tdr_status=BR_SD_USED;
   puts("Cable TDR UI: continuous frames, signed curve, marker/zoom, joystick, memory, stale/retry, reduced bandwidth, cache release: PASS");
 }
-static bool launcher_available(int i){return i>=0 && i<9 && i!=5;}
+static bool launcher_available(int i){return i>=0 && i<9;}
 #include "launcher_shared.inc"
+#include "breeze_about.inc"
+static void test_about(void){
+  simulated_mv=3980;sim_stack_free=464;lc_active=false;sweep_points=401;
+  grid_fill(0,0,480,36,BREEZE_HEADER_BG);
+  grid_fill(0,35,480,1,BREEZE_HEADER_RULE);
+  breeze_header_title("About",15,224);
+  about_static();
+  int previous=-2;
+  about_live("2026/12/19  12:34:56  (LSI)",breeze_header_update(true,true),&previous);
+  assert(breeze_header_cal==BREEZE_CAL_HIDDEN && save_ppm("build/about.ppm"));
+  bulk_calls=pixels_written=0;
+  about_live(NULL,breeze_header_update(false,true),&previous);
+  assert(!pixels_written && !bulk_calls);
+  about_live(NULL,3981,&previous);assert(pixels_written && pixels_written<4000);
+}
+static void test_lc_screen(void){
+  host_launcher=false;simulated_mv=3980;operation_requested=0;lc_enter(0);
+  lc_workspace *w=&breeze_plot_memory.lc;
+  assert(ui_mode==UI_LC && lc_active && !w->cal);
+  assert(breeze_header_cal==BREEZE_CAL_HIDDEN);
+  lc_touch(300,299);assert(!w->zero);
+  w->nominal=47;w->filtered=47.32f;w->srf=0;w->hz=91995902;w->mask=3;
+  ui_tune_frame(false);assert(w->ready);
+  char buf[16];const char *unit;
+  lc_format(buf,sizeof buf,&unit);assert(!strcmp(buf,"47.32")&&!strcmp(unit,"nH"));
+  assert(breeze_header_cal==BREEZE_CAL_OK);
+  sim_stack_free=464;lc_update();
+  assert(save_ppm("build/lc-nh.ppm"));
+  bulk_calls=pixels_written=0;lc_update();assert(!bulk_calls&&!pixels_written);
+  w->nominal=-1;w->filtered=102.4f;w->srf=0;w->hz=31250000;
+  lc_update();lc_format(buf,sizeof buf,&unit);assert(!strcmp(buf,"102.4")&&!strcmp(unit,"pF"));
+  assert(q_available());
+  assert(save_ppm("build/lc-pf.ppm"));
+  w->filtered=10000;w->srf=25000000;lc_update();
+  lc_touch(414,298);ui_tune_frame(false);assert(w->plot && w->z_plot && w->ready);
+  assert(w->peak==100 && qhz(100)==25000000 && w->q[200]);
+  q_move(53);assert(save_ppm("build/plot-z.ppm"));
+  memcpy(reference,frame,sizeof frame);q_plot(-1);assert(!memcmp(reference,frame,sizeof frame));
+  lc_touch(165,298);ui_tune_frame(false);assert(w->q_full && qhz(200)==100000000);
+  q_move(135);unsigned zheld=qhz(w->cursor);
+  lc_touch(310,298);ui_tune_frame(false);assert(w->z_plot && qhz(w->cursor)==zheld);
+  assert(save_ppm("build/plot-z-full.ppm"));
+  lc_touch(35,298);ui_tune_frame(false);assert(!w->plot);
+  w->ready=true;w->cal=true;
+  w->nominal=1;w->filtered=4700;w->hz=1650000;w->srf=32600000;w->mask=1;w->focus=2;
+  lc_update();lc_format(buf,sizeof buf,&unit);assert(!strcmp(buf,"4.70")&&!strcmp(unit,S_MICRO "H"));
+  assert(save_ppm("build/lc-uh.ppm"));
+  memcpy(reference,frame,sizeof frame);lc_background();assert(!memcmp(reference,frame,sizeof frame));
+  w->mask=3;w->srf=32631580;w->hz=22000000;
+  lc_touch(414,298);assert(w->plot && w->q_pending);
+  ui_tune_frame(false);assert(w->ready && w->q[w->peak]==986 && abs((int)w->peak-100)<=6);
+  assert(save_ppm("build/plot-q.ppm"));
+  lc_touch(251,170);assert(w->cursor==100);
+  lc_lever(EVT_UP);assert(w->cursor==101);
+  sim_q_repeats=9;lc_lever(EVT_UP);assert(w->cursor==113 && !sim_q_repeats);
+  unsigned held=qhz(w->cursor);
+  w->q[113]=0;w->peak=0;
+  lc_touch(310,298);ui_tune_frame(false);
+  assert(w->cursor==113 && qhz(w->cursor)==held && w->q[113] && w->q[w->peak]==986);
+  pixel_t saved_manual=breeze_theme.marker_manual,saved_auto=breeze_theme.marker_auto;
+  breeze_theme.marker_manual=RGB565(255,0,255);breeze_theme.marker_auto=RGB565(0,255,255);
+  q_plot(-1);
+  int positions[]={0,200,w->peak,w->peak+1,0,200};
+  for(unsigned j=0;j<sizeof positions/sizeof positions[0];j++){
+    q_move(positions[j]);memcpy(reference,frame,sizeof frame);q_plot(-1);
+    assert(!memcmp(reference,frame,sizeof frame));
+    int manual=0,automatic=0;
+    for(int y=90;y<=250;y++)for(int x=35;x<=467;x++){
+      manual+=frame[y][x]==breeze_theme.marker_manual;
+      automatic+=frame[y][x]==breeze_theme.marker_auto;
+    }
+    assert(manual && automatic);
+  }
+  lc_lever(EVT_UP);assert(w->cursor==200);
+  lc_touch(35,128);lc_lever(EVT_DOWN);assert(!w->cursor);
+  breeze_theme.marker_manual=saved_manual;breeze_theme.marker_auto=saved_auto;
+  q_move(w->peak);q_plot(-1);assert(save_ppm("build/plot-q-peak.ppm"));
+  lc_touch(165,298);assert(w->q_pending && w->q_full);
+  ui_tune_frame(false);assert(w->ready && w->q[w->peak] && !w->q[200]);
+  assert(save_ppm("build/plot-q-full.ppm"));
+  lc_touch(467,160);assert(w->cursor<200 && w->q[w->cursor] && qhz(200)==100000000u);
+  unsigned end=w->cursor;
+  lc_lever(EVT_UP);assert(w->cursor==end);
+  held=qhz(end);
+  lc_touch(310,298);ui_tune_frame(false);
+  assert(w->cursor==end && qhz(end)==held);
+  w->cursor=200; // simulate a previous trace extending past the new cutoff
+  lc_touch(310,298);ui_tune_frame(false);assert(w->cursor==end);
+  assert(save_ppm("build/q-last.ppm"));
+  lc_touch(35,160);assert(!w->cursor && qhz(0)==50000u);
+  memset(w->q,0,sizeof w->q);
+  w->q[60]=w->q[90]=w->q[94]=300;w->peak=60;
+  lc_touch(35,160);assert(w->cursor==60);
+  lc_lever(EVT_DOWN);assert(w->cursor==60);
+  lc_lever(EVT_UP);assert(w->cursor==90);
+  lc_lever(EVT_DOWN);assert(w->cursor==60);
+  assert(q_valid(93,0)==94 && q_valid(91,0)==90);
+  lc_touch(310,298);assert(w->q_pending && w->q_full);
+  ui_tune_frame(false);assert(w->q_full);
+  lc_touch(165,298);ui_tune_frame(false);assert(!w->q_full && w->q[w->peak]==986);
+  q_move(75);held=qhz(w->cursor);
+  lc_touch(310,298);assert(w->q_pending && w->q_rescan && w->q_target==held);
+  // Model an Auto window change before the new sweep.
+  w->srf=24000000;ui_tune_frame(false);
+  assert(w->ready && w->cursor!=75);
+  for(unsigned j=0;j<=200;j++)if(w->q[j])
+    assert(abs((int)qhz(w->cursor)-(int)held)<=abs((int)qhz(j)-(int)held));
+  w->ready=false;lc_touch(310,298);assert(w->q_rescan && w->q_target==held);
+  ui_tune_frame(false);unsigned count=host_screen_captures;
+  lc_touch(400,295);assert(host_screen_captures==count+1);
+  lc_lever(EVT_BUTTON_SINGLE_CLICK);assert(!w->plot && !w->ready);
+  puts("Q: M1/M2, theme, partial redraw, overlap, touch, hold acceleration, press Back: PASS");
+  w->focus=2;w->mask=1;w->cal=true;lc_update();
+  lc_lever(EVT_UP);assert(!w->focus);lc_lever(EVT_DOWN);assert(w->focus==2);
+  for(unsigned j=0;j<90;j++){lc_lever(EVT_UP);assert(w->focus==j%3);}
+  w->ready=true;w->hz=1650000;w->mask=3;w->srf=21234000;w->nominal=-1;w->filtered=47123;lc_update();
+  assert(save_ppm("build/lc-0060d.ppm"));
+  memcpy(reference,frame,sizeof frame);
+  lc_touch(300,298);assert(w->choice && w->focus==2 && !w->zero);
+  assert(save_ppm("build/lc-reset.ppm"));
+  lc_touch(20,290);assert(lc_active && !w->choice && !memcmp(reference,frame,sizeof frame));
+  lc_lever(EVT_BUTTON_SINGLE_CLICK);lc_lever(EVT_UP);assert(w->focus==4);
+  lc_lever(EVT_BUTTON_SINGLE_CLICK);assert(!w->mask && !w->choice && w->focus==2);
+  w->mask=3;lc_touch(300,298);lc_touch(300,298);assert(w->zero && !w->ready && !w->choice);
+  static const struct {int value;const char *label;} cases[]={
+    {-9999,"9999.0"},{-100,"100.0"},{99,"99.00"},{-10000,"10.000"},{-47123,"47.123"},{-50000,"50.000"},{-50001,"50.00"},
+    {-68120,"68.12"},{-100000,"100.00"},{-100001,"100.0"},{-150100,"150.1"},
+    {999,"999.0"},{1000,"1.00"},{47120,"47.12"},{50000,"50.00"},{50001,"50.0"},
+    {68100,"68.1"},{100000,"100.0"},{100001,"100"},{150000,"150"}};
+  for(unsigned k=0;k<sizeof cases/sizeof cases[0];k++){
+    w->nominal=cases[k].value;w->filtered=fabsf(w->nominal);lc_format(buf,sizeof buf,&unit);
+    assert(!strcmp(buf,cases[k].label));
+  }
+  w->ready=false;w->residual=true;w->nominal=-1;w->filtered=-.08f;
+  w->srf=0;w->hz=10000000;w->mask=3;w->zero=false;w->errors=0;
+  strcpy(w->notice,"OPEN residual");lc_background();
+  lc_format(buf,sizeof buf,&unit);assert(!strcmp(buf,"-0.08") && !q_available());
+  assert(save_ppm("build/lc-open.ppm"));
+  w->nominal=1;w->filtered=.35f;strcpy(w->notice,"SHORT residual");lc_update();
+  assert(save_ppm("build/lc-short.ppm"));
+  w->ready=true;w->residual=false;w->notice[0]=0;w->filtered=10;w->srf=612345678;lc_update();
+  lc_format(buf,sizeof buf,&unit);assert(!strcmp(buf,"10.00"));
+  assert(save_ppm("build/lc-srf.ppm"));
+  lc_touch(20,290);assert(!lc_active);
+  puts("LC display: formatting, partial redraw, OPEN/SHORT, Plot Z and joystick: PASS");
+}
 static void test_launcher_icons(void){
   for(unsigned i=0;i<9;i++) {
     assert(!strstr(launcher_titles[i],S_RARROW));
@@ -1545,8 +1725,10 @@ static void test_launcher_icons(void){
   for(int i=0;i<3;i++)assert(frame[270][9+157*i]==GRID_TILE);
   assert(save_ppm("build/measurements.ppm"));
   bulk_calls=pixels_written=0;grid_draw(~0u);assert(!bulk_calls && !pixels_written);
-  mode_active=H4_MODE_RESPONSE;grid_draw(~0u);assert(bulk_calls);
-  puts("Launcher: six 56x40 and three 28x28 icons, split DMA, cached redraw and active mode: PASS");
+  mode_active=H4_MODE_RESPONSE;grid_draw(~0u);assert(!bulk_calls);
+  selection=5;grid_draw(~0u);assert(bulk_calls);
+  selection=1;grid_draw(~0u);
+  puts("Launcher: six 56x40 and three 28x28 icons, split DMA, cached redraw and focus only: PASS");
 }
 static int selftest(void){
   test_graph_primitives();
@@ -1731,7 +1913,9 @@ static int selftest(void){
   printf("UI redraw / Band Manager / RF models: %s\n",ok?"PASS":"FAIL");
   test_tdr_sinc();
   test_tdr_ui();
+  test_lc_screen();
   test_launcher_icons();
+  test_about();
   return ok?0:1;
 }
 #ifndef HEADLESS

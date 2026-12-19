@@ -30,8 +30,7 @@
 #include "modes.h"
 #include "mode_store.h"
 #include "cable_presets.h"
-
-#define BREEZE_VERSION "0.7.0"
+#include "breeze_version.h"
 
 // Use size optimization (UI not need fast speed, better have smallest size)
 #pragma GCC optimize ("Os")
@@ -81,7 +80,7 @@ enum {
 #ifdef __SD_FILE_BROWSER__
   UI_BROWSER,
 #endif
-  UI_TUNE, UI_MULTI, UI_RESPONSE, UI_CABLE, UI_CABLE_PICKER, UI_TDR,
+  UI_TUNE, UI_MULTI, UI_RESPONSE, UI_CABLE, UI_CABLE_PICKER, UI_TDR, UI_LC,
 };
 
 typedef struct {
@@ -199,6 +198,7 @@ static uint8_t menu_current_level = 0;
 #if defined(LCD_480x320) && defined(__VNA_MEASURE_MODULE__) && defined(__USE_SD_CARD__)
 #define H4_GRID_MENU 1
 #define BREEZE_ADAPTIVE_SD 1
+#define BREEZE_LC 1
 // Only new CPU-only UI state belongs in CCM; legacy state and DMA stay in SRAM.
 #define H4_UI_CCM_ZERO __attribute__((section(".ram4_clear.h4_ui"), aligned(4)))
 #define H4_UI_CCM_INIT __attribute__((section(".ram4_init.h4_ui"), aligned(4)))
@@ -356,6 +356,9 @@ static bool cable_cal_begin(void), cable_cal_collect(unsigned term), cable_cal_d
 static unsigned cable_cal_progress(void);
 // 0 invalid, 1 valid, 2 check pending after input dispatch.
 static H4_UI_CCM_ZERO uint8_t cable_sd_header;
+static H4_UI_CCM_ZERO bool lc_active;
+static void lc_enter(uint16_t data);
+static bool lc_frame(void);
 #endif
 static void response_restore_range(void);
 static void tune_restore_range(void);
@@ -833,19 +836,17 @@ static const uint8_t qr_code_map[] = {
 };
 #endif
 
+#ifdef H4_GRID_MENU
+static void breeze_about(void);
+#endif
 static void ui_show_version(void) {
+#ifdef H4_GRID_MENU
+  if(!profi_active){breeze_about();return;}
+#endif
   int x = 5, y = 5, i = 1;
   int str_height = FONT_STR_HEIGHT + 2;
-#ifdef H4_GRID_MENU
-  breeze_legacy_colors(LCD_FG_COLOR,LCD_BG_COLOR);
-#else
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
-#endif
-
   lcd_clear_screen();
-#ifdef H4_GRID_MENU
-  if (!profi_active) {breeze_header_begin("About - Breeze " BREEZE_VERSION,36);y=40;}
-#endif
   uint16_t shift = 0b00010010000;
 #ifdef H4_GRID_MENU
   breeze_legacy_colors(LCD_TRACE_2_COLOR,LCD_BG_COLOR);
@@ -875,9 +876,6 @@ static void ui_show_version(void) {
       break;
     chThdSleepMilliseconds(40);
     if ((cnt++)&0x07) continue; // Not update time so fast
-#ifdef H4_GRID_MENU
-    if (!profi_active) breeze_header_status(false);
-#endif
 
 #ifdef __USE_RTC__
     uint32_t tr = rtc_get_tr_bin(); // TR read first
@@ -1344,6 +1342,10 @@ void apply_VNA_mode(uint16_t idx, vna_mode_ops operation) {
 #ifdef __FLIP_DISPLAY__
     case VNA_MODE_FLIP_DISPLAY:
       lcd_set_flip(VNA_MODE(VNA_MODE_FLIP_DISPLAY));
+#ifdef H4_GRID_MENU
+      // The next menu_draw must repaint the header, gaps and every tile.
+      menu_invalidate_display();
+#endif
       draw_all();
     break;
 #endif
@@ -4084,9 +4086,8 @@ static void mode_disk_load(void) {
   }
   f_mount(NULL,"",0);
   if (!p) return;
-  h4_mode_id last=h4_store_install(p,mode_band_hash());
+  (void)h4_store_install(p,mode_band_hash());
   mode_active=H4_MODE_NONE; // do not capture the old live state over freshly loaded profiles
-  if (mode_available(last)) mode_apply(last);
 }
 static void mode_disk_save(bool force) {
   mode_save(); // capture live RAM state on every existing mode transition
@@ -4104,7 +4105,7 @@ static void mode_disk_write(bool force) {
   if (mount==FR_OK) {
     mode_sd_result state=mode_sd_read();
     const h4_store_record *sd=state==MODE_SD_OK?mode_sd_buffer():NULL;
-    h4_store_pack(next,sd?sd->sequence+1:old?old->sequence+1:1,mode_band_hash(),mode_active);
+    h4_store_pack(next,sd?sd->sequence+1:old?old->sequence+1:1,mode_band_hash(),H4_MODE_NONE);
     if (!h4_store_valid(next,&mode_disk_limits)) {
       f_mount(NULL,"",0);
       ui_message_box("Profile save failed", "Invalid profile", 2000);
@@ -4116,7 +4117,7 @@ static void mode_disk_write(bool force) {
     sd_failed=true;
   } else f_mount(NULL,"",0);
   // No usable SD: maintain the independent Flash A/B sequence and compare.
-  h4_store_pack(next,old?old->sequence+1:1,mode_band_hash(),mode_active);
+  h4_store_pack(next,old?old->sequence+1:1,mode_band_hash(),H4_MODE_NONE);
   if (!h4_store_valid(next,&mode_disk_limits)) {
     ui_message_box("Profile save failed", "Invalid profile", 2000);
     return;
@@ -4167,7 +4168,7 @@ const menuitem_t menu_top[] = {
   {MT_CALLBACK,H4_MODE_ANTENNA_ANALYSIS,"Antenna analysis",menu_mode_open_cb},
   {MT_CALLBACK,H4_MODE_MULTI,"Multi Band SWR",menu_mode_open_cb},
   {MT_SUBMENU,0,"Cable tools",menu_mode_cable},
-  {MT_CALLBACK,H4_MODE_COMPONENTS,"Components",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_COMPONENTS,"LC Meter",lc_enter},
   {MT_CALLBACK,0,"Settings",menu_settings_open_cb},
   {MT_CALLBACK,FMT_BMP_FILE,"Files",menu_sdcard_browse_cb},
   {MT_CALLBACK,0,"Profi",menu_profi_open_cb},
@@ -4198,6 +4199,9 @@ static const menuitem_t *menu_next_item(const menuitem_t *m){
   if (m == NULL) return NULL;
   m++; // Next item
 #ifdef H4_GRID_MENU
+#ifdef BREEZE_LC
+  if(lc_active && m==&menu_cable_calibration[3])m+=2;
+#endif
   // Breeze skips Done in RAM; the chained Back takes its place.
   if (!profi_active && m==&menu_calop[6]) ++m;
 #endif
@@ -4286,7 +4290,7 @@ menu_move_top(void)
 
 #ifdef H4_GRID_MENU
 static bool launcher_available(int i) {
-  return i>=0 && i<9 && i!=5;
+  return i>=0 && i<9;
 }
 #endif
 static void menu_invoke(int item) {
@@ -4502,6 +4506,15 @@ static void aa_palette(pixel_t *palette, pixel_t fg, pixel_t bg) {
   for (unsigned i=0; i<16; ++i) palette[i]=aa_mix(fg,bg,i);
 }
 
+// Low byte first. The high byte can be zero (one transparent pixel).
+static inline unsigned aa_next_run(const uint8_t **src, unsigned *pending) {
+  unsigned code=*pending;
+  if (code==AA_NO_RUN) code=aa_pairs[*(*src)++];
+  else { *pending=AA_NO_RUN; return code; }
+  *pending=code>>8;
+  return code&255u;
+}
+
 static int aa_draw_glyph(const aa_font_t *font, unsigned ch, int x, int y,
                          const pixel_t *palette) {
   const aa_glyph_t *g=aa_glyph(font,ch);
@@ -4510,9 +4523,9 @@ static int aa_draw_glyph(const aa_font_t *font, unsigned ch, int x, int y,
       count>SPI_BUFFER_SIZE || !count) return w;
   const uint8_t *src=font->data+g->offset;
   lcd_bulk_finish();
-  unsigned n=0;
+  unsigned n=0,pending=AA_NO_RUN;
   while (n<count) {
-    unsigned code=*src++, run=(code>>4)+1;
+    unsigned code=aa_next_run(&src,&pending), run=(code>>4)+1;
     if (run>count-n) return w;
     pixel_t color=palette[code&15];
     while (run--) spi_buffer[n++]=color;
@@ -4618,11 +4631,15 @@ static unsigned breeze_cal_state(void) {
   return BREEZE_CAL_OK;
 }
 // Independent of the tile cache (all menu tile slots remain available).
-static H4_UI_CCM_ZERO uint8_t breeze_header_cal;
+static H4_UI_CCM_ZERO uint8_t breeze_header_cal,stack_y;
 static H4_UI_CCM_ZERO int16_t breeze_header_battery;
-static void breeze_header_status(bool force) {
-  unsigned state=breeze_header_cal_visible()?breeze_cal_state():BREEZE_CAL_HIDDEN;
+static int breeze_header_update(bool force,bool hide_cal) {
+  unsigned state=!hide_cal && breeze_header_cal_visible()?breeze_cal_state():BREEZE_CAL_HIDDEN;
 #ifdef BREEZE_ADAPTIVE_SD
+#ifdef BREEZE_LC
+  if(!hide_cal && lc_active)state=cable_sd_header==2?BREEZE_CAL_HIDDEN:cable_sd_header==1?BREEZE_CAL_OK:BREEZE_CAL_OFF;
+  else
+#endif
   if(state!=BREEZE_CAL_HIDDEN && !settings_session &&
      (mode_active==H4_MODE_CABLE || mode_active==H4_MODE_TDR || mode_active==H4_MODE_CABLE_LOSS)) {
     if(cable_sd_header==2)state=BREEZE_CAL_HIDDEN;
@@ -4632,6 +4649,17 @@ static void breeze_header_status(bool force) {
 #endif
   pixel_t saved_bg=background_color;
   bool changed=force || breeze_header_cal!=state;
+  static H4_UI_CCM_ZERO uint16_t stack_shown;
+  unsigned left=breeze_sweep_stack_free();
+  if(!stack_y)stack_y=15;
+  bool stack_changed=force || stack_shown!=left;
+  if(stack_changed){
+    char label[16];
+    plot_printf(label,sizeof label,"Stack %u B",left);
+    grid_fill(238,stack_y-8,96,16,BREEZE_HEADER_BG);
+    grid_text(286,stack_y,label,&aa_font_13,96,GRID_TEXT,BREEZE_HEADER_BG);
+    stack_shown=left;
+  }
   if (changed && state==BREEZE_CAL_HIDDEN) {
     grid_fill(337,4,70,23,BREEZE_HEADER_BG);
     breeze_header_cal=state;
@@ -4665,10 +4693,16 @@ static void breeze_header_status(bool force) {
     if (w>0) grid_fill(449,11,w,9,low?BREEZE_BAT_RED:BREEZE_BAT_GREEN);
     breeze_header_battery=key;
   }
-  if (changed) lcd_bulk_finish();
+  if(changed || stack_changed)lcd_bulk_finish();
   background_color=saved_bg;
+  return mv;
+}
+static void breeze_header_status(bool force) {
+  (void)breeze_header_update(force,false);
 }
 static void breeze_header_title(const char *title,int cy,int max_width) {
+  stack_y=cy;
+  if(max_width>224)max_width=224;
   const aa_font_t *font=&aa_font_17;
   int w=aa_width(font,title);
   if (w>max_width) {font=&aa_font_13;w=aa_width(font,title);}
@@ -4682,6 +4716,42 @@ static void breeze_header_begin(const char *title,int height) {
   breeze_header_status(true);
 }
 // End shared H4 status header.
+
+#include "breeze_about.inc"
+static void breeze_about(void){
+  menu_invalidate_display();
+  grid_fill(0,0,LCD_WIDTH,36,BREEZE_HEADER_BG);
+  grid_fill(0,35,LCD_WIDTH,1,BREEZE_HEADER_RULE);
+  breeze_header_title("About",15,224);
+  about_static();
+  int previous=-2;
+  uint32_t last=~0u;
+  unsigned tick=0;
+  do{
+    if(!(tick++ & 7)){
+      int mv=breeze_header_update(tick==1,true);
+      const char *time=NULL;
+#ifdef __USE_RTC__
+      uint32_t tr=rtc_get_tr_bin();
+      uint32_t dr=rtc_get_dr_bin();
+      char buf[40];
+      if(tr!=last){
+        last=tr;
+        plot_printf(buf,sizeof buf,"20%02u/%02u/%02u  %02u:%02u:%02u  (LS%c)",
+          RTC_DR_YEAR(dr),RTC_DR_MONTH(dr),RTC_DR_DAY(dr),
+          RTC_TR_HOUR(tr),RTC_TR_MIN(tr),RTC_TR_SEC(tr),
+          (RCC->BDCR & STM32_RTCSEL_MASK)==STM32_RTCSEL_LSE?'E':'I');
+        time=buf;
+      }
+#else
+      if(last){time="---";last=0;}
+#endif
+      about_live(time,mv,&previous);
+    }
+    chThdSleepMilliseconds(40);
+  }while(touch_check()!=EVT_TOUCH_PRESSED && !(btn_check()&EVT_BUTTON_SINGLE_CLICK));
+  lcd_bulk_finish();
+}
 
 #include "breeze_icons.h"
 static void launcher_icon(int x,int y,unsigned id,pixel_t ink,pixel_t detail,pixel_t bg) {
@@ -4707,11 +4777,11 @@ static void launcher_icon(int x,int y,unsigned id,pixel_t ink,pixel_t detail,pix
 }
 static const char * const launcher_titles[9]={
   "Frequency response", "Antenna SWR", "Antenna analysis",
-  "Multi Band SWR", "Cable tools", "Components", "Settings", "Files", "Profi"
+  "Multi Band SWR", "Cable tools", "LC Meter", "Settings", "Files", "Profi"
 };
 static const char * const launcher_subtitles[6]={
   "S21 / S11 / Filters", "SWR / Tuning", "R / X / Smith",
-  "Continuous overview", "Length / TDR / VF", "L / C / Q"
+  "Continuous overview", "Length / TDR / VF", "L / C / SRF"
 };
 // One geometry routine for draw and hit testing.
 typedef struct {int x,y,w,h;} grid_rect_t;
@@ -4719,16 +4789,13 @@ static grid_rect_t grid_rect(int i) {
   if (i<6) return (grid_rect_t){7+i%3*157,42+i/3*113,152,107};
   return (grid_rect_t){7+(i-6)*157,268,152,47};
 }
-static bool launcher_active(int i) {
-  switch (i) {
-    case 0: return mode_active==H4_MODE_RESPONSE;
-    case 1: return mode_active==H4_MODE_SWR;
-    case 2: return mode_active==H4_MODE_ANTENNA_ANALYSIS;
-    case 3: return mode_active==H4_MODE_MULTI;
-    case 4: return mode_active==H4_MODE_CABLE || mode_active==H4_MODE_TDR || mode_active==H4_MODE_CABLE_LOSS;
-    case 5: return mode_active==H4_MODE_COMPONENTS;
-    default: return false;
-  }
+// Paint each pixel of a menu tile once before adding its icon and text.
+static void menu_tile_paint(int x,int y,int w,int h,int b,pixel_t edge,pixel_t bg) {
+  grid_fill(x,y,w,b,edge);
+  grid_fill(x,y+b,b,h-2*b,edge);
+  grid_fill(x+w-b,y+b,b,h-2*b,edge);
+  grid_fill(x,y+h-b,w,b,edge);
+  grid_fill(x+b,y+b,w-2*b,h-2*b,bg);
 }
 static void grid_draw(uint32_t mask) {
   for (int i=0;i<9;++i) {
@@ -4736,15 +4803,13 @@ static void grid_draw(uint32_t mask) {
     const char *title=launcher_titles[i];
     bool enabled=launcher_available(i);
     const char *subtitle=i<6?(enabled?launcher_subtitles[i]:"Coming later"):"";
-    bool active=enabled && launcher_active(i);
-    uint32_t state=(i==selection?1u:0u)|(active?2u:0u);
+    bool state=i==selection;
     if (!menu_tile_changed(i,state,subtitle)) continue;
     grid_rect_t r=grid_rect(i);
     pixel_t bg=i==selection?GRID_SELECTED:GRID_TILE;
-    pixel_t edge=i==selection?GRID_HIGHLIGHT:active?GRID_GREEN:GRID_BORDER;
-    int border=(i==selection||active)?2:1;
-    grid_fill(r.x,r.y,r.w,r.h,edge);
-    grid_fill(r.x+border,r.y+border,r.w-2*border,r.h-2*border,bg);
+    pixel_t edge=state?GRID_HIGHLIGHT:GRID_BORDER;
+    int border=state?2:1;
+    menu_tile_paint(r.x,r.y,r.w,r.h,border,edge,bg);
     if (i>=6) {
       const aa_font_t *font=band_tile_font(title,r.w-48,r.h-4);
       int tw=aa_width(font,title), x=r.x+(r.w-36-tw)/2;
@@ -4752,7 +4817,7 @@ static void grid_draw(uint32_t mask) {
       grid_text(x+36+tw/2,r.y+r.h/2,title,font,tw,GRID_TEXT,bg);
       continue;
     }
-    pixel_t ink=!enabled?GRID_SECONDARY:active?GRID_GREEN:GRID_HIGHLIGHT;
+    pixel_t ink=enabled?GRID_HIGHLIGHT:GRID_SECONDARY;
     launcher_icon(r.x+(r.w-56)/2,r.y+9,i,ink,enabled?GRID_TEXT:GRID_SECONDARY,bg);
     grid_text(r.x+r.w/2,r.y+70,title,band_tile_font(title,r.w-12,22),r.w-12,enabled?GRID_TEXT:GRID_SECONDARY,bg);
     grid_text(r.x+r.w/2,r.y+91,subtitle,&aa_font_17,r.w-12,GRID_SECONDARY,bg);
@@ -4828,6 +4893,7 @@ static int sub_hit_test(int x, int y, int count) {
 
 static const char *sub_title(void) {
   const menuitem_t *m = menu_stack[menu_current_level];
+  if(lc_active && m==menu_cable_calibration)return "LC Calibration";
   if (m==menu_swr || m==menu_response || m==menu_mode_actions || m==menu_mode_cable_actions || m==menu_mode_loss_actions || m==menu_mode_tdr_actions)
     return mode_names[mode_active];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
@@ -4874,6 +4940,34 @@ static const char *sub_title(void) {
   for (unsigned i=0; i<sizeof(titles)/sizeof(titles[0]); ++i)
     if (m == titles[i].menu) return titles[i].title;
   return "Measurement / options";
+}
+
+// Clear only the margins and gaps. Visit tiles in display order, leaving
+// input indices and the focus cache in their original menu order.
+static void menu_clear_gaps(bool grid,int count,sub_rect_t (*list_rect)(unsigned)) {
+  int x=0,y=36,bottom=36;
+  for(int i=0;i<count;i++) {
+    sub_rect_t r;
+    if(grid) {
+      grid_rect_t g=grid_rect(i);
+      r=(sub_rect_t){g.x,g.y,g.w,g.h};
+    } else if(list_rect) r=list_rect(i);
+    else {
+      // The three-column layout stores Back last but places it at bottom left.
+      int index=i;
+      if(count>10 && i>=9) index=i==9?count-1:i-1;
+      r=sub_rect(index,count);
+    }
+    if(r.y!=y) {
+      if(x<LCD_WIDTH && bottom>y) grid_fill(x,y,LCD_WIDTH-x,bottom-y,GRID_BG);
+      if(r.y>bottom) grid_fill(0,bottom,LCD_WIDTH,r.y-bottom,GRID_BG);
+      x=0;y=r.y;bottom=y+r.h;
+    }
+    if(r.x>x) grid_fill(x,y,r.x-x,r.h,GRID_BG);
+    x=r.x+r.w;
+  }
+  if(x<LCD_WIDTH && bottom>y) grid_fill(x,y,LCD_WIDTH-x,bottom-y,GRID_BG);
+  if(bottom<LCD_HEIGHT) grid_fill(0,bottom,LCD_WIDTH,LCD_HEIGHT-bottom,GRID_BG);
 }
 
 // Normalize the first (label) line, not measurement values on following lines.
@@ -5164,7 +5258,7 @@ static void sub_draw(uint32_t mask) {
       bg=band_state==2?GRID_BAND_SELECTED_BG:GRID_BAND_UNSELECTED_BG;
       fg=band_state==2?GRID_BAND_SELECTED_TEXT:GRID_BAND_UNSELECTED_TEXT;
     }
-    grid_tile_frame(r.x,r.y,r.w,r.h,bg,focused);
+    menu_tile_paint(r.x,r.y,r.w,r.h,focused?2:1,focused?GRID_HIGHLIGHT:GRID_BORDER,bg);
     if (custom) grid_fill(r.x+2,r.y+2,4,r.h-4,stripe);
     if (b.icon>=0) {
       foreground_color=GRID_GREEN; background_color=bg;
@@ -5215,12 +5309,9 @@ static void menu_draw(uint32_t mask) {
   if (full) {
     grid_menu_visible=true;
     set_area_size(0,0);
-    grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
-  } else if (geometry) {
-    // Old tiles have different positions/sizes: erase the content area only.
-    grid_fill(0,36,LCD_WIDTH,LCD_HEIGHT-36,GRID_BG);
   }
   if (geometry) {
+    menu_clear_gaps(grid,grid?9:current_menu_get_count(),NULL);
     menu_tile_valid=0;
     mask=(uint32_t)-1;
     menu_drawn_layout=layout;
@@ -5267,6 +5358,9 @@ static void erase_menu_buttons(void) {
 #ifdef H4_GRID_MENU
 static void breeze_show_launcher(void) {
   if(menu_stack[menu_current_level]==menu_cable_calibration) cable_cal_menu_abandon();
+#ifdef BREEZE_LC
+  if(lc_active){lc_active=false;breeze_measure_sd_finish();sweep_mode|=SWEEP_ONCE;}
+#endif
   breeze_cal_restore();
   theme_menu_cancel();
   plot_cache_set_native(false);
@@ -6326,6 +6420,9 @@ static void ui_mode_normal(void) {
   if (ui_mode == UI_NORMAL)
     return;
 #ifdef H4_GRID_MENU
+#ifdef BREEZE_LC
+  if(lc_active){breeze_show_launcher();return;}
+#endif
   if (settings_session) {breeze_show_launcher();return;}
   if (ui_mode==UI_TUNE) tune_restore_range();
   if (ui_mode==UI_RESPONSE) response_restore_range();
@@ -6563,7 +6660,7 @@ static void ui_normal_touch(int touch_x, int touch_y) {
 //================================== end normal plot input ============================================
 
 #ifdef NANOVNA_F303
-bool ui_tune_active(void) {return ui_mode==UI_TUNE || ui_mode==UI_MULTI || ui_mode==UI_RESPONSE || ui_mode==UI_CABLE || ui_mode==UI_TDR;}
+bool ui_tune_active(void) {return ui_mode==UI_LC || ui_mode==UI_TUNE || ui_mode==UI_MULTI || ui_mode==UI_RESPONSE || ui_mode==UI_CABLE || ui_mode==UI_TDR;}
 #endif
 #ifdef H4_GRID_MENU
 #define BREEZE_RESPONSE_UI 1
@@ -6581,6 +6678,12 @@ static bool cable_frame(bool completed);
 #include "frequency_response.inc"
 #include "cable_analysis.inc"
 #include "cable_tdr_setup.inc"
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+#include "breeze_lc.inc"
+#include "lc_adapter_sd.inc"
+#include "lc_meter.inc"
+#pragma GCC pop_options
 #elif defined(NANOVNA_F303)
 bool ui_tune_frame(bool completed) {(void)completed;return false;}
 #endif
@@ -6594,6 +6697,7 @@ static const struct {
   [UI_MULTI] = {multi_lever,multi_touch},
   [UI_RESPONSE] = {response_lever,response_touch},
   [UI_CABLE] = {cable_lever,cable_touch},
+  [UI_LC] = {lc_lever,lc_touch},
   [UI_TDR] = {tdr_lever,tdr_touch},
   [UI_CABLE_PICKER] = {cable_picker_lever,cable_picker_touch},
 #endif
@@ -6715,7 +6819,7 @@ void ui_process(void) {
   if (operation_requested&OP_TOUCH)
     ui_process_touch();
 #ifdef BREEZE_ADAPTIVE_SD
-  if (!profi_active && !settings_session && ui_mode==UI_MENU && cable_sd_header==2 &&
+  if (!lc_active && !profi_active && !settings_session && ui_mode==UI_MENU && cable_sd_header==2 &&
       breeze_header_cal_visible() && (mode_active==H4_MODE_CABLE || mode_active==H4_MODE_CABLE_LOSS || mode_active==H4_MODE_TDR)) {
     // The opening touch is already handled. Preserve any new interrupt
     // arriving while the card is being read for the next UI loop.

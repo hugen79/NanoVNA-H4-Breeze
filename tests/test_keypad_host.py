@@ -106,7 +106,11 @@ static const struct {int keypad_type; const char *name;} keypads_mode_tbl[]={
  {KEYPAD_UFLOAT,"SET DATE\nYY MM DD"},{KEYPAD_UFLOAT,"SET TIME\nHH MM SS"},{KEYPAD_TEXT,"S1P"},{KEYPAD_FLOAT,"S21 OFFSET"},
  {KEYPAD_NFLOAT,"E-DELAY"},{KEYPAD_MKUFLOAT,"CABLE LENGTH"},{KEYPAD_MFLOAT,"TOP"},{KEYPAD_CABLE_VF,"Velocity factor"},{KEYPAD_CABLE_LEN,"Cable length"}};
 '''
-picker_stubs=part('#define SUB_X 7','// Band range has its own layout')+r"""
+picker_stubs=part('#define SUB_X 7','// Band range has its own layout')
+picker_stubs+=part('typedef struct {int x,y,w,h;} grid_rect_t;', 'static void menu_tile_paint(')
+picker_stubs+=part('static void menu_tile_paint(', 'static void grid_draw(')
+picker_stubs+='static sub_rect_t sub_rect(int i,int n){(void)i;(void)n;abort();}\n'
+picker_stubs+=part('static void menu_clear_gaps(', 'static bool sub_keep_word(')+r"""
 #include "breeze_plot_memory.h"
 breeze_plot_memory_t breeze_plot_memory;
 static bool cable_owned, fail_sd;

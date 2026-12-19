@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include "bands.h"
 #include "breeze_response.h"
+#include "breeze_lc.h"
 #include "cable_presets.h"
 #include "breeze_tdr.h"
 
@@ -64,10 +65,12 @@ typedef union {
   breeze_swr_workspace_t swr;
   breeze_response_workspace_t response;
   breeze_cable_workspace_t cable;
+  lc_workspace lc;
   h4_cable_picker_t cable_picker;
   breeze_tdr_ui_workspace_t tdr;
 } breeze_plot_memory_t;
 
+_Static_assert(sizeof(lc_workspace)<=8020,"LC scratch exceeds plot buffer");
 _Static_assert(sizeof(breeze_plot_memory_t)==8020, "H4 shared plot memory size");
 _Static_assert(sizeof(breeze_swr_workspace_t)<=sizeof(breeze_plot_memory_t), "SWR workspace fits");
 _Static_assert(_Alignof(breeze_plot_memory_t)>=_Alignof(breeze_swr_workspace_t), "SWR workspace alignment");

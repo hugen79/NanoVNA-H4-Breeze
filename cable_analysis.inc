@@ -214,6 +214,9 @@ static bool cable_frame(bool completed) {
   return true;
 }
 bool ui_cable_adaptive_idle(void) {
+#ifdef BREEZE_LC
+  if(lc_active)return true;
+#endif
   return (ui_mode==UI_CABLE && plot_cache_cable_owned())
 #ifdef BREEZE_TDR_UI
     || (ui_mode==UI_TDR && plot_cache_tdr_owned())

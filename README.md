@@ -9,6 +9,10 @@ We remade NanoVNA based on edy555 (https://github.com/ttrftech/NanoVNA) , but  m
 ![](doc/NanoVNA-H-2.jpg)
 
 
+## Breeze 0060
+
+LC Meter uses CH0 with independent three-band OSL and optional two-step fixture correction. See doc/Breeze-user-guide-notes-uk.md for the hardware test procedure.
+
 ## Breeze 0059d
 
 Settings, Files and Profi use theme-aware 28×28 icons. Only the launcher omits submenu arrows. Cable Analysis shares the Cable TDR grid, with Calibration at middle right and Measure cable at bottom right.

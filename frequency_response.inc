@@ -60,9 +60,9 @@ static void response_overlay_font(int left,int w,int h,int x,int cy,const char *
     const aa_glyph_t *g=aa_glyph(font,(unsigned char)*s);
     if (x+g->width>left) {
       const uint8_t *p=font->data+g->offset;
-      unsigned n=0,count=g->width*font->height;
+      unsigned n=0,pending=AA_NO_RUN,count=g->width*font->height;
       while (n<count) {
-        unsigned code=*p++,run=(code>>4)+1;
+        unsigned code=aa_next_run(&p,&pending),run=(code>>4)+1;
         if (run>count-n) break;
         while (run--) {
           int px=x+n%g->width-left,py=y+n/g->width;

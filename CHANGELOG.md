@@ -2,6 +2,8 @@
 
 ## 0.8.0 development
 
+- 0060a keeps confirmed LC calibration and button focus on interrupted SD reads. Idle scans reuse verified OSL checksums for up to nine retries.
+- 0060 adds the S11 LC Meter, independent OSL, adapter correction, automatic frequency selection and SRF search. Plot Q remains disabled.
 - 0059d: add three launcher icons, simplify Expert settings, remove .cmd loading, align Cable Analysis with TDR and add a single S21 LogMag graph.
 - 0059c: place Save config first, group display controls in Screen and consolidate firmware actions in Firmware.
 - 0059b: open screenshots via Files, unify Breeze menu spacing and arrows, display Show bands status and move Plot to the bottom right.
