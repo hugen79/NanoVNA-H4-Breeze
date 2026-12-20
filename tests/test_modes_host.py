@@ -176,7 +176,7 @@ static bool fail_write;
 static unsigned save_errors;
 static unsigned sd_errors;
 static void ui_message_box(const char *header,const char *text,uint32_t delay){
- assert(text&&delay);if(!strcmp(header,"SD profile error"))++sd_errors;else{assert(!strcmp(header,"Profile save failed"));++save_errors;}
+ assert(text&&delay);if(!strcmp(header,"SD 配置错误"))++sd_errors;else{assert(!strcmp(header,"配置保存失败"));++save_errors;}
 }
 // Fake FatFs objects share the end of the actual-sized SPI workspace.
 typedef unsigned UINT;
@@ -460,7 +460,7 @@ static void response_profile_check(void){
   uint16_t other=h4_mode_range_for(H4_MODE_SWR)->points;button_t label={0};
   set_sweep_points(401);const unsigned expected[]={51,101,201,301,401};
   for(unsigned i=0;i<5;++i){profile_points_acb(0,NULL);assert(sweep_points==expected[i]&&h4_mode_range_for(H4_MODE_RESPONSE)->points==expected[i]);
-   profile_points_acb(0,&label);char text[32];snprintf(text,sizeof(text),"Sweep Points\n%u",expected[i]);assert(!strcmp(label.label,text));}
+   profile_points_acb(0,&label);char text[32];snprintf(text,sizeof(text),"扫描点数\n%u",expected[i]);assert(!strcmp(label.label,text));}
   assert(!memcmp(oldglobal,config._reserved,3)&&h4_mode_range_for(H4_MODE_SWR)->points==other);
   set_sweep_points(oldpoints);h4_mode_range_for(H4_MODE_RESPONSE)->points=oldpoints;
  }
@@ -510,12 +510,12 @@ static void antenna_profile_check(void){
  assert(current_props._measure==MEASURE_NONE && !(props_mode&DOMAIN_MODE));
  static const unsigned first[]={TRC_R,TRC_SWR,TRC_Z,TRC_SMITH};
  static const unsigned second[]={TRC_X,TRC_X,TRC_ZPHASE,TRC_X};
- static const char *names[]={"R + X","SWR + X","|Z| + Phase","Smith chart"};
+ static const char *names[]={"R + X","驻波比+X","|Z| + 相位","史密斯圆图"};
  button_t b={0};
  assert(antenna_analysis()==H4_ANT_ANALYSIS_BOTH);
- response_analysis_acb(0,&b);assert(!strcmp(b.label,"Analysis\nRES + MIN"));
+ response_analysis_acb(0,&b);assert(!strcmp(b.label,"分析\n谐振+最低"));
  int level=menu_current_level;
- static const char *an[]={"OFF","Resonance","Min SWR","RES + MIN"};
+ static const char *an[]={"关","谐振","最低驻波比","谐振+最低"};
  for(unsigned a=0;a<H4_ANT_ANALYSIS_COUNT;++a){
    response_analysis_acb(0,NULL);assert(antenna_analysis()==a);
    assert(menu_now==menu_response && menu_current_level==level);
@@ -537,7 +537,7 @@ static void antenna_profile_check(void){
  // The former 0050a preference byte may still exist in a valid profile.
  // It is now ignored; no migration or change to the profile layout.
  trace[3].smith_format=1;
- response_analysis_acb(0,&b);assert(!strcmp(b.label,"Analysis"));
+ response_analysis_acb(0,&b);assert(!strcmp(b.label,"分析"));
  response_analysis_acb(0,NULL);assert(antenna_graph()==3 && !trace[1].enabled && antenna_analysis()==H4_ANT_ANALYSIS_RES);
  mode_save();mode_restore_view(H4_MODE_ANTENNA_ANALYSIS);
  assert(antenna_graph()==3 && !trace[1].enabled);
@@ -553,7 +553,7 @@ static void antenna_profile_check(void){
  assert(sd_file.record.profile[H4_MODE_ANTENNA_ANALYSIS].range.points==201);
  // Switching to Response or Profi cannot overwrite the new mode's profile.
  menu_mode_open_cb(H4_MODE_RESPONSE);assert(h4_mode_view_for(H4_MODE_RESPONSE)->measure==BR_ANALYSIS_BSF);
- response_analysis_acb(0,&b);assert(!strcmp(b.label,"Filter analysis\nBSF"));
+ response_analysis_acb(0,&b);assert(!strcmp(b.label,"滤波器分析\n带阻"));
  response_analysis_acb(0,NULL);assert(h4_mode_view_for(H4_MODE_RESPONSE)->measure==BR_ANALYSIS_OFF);
  assert(antenna_analysis()==H4_ANT_ANALYSIS_RES);
  assert(sweep_points==301 && config._bandwidth==19 && current_props._power==2);
@@ -576,13 +576,13 @@ static void cable_profile_check(void){
  assert(!band_visibility.applied&&current_props._measure==MEASURE_NONE);
  assert(r->swr_scale==0&&r->swr_limit==0);
  button_t b={0};
- cable_selector_acb(0,&b);assert(!strcmp(b.label,"Measure\nCable length"));
- cable_value_acb(0,&b);assert(!strcmp(b.label,"Velocity factor\n66.0%"));
+ cable_selector_acb(0,&b);assert(!strcmp(b.label,"测量\n线缆长度"));
+ cable_value_acb(0,&b);assert(!strcmp(b.label,"速度因子\n66.0%"));
  cable_value_acb(0,NULL);assert(keypad_last==KM_CABLE_VF);
- cable_selector_acb(0,NULL);cable_selector_acb(0,&b);assert(!strcmp(b.label,"Measure\nVelocity factor"));
+ cable_selector_acb(0,NULL);cable_selector_acb(0,&b);assert(!strcmp(b.label,"测量\n速度因子"));
  cable_value_acb(0,NULL);assert(keypad_last==KM_CABLE_LEN);
  r->swr_limit=1; // legacy reserved value must not affect auto mode
- cable_measure_acb(0,&b);assert(!strcmp(b.label,"Measure cable\nOPEN / SHORT"));
+ cable_measure_acb(0,&b);assert(!strcmp(b.label,"测量线缆\n开路/短路"));
  cable_measure_acb(0,NULL);assert(pending_calls==1);
  strcpy(kp_buf,"82.5");input_cable_vf(0,NULL);assert(velocity_factor==82&&r->vf==82&&r->expansion==5);
  strcpy(kp_buf,"100.1");input_cable_vf(0,NULL);assert(velocity_factor==82&&r->expansion==5);
@@ -618,13 +618,13 @@ static void tdr_profile_check(void){
  assert(mode_active==H4_MODE_TDR && menu_now==menu_mode_tdr_actions && !band_visibility.applied);
  assert(sweep_points==201 && velocity_factor==69 && r->expansion==5 && r->cable_len==20 && r->swr_scale==1);
  assert(current_props._measure==MEASURE_NONE && !(props_mode&DOMAIN_MODE));
- button_t b={0};tdr_range_acb(0,&b);assert(!strcmp(b.label,"Distance range\n20 m"));
+ button_t b={0};tdr_range_acb(0,&b);assert(!strcmp(b.label,"距离范围\n20 m"));
  const unsigned next[]={50,100,120,5,10,20};
  for(unsigned i=0;i<6;++i){tdr_range_acb(0,NULL);assert(r->cable_len==next[i]);}
- tdr_window_acb(0,&b);assert(!strcmp(b.label,"Window\nNormal"));
- tdr_window_acb(0,NULL);tdr_window_acb(0,&b);assert(!strcmp(b.label,"Window\nMaximum"));
+ tdr_window_acb(0,&b);assert(!strcmp(b.label,"窗函数\n正常"));
+ tdr_window_acb(0,NULL);tdr_window_acb(0,&b);assert(!strcmp(b.label,"窗函数\n最大"));
  tdr_window_acb(0,NULL);assert(r->swr_scale==0);tdr_window_acb(0,NULL);assert(r->swr_scale==1);
- tdr_vf_acb(0,&b);assert(!strcmp(b.label,"Velocity factor\n69.5%"));
+ tdr_vf_acb(0,&b);assert(!strcmp(b.label,"速度因子\n69.5%"));
  tdr_vf_acb(0,NULL);assert(keypad_last==KM_CABLE_VF);
  strcpy(kp_buf,"82.3");input_cable_vf(0,NULL);assert(velocity_factor==82 && r->expansion==3 && c->expansion==5);
  tdr_range_acb(0,NULL);tdr_window_acb(0,NULL);mode_disk_save(true);
@@ -674,13 +674,13 @@ int main(void){
  // Test the production menu callbacks, including empty calibration and Profi isolation.
  button_t b={0};
  cal_status=0;profi_active=false;settings_session=true;
- menu_cal_enh_acb(0,&b);assert(!strcmp(b.label,"Enhanced Response\nOFF"));
+ menu_cal_enh_acb(0,&b);assert(!strcmp(b.label,"增强响应\n关"));
  menu_cal_enh_acb(0,NULL);assert(breeze_sweep_read(config._reserved).enhanced&&(cal_status&CALSTAT_ENHANCED_RESPONSE));
- menu_cal_enh_acb(0,&b);assert(!strcmp(b.label,"Enhanced Response\nON"));
+ menu_cal_enh_acb(0,&b);assert(!strcmp(b.label,"增强响应\n开"));
  menu_cal_enh_acb(0,NULL);assert(!breeze_sweep_read(config._reserved).enhanced&&!(cal_status&CALSTAT_ENHANCED_RESPONSE));
  profi_active=true;menu_cal_enh_acb(0,NULL);assert((cal_status&CALSTAT_ENHANCED_RESPONSE)&&!breeze_sweep_read(config._reserved).enhanced);
  profi_active=false;breeze_apply_global_enhanced();assert(!cal_status);
- menu_cal_range_acb(0,&b);assert(!strcmp(b.label,"Calibration\nNot set"));
+ menu_cal_range_acb(0,&b);assert(!strcmp(b.label,"校准\n未设置"));
  menu_cal_range_acb(0,NULL);assert(menu_now==menu_load_calibration&&!reset_sweeps);
  cal_status=CALSTAT_ES|CALSTAT_INTERPOLATED;cal_sweep_points=401;cal_frequency0=50000;cal_frequency1=900000000;
  menu_cal_range_acb(0,&b);assert(!strncmp(b.label,"CAL:",4)&&b.bg==LCD_INTERP_CAL_COLOR);

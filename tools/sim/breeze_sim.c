@@ -12,6 +12,7 @@
 #include "bands.h"
 #include "modes.h"
 #include "sim_rf.h"
+#include "cjk_font.h"
 #ifndef HEADLESS
 #include <SDL.h>
 #endif
@@ -30,7 +31,7 @@
 #define RGB565(r,g,b) ((((g)&0x1c)<<11)|(((b)&0xf8)<<5)|((r)&0xf8)|(((g)&0xe0)>>5))
 typedef uint16_t pixel_t;
 static pixel_t frame[LCD_HEIGHT][LCD_WIDTH], reference[LCD_HEIGHT][LCD_WIDTH];
-static pixel_t spi_buffer[SPI_BUFFER_SIZE],background_color;
+static pixel_t spi_buffer[SPI_BUFFER_SIZE],background_color,foreground_color;
 static unsigned bulk_calls, pixels_written;
 // Instrument LCD traffic in the Smith text margins, excluding header and
 // temporary controls. A completed sweep must not erase these regions.
@@ -53,6 +54,19 @@ static void lcd_fill(int x,int y,int w,int h) {
   for(int j=y;j<y+h;++j) for(int i=x;i<x+w;++i) frame[j][i]=background_color;
   if(w && h) {++bulk_calls; pixels_written+=w*h;}
   if(smith_text_margin(x,y,w,h))++smith_side_fill;
+}
+static void lcd_blitBitmapScale(uint16_t x,uint16_t y,uint16_t w,uint16_t h,uint16_t size,const uint8_t *b) {
+  for(unsigned row=0;row<h;++row) {
+    const uint8_t *src=b+row*((w+7)/8);
+    for(unsigned col=0;col<w;++col) {
+      pixel_t color=(src[col>>3]&(0x80u>>(col&7)))?foreground_color:background_color;
+      for(unsigned sy=0;sy<size;++sy)
+        for(unsigned sx=0;sx<size;++sx) {
+          unsigned px=x+col*size+sx, py=y+row*size+sy;
+          if(px<LCD_WIDTH && py<LCD_HEIGHT) frame[py][px]=color;
+        }
+    }
+  }
 }
 #define LCD_LINK_COLOR 0
 #define LCD_TXT_SHADOW_COLOR 0
@@ -395,20 +409,20 @@ static void menu_draw(int mask){
   const menuitem_t *m=menu_stack[menu_current_level];
   grid_fill(0,0,480,320,GRID_BG);
   if(host_launcher){
-    breeze_header_begin("Measurements",36);
-    const char *names[]={"Antenna SWR","Multi Band SWR","Frequency response"};
+    breeze_header_begin("测量",36);
+    const char *names[]={"天线驻波比","多频段驻波比","频率响应"};
     for(int i=0;i<3;++i){int y=42+i*86;grid_fill(7,y,466,80,GRID_BORDER);grid_fill(8,y+1,464,78,GRID_TILE);grid_text(240,y+40,names[i],&aa_font_22,450,GRID_TEXT,GRID_TILE);}
     return;
   }
   if(editing>=0){
-    const char *label=editing==KM_BAND_EXPANSION?"Expansion (%)":editing==KM_BAND_START?"Start (Hz)":"Stop (Hz)";
+    const char *label=editing==KM_BAND_EXPANSION?"扩展 (%)":editing==KM_BAND_START?"起始 (Hz)":"终止 (Hz)";
     breeze_header_begin(label,36);
-    grid_text(240,57,kp_buf[0]?kp_buf:"Enter value",&aa_font_22,455,GRID_TEXT,GRID_BG);
-    const char *keys[]={"7","8","9","4","5","6","1","2","3","Cancel","0","OK"};
+    grid_text(240,57,kp_buf[0]?kp_buf:"输入数值",&aa_font_22,455,GRID_TEXT,GRID_BG);
+    const char *keys[]={"7","8","9","4","5","6","1","2","3","取消","0","确定"};
     for(int i=0;i<12;++i){int x=7+(i%3)*157,y=83+(i/3)*58;grid_fill(x,y,152,53,GRID_TILE);grid_text(x+76,y+26,keys[i],&aa_font_22,148,GRID_TEXT,GRID_TILE);}return;
   }
-  if(host_cal){breeze_header_begin("Calibration (simulated)",36);grid_text(240,95,(cal_status&CALSTAT_APPLY)?"Correction enabled":"Correction disabled",&aa_font_22,460,GRID_TEXT,GRID_BG);grid_text(240,145,"Click to toggle simulated CAL",&aa_font_17,460,GRID_TEXT,GRID_BG);grid_text(240,280,"Back",&aa_font_22,460,GRID_TEXT,GRID_BG);return;}
-  const char *title=m==menu_cable_calibration?"Cable Calibration":m==menu_mode_cable_actions?"Cable Analysis":m==menu_mode_tdr_actions?"Cable TDR":m==menu_mode_loss_actions?"Cable Loss":m==menu_loss_length?"Cable length":m==menu_response?(mode_active==H4_MODE_ANTENNA_ANALYSIS?"Antenna analysis":"Frequency response"):m==menu_swr?(mode_active==H4_MODE_MULTI?"Multi Band SWR":"Antenna SWR"):m==menu_band_range?"Band range":"Select bands";
+  if(host_cal){breeze_header_begin("校准（模拟）",36);grid_text(240,95,(cal_status&CALSTAT_APPLY)?"校正已启用":"校正已禁用",&aa_font_22,460,GRID_TEXT,GRID_BG);grid_text(240,145,"点击切换模拟校准",&aa_font_17,460,GRID_TEXT,GRID_BG);grid_text(240,280,"返回",&aa_font_22,460,GRID_TEXT,GRID_BG);return;}
+  const char *title=m==menu_cable_calibration?"线缆校准":m==menu_mode_cable_actions?"线缆分析":m==menu_mode_tdr_actions?"线缆 TDR":m==menu_mode_loss_actions?"线缆损耗":m==menu_loss_length?"线缆长度":m==menu_response?(mode_active==H4_MODE_ANTENNA_ANALYSIS?"天线分析":"频率响应"):m==menu_swr?(mode_active==H4_MODE_MULTI?"多频段驻波比":"天线驻波比"):m==menu_band_range?"频段范围":"选择频段";
   if(m==band_picker){
     breeze_header_begin("",36);breeze_header_title(title,10,320);
     char range[48];plot_printf(range,sizeof(range),"%qHz - %qHz",band_draft.start,band_draft.stop);
@@ -422,13 +436,13 @@ static void menu_draw(int mask){
     if(item->type==MT_ADV_CALLBACK){
       ((void(*)(uint16_t,button_t*))item->reference)(item->data,&b);
       if(m==menu_cable_calibration && !b.label[0])snprintf(b.label,sizeof(b.label),"%s",item->label);
-    }else snprintf(b.label,sizeof(b.label),"%s",item->type==MT_NEXT?"Back":item->label);
+    }else snprintf(b.label,sizeof(b.label),"%s",item->type==MT_NEXT?"返回":item->label);
     if((m==menu_swr || m==menu_response) && i==0)sub_sweep_label(b.label,sizeof(b.label),r.w-16);
-    if(m==menu_mode_loss_actions && i==0)plot_printf(b.label,sizeof(b.label),"Frequency range\n%qHz - %qHz",sweep_start,sweep_stop);
+    if(m==menu_mode_loss_actions && i==0)plot_printf(b.label,sizeof(b.label),"频率范围\n%qHz - %qHz",sweep_start,sweep_stop);
     bool back=item->type==MT_NEXT || item->reference==(const void*)menu_back_cb || item->reference==(const void*)cable_back_cb || item->reference==(const void*)cable_cal_back_cb || (item->reference==(const void*)menu_band_page_cb && item->data==0);
     pixel_t bg=back?GRID_EXIT:GRID_TILE,fg=disabled?GRID_SECONDARY:GRID_TEXT;
-    if(back)strcpy(b.label,S_LARROW " Back");
-    if(item->reference==(const void*)menu_show_bands_cb)strcpy(b.label,band_visibility.draft?"Show bands\nON":"Show bands\nOFF");
+    if(back)strcpy(b.label,S_LARROW " 返回");
+    if(item->reference==(const void*)menu_show_bands_cb)strcpy(b.label,band_visibility.draft?"显示频段\n开":"显示频段\n关");
     unsigned band_state=band_tile_state(item);
     if(m==menu_cable_calibration)band_state=cable_cal_tile_state(i);
     if(band_state){
@@ -602,7 +616,7 @@ static void test_header(void){
   // Launcher hides CAL even if its value changes, but battery updates continue.
   int oldmode=ui_mode;bool oldlauncher=host_launcher;
   ui_mode=UI_MENU;host_launcher=true;cal_status=0;simulated_mv=4100;
-  breeze_header_begin("Measurements",36);
+  breeze_header_begin("测量",36);
   assert(breeze_header_cal==BREEZE_CAL_HIDDEN && frame[4][337]==BREEZE_HEADER_BG);
   assert(frame[11][466]==BREEZE_BAT_GREEN);
   n=pixels_written;cal_status=SIM_FULL_CAL;breeze_header_status(false);assert(n==pixels_written);
@@ -838,7 +852,7 @@ static void test_response_memory(void) {
     response_touch(414,298);response_touch(358,81);
     unsigned curve=g==BR_GRAPH_S21_ONLY?0:1;
     assert(w->stored_trace==curve && w->stored.graph==g && w->memory_visible);
-    assert(!strcmp(response_memory_name(),curve?response_second_names[g]:"S21 LogMag"));
+    assert(!strcmp(response_memory_name(),curve?response_second_names[g]:"S21 对数幅度"));
     if(!curve)assert(!breeze_response_store(w,1));
     response_lever(EVT_DOWN);response_lever(EVT_DOWN);assert(w->memory_focus==3);
     response_lever(EVT_BUTTON_SINGLE_CLICK);assert(!w->memory_menu);
@@ -967,10 +981,10 @@ static void test_cable_calibration_menu(void) {
 }
 static void test_settings_layout(void) {
   const menuitem_t *menus[]={menu_grid_sweep,menu_cal};
-  const char *titles[]={"Sweep","Calibration"};
+  const char *titles[]={"扫描","校准"};
   const char *paths[]={"build/global-sweep.ppm","build/calibration-menu.ppm"};
-  const char *labels[2][5]={{"Sweep Points\n401","Bandwidth\n1000 Hz","Output power\nAuto","Enhanced Response\nOFF","Back"},
-                           {"Calibrate","Save","Reset","C0: 401p\nStart 50 kHz\nStop 900 MHz","Back"}};
+  const char *labels[2][5]={{"扫描点数\n401","带宽\n1000 Hz","输出功率\n自动","增强响应\n关","返回"},
+                           {"校准","保存","重置","C0: 401p\n起始 50 kHz\n终止 900 MHz","返回"}};
   unsigned oldlevel=menu_current_level;
   const menuitem_t *oldmenu=menu_stack[oldlevel];
   for(unsigned j=0;j<2;++j){
@@ -988,15 +1002,15 @@ static void test_settings_layout(void) {
   // Same real tile geometry and source-name formatter as the firmware.
   sub_rect_t cr=sub_rect(3,5);
   char source[64];
-  sub_cal_file_label(source,sizeof source,cr.w-16,"HF.CAL",": 401p\nStart 1 MHz\nStop 30 MHz");
+  sub_cal_file_label(source,sizeof source,cr.w-16,"HF.CAL",": 401p\n起始 1 MHz\n终止 30 MHz");
   grid_tile_frame(cr.x,cr.y,cr.w,cr.h,GRID_TILE,false);
   sub_label(cr,source,cr.x+8,cr.x+cr.w-8,GRID_TILE,GRID_TEXT,GRID_TEXT);
   assert(save_ppm("build/calibration-source.ppm"));
   menu_stack[oldlevel]=menu_load_calibration;
-  grid_fill(0,0,480,320,GRID_BG);breeze_header_begin("Load calibration",36);
+  grid_fill(0,0,480,320,GRID_BG);breeze_header_begin("读取校准",36);
   const char *pick[]={"C0\n50 kHz\n900 MHz",
-      "ANT.CAL\n1 MHz\n300 MHz","CABLOW.CAL\n50 kHz\n5 MHz","CABHIGH.CAL\n4 MHz\n250 MHz",
-      "HF.CAL\n1 MHz\n30 MHz","VHF.CAL\n100 MHz\n200 MHz","Back","Prev","Next"};
+      "ANT.CAL\n1 MHz\n300 MHz","UHF.CAL\n200 MHz\n900 MHz","SPARE.CAL\n1 MHz\n200 MHz",
+      "HF.CAL\n1 MHz\n30 MHz","VHF.CAL\n100 MHz\n200 MHz","返回","上页","下页"};
   for(int i=0;i<9;++i){
     sub_rect_t r=sub_rect(i,9);assert(sub_hit_test(r.x+r.w/2,r.y+r.h/2,9)==i);
     pixel_t bg=i==6?GRID_EXIT:GRID_TILE;
@@ -1282,7 +1296,7 @@ static void test_cable_screen(void) {
   breeze_cable_workspace_t *w=&breeze_plot_memory.cable;
   assert(w->ready && w->result.valid==15 && breeze_header_cal==BREEZE_CAL_CA_OK);
   assert(breeze_cal_state()==BREEZE_CAL_OFF && frame[4][337]==BREEZE_HEADER_BG);
-  assert(!strcmp(cable_termination(),"OPEN"));
+  assert(!strcmp(cable_termination(),"开路"));
   assert(save_ppm("build/cable-analysis.ppm"));
   assert(frame[282][7]==GRID_HIGHLIGHT && frame[283][8]==GRID_HIGHLIGHT && frame[284][9]==GRID_SELECTED);
   assert(frame[166][6]==AT_BG && frame[167][7]==AT_BG);
@@ -1334,10 +1348,10 @@ static void test_cable_screen(void) {
   breeze_theme.menu_background=RGB565(20,40,60);breeze_theme.background=RGB565(7,11,15);
   cable_background();assert(frame[60][0]==AT_BG && frame[64][8]==AT_BG && frame[64][471]==AT_BG && frame[165][0]==AT_BG);
   breeze_theme.menu_background=old_menu_bg;breeze_theme.background=old_plot_bg;cable_background();
-  host_sd_term=BR_CABLE_TERM_SHORT;ui_tune_frame(false);assert(!strcmp(cable_termination(),"SHORT"));
+  host_sd_term=BR_CABLE_TERM_SHORT;ui_tune_frame(false);assert(!strcmp(cable_termination(),"短路"));
   memcpy(reference,frame,sizeof(frame));cable_background();assert(!memcmp(reference,frame,sizeof(frame)));
   host_sd_result_valid=false;ui_tune_frame(false);
-  assert(!w->result.valid && !strcmp(cable_termination(),"Unknown") && breeze_header_cal==BREEZE_CAL_CA_OK);
+  assert(!w->result.valid && !strcmp(cable_termination(),"未知") && breeze_header_cal==BREEZE_CAL_CA_OK);
   host_sd_result_valid=true;p->swr_scale=1;real_cable_len=12.48f;ui_tune_frame(false);
   assert(w->ready && w->measure_vf && w->result.vf_percent==66);
   assert(save_ppm("build/cable-vf.ppm"));
@@ -1606,7 +1620,7 @@ static void test_about(void){
   simulated_mv=3980;sim_stack_free=464;lc_active=false;sweep_points=401;
   grid_fill(0,0,480,36,BREEZE_HEADER_BG);
   grid_fill(0,35,480,1,BREEZE_HEADER_RULE);
-  breeze_header_title("About",15,224);
+  breeze_header_title("关于",15,224);
   about_static();
   int previous=-2;
   about_live("2026/12/19  12:34:56  (LSI)",breeze_header_update(true,true),&previous);
@@ -1743,10 +1757,10 @@ static void test_lc_screen(void){
   }
   w->ready=false;w->residual=true;w->nominal=-1;w->filtered=-.08f;
   w->srf=0;w->hz=10000000;w->mask=3;w->zero=false;w->errors=0;
-  strcpy(w->notice,"OPEN residual");lc_background();
+  strcpy(w->notice,"开路残余");lc_background();
   lc_format(buf,sizeof buf,&unit);assert(!strcmp(buf,"-0.08") && !q_available());
   assert(save_ppm("build/lc-open.ppm"));
-  w->nominal=1;w->filtered=.35f;strcpy(w->notice,"SHORT residual");lc_update();
+  w->nominal=1;w->filtered=.35f;strcpy(w->notice,"短路残余");lc_update();
   assert(save_ppm("build/lc-short.ppm"));
   w->ready=true;w->residual=false;w->notice[0]=0;w->filtered=10;w->srf=612345678;lc_update();
   lc_format(buf,sizeof buf,&unit);assert(!strcmp(buf,"10.00"));
@@ -1764,7 +1778,7 @@ static void test_launcher_icons(void){
   }
   host_launcher=true;ui_mode=UI_MENU;selection=1;mode_active=H4_MODE_NONE;
   simulated_mv=3980;menu_invalidate_display();grid_fill(0,0,480,320,GRID_BG);
-  breeze_header_begin("Measurements",36);grid_draw(~0u);
+  breeze_header_begin("测量",36);grid_draw(~0u);
   for(int i=0;i<3;i++)assert(frame[270][9+157*i]==GRID_TILE);
   assert(save_ppm("build/measurements.ppm"));
   bulk_calls=pixels_written=0;grid_draw(~0u);assert(!bulk_calls && !pixels_written);
@@ -1907,7 +1921,7 @@ static int selftest(void){
   }
   puts("Response band overlays: ON / OFF / Zoom / all four graphs: PASS");
   button_t analysis_label={0};
-  static const char *const analyses[]={"OFF","BPF","LPF","HPF","BSF"};
+  static const char *const analyses[]={"关","带通","低通","高通","带阻"};
   for(unsigned a=0;a<BR_ANALYSIS_COUNT;++a){
     response_analysis_acb(0,&analysis_label);assert(strstr(analysis_label.label,analyses[a]));
     response_analysis_acb(0,NULL);

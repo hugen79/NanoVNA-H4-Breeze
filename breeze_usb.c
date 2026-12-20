@@ -175,7 +175,7 @@ static void msc_end(void) {
      * Do not remount on failure; buffer is safe for an error message. */
     if (!sd_sync()) {
         msc_exit_failed=true;
-        breeze_ui_usb_show(true,true,"SD sync failed - retry Cancel");
+        breeze_ui_usb_show(true,true,"SD 同步失败 - 重试或取消");
         return;
     }
     msc_exit_failed=false;
@@ -273,12 +273,12 @@ void breeze_usb_poll(void) {
             card_available=false;
             phase=BUSB_CDC_DIALOG;
             chSysLock(); if (cdc_online) sduConfigureHookI(&SDU1); chSysUnlock();
-            breeze_ui_usb_show(false,false,"microSD unavailable");
+            breeze_ui_usb_show(false,false,"microSD 不可用");
             return;
         }
         if (!cdc_online) {phase=BUSB_IDLE; sweep_mode|=SWEEP_ENABLE; breeze_ui_usb_hide(); return;}
         sweep_mode&=~(SWEEP_ENABLE|SWEEP_ONCE|SWEEP_REMOTE);
-        breeze_ui_usb_show(true,true,BREEZE_MSC_WRITE?"Read / write":"Read only - test build");
+        breeze_ui_usb_show(true,true,BREEZE_MSC_WRITE?"读写":"只读 - 测试版");
         lcd_bulk_finish();
         sduStop(&SDU1);
         phase=BUSB_STORAGE;
@@ -302,7 +302,7 @@ void breeze_usb_poll(void) {
          * host configuration. The normal LCD is not updated while active. */
         phase=BUSB_CDC_DIALOG; sweep_mode|=SWEEP_ENABLE; sweep_mode&=~SWEEP_REMOTE;
         card_available=disk_initialize(0)==0;
-        breeze_ui_usb_show(false,card_available,"PC control - measuring");
+        breeze_ui_usb_show(false,card_available,"PC 控制 - 测量中");
     }
     breeze_ui_usb_input(false);
 }

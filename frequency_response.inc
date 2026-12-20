@@ -25,9 +25,9 @@ static float response_z0(void) {
 #endif
 }
 static const char *response_name(unsigned graph,unsigned c) {
-  if(graph>=BR_GRAPH_LOSS_S11)return c?"dB/100 m":graph==BR_GRAPH_LOSS_S21?"S21 Loss (dB)":"S11 Loss (dB)";
-  static const char *const names[][2]={{"Resistance","Reactance"},{"S11 SWR","Reactance"},{"|Impedance|","Z Phase"},{"S11 Smith",""}};
-  return graph<BR_GRAPH_COUNT?(c?response_second_names[graph]:"S21 LogMag"):names[graph-BR_GRAPH_COUNT][c];
+  if(graph>=BR_GRAPH_LOSS_S11)return c?"dB/100 m":graph==BR_GRAPH_LOSS_S21?"S21 损耗 (dB)":"S11 损耗 (dB)";
+  static const char *const names[][2]={{"电阻","电抗"},{"S11 驻波比","电抗"},{"|阻抗|","Z 相位"},{"S11 史密斯",""}};
+  return graph<BR_GRAPH_COUNT?(c?response_second_names[graph]:"S21 对数幅度"):names[graph-BR_GRAPH_COUNT][c];
 }
 
 static bool response_finite(float value) {
@@ -54,10 +54,40 @@ static inline void response_pixel(int x,int y,int left,int w,pixel_t color) {
 static inline void response_line(int x0,int y0,int x1,int y1,int left,int w,pixel_t color) {
   breeze_graph_line(x0,y0,x1,y1,left,w,FR_H,color,false);
 }
+static void response_overlay_cjk(int left,int w,int h,int x,int y,
+                                 const uint8_t *glyph,pixel_t fg,unsigned scale) {
+  uint8_t rows[CJK_GLYPH_HEIGHT * CJK_GLYPH_ROW_BYTES];
+  cjk_font_expand(glyph,rows);
+  for (unsigned r=0; r<CJK_GLYPH_INK_HEIGHT*scale; ++r)
+    for (unsigned c=0; c<CJK_GLYPH_WIDTH*scale; ++c) {
+      unsigned sr=r/scale+1, sc=c/scale;
+      if (!(rows[sr*CJK_GLYPH_ROW_BYTES+(sc>>3)] & (0x80u>>(sc&7)))) continue;
+      int px=x+(int)c-left, py=y+(int)r;
+      if ((unsigned)px<(unsigned)w && (unsigned)py<(unsigned)h)
+        spi_buffer[py*w+px]=fg;
+    }
+}
 static void response_overlay_font(int left,int w,int h,int x,int cy,const char *s,pixel_t fg,const aa_font_t *font) {
   int y=cy-font->height/2;
-  for (;*s && x<left+w;++s) {
-    const aa_glyph_t *g=aa_glyph(font,(unsigned char)*s);
+  while (*s && x<left+w) {
+    if ((unsigned char)*s>=0x80) {
+      const char *q=s;
+      uint16_t code;
+      cjk_utf8_next(&q,&code);
+      s=q;
+      const uint8_t *glyph=cjk_font_lookup(code);
+      unsigned scale=aa_cjk_scale(font);
+      if (glyph) {
+        int advance=CJK_GLYPH_WIDTH*scale;
+        int cjk_y=y+(font->height-CJK_GLYPH_INK_HEIGHT*(int)scale)/2;
+        if (x+advance>left) response_overlay_cjk(left,w,h,x,cjk_y,glyph,fg,scale);
+        x+=advance;
+      } else {
+        x+=aa_glyph(font,'?')->width;
+      }
+      continue;
+    }
+    const aa_glyph_t *g=aa_glyph(font,(unsigned char)*s++);
     if (x+g->width>left) {
       const uint8_t *p=font->data+g->offset;
       unsigned n=0,pending=AA_NO_RUN,count=g->width*font->height;
@@ -141,7 +171,7 @@ static bool response_memory_matches(void) {
          fr.stored.range.start<=fr.live.range.stop && fr.stored.range.stop>=fr.live.range.start;
 }
 static const char *response_memory_name(void) {
-  return fr.stored.graph==BR_GRAPH_SMITH?"S11 (complex)":response_name(fr.stored.graph,fr.stored_trace);
+  return fr.stored.graph==BR_GRAPH_SMITH?"S11 (复数)":response_name(fr.stored.graph,fr.stored_trace);
 }
 static float response_memory_x(uint32_t hz) {
   float offset=hz>=fr.live.range.start?(float)(hz-fr.live.range.start):-(float)(fr.live.range.start-hz);
@@ -308,20 +338,20 @@ static void response_smith_labels(void) {
   const int right=LCD_WIDTH-S11_SIDE;
   bool full=!fr.smith_labels_valid,mem=response_memory_matches();
   if(full) {
-    response_smith_label(0,48,"S11 Smith",breeze_theme.trace_1);
-    plot_printf(text,sizeof(text),"Z0: %.0f Ohm",response_z0());
+    response_smith_label(0,48,"S11 史密斯",breeze_theme.trace_1);
+    plot_printf(text,sizeof(text),"Z0: %.0f Ω",response_z0());
     response_smith_label(0,68,text,GRID_SECONDARY);
     // Mark the short/open ends of the impedance axis in the grid color.
-    response_smith_row(3,SMITH_AXIS_SIDE-6,SMITH_AXIS_SIDE-3-aa_width(&aa_font_13,"0 Ohm"),
-                       S11_TOP+SMITH_CY,"0 Ohm",breeze_theme.graph_grid,&aa_font_13);
+    response_smith_row(3,SMITH_AXIS_SIDE-6,SMITH_AXIS_SIDE-3-aa_width(&aa_font_13,"0 Ω"),
+                       S11_TOP+SMITH_CY,"0 Ω",breeze_theme.graph_grid,&aa_font_13);
     at_text(LCD_WIDTH-SMITH_AXIS_SIDE+3,S11_TOP+SMITH_CY,S_INFINITY,&aa_font_22,
             breeze_theme.graph_grid,breeze_theme.background);
     response_smith_label(right,48,"M1 >",breeze_theme.marker_manual);
     response_smith_label(right,88,"MHz",GRID_SECONDARY);
-    response_smith_label(right,148,"Ohm",GRID_SECONDARY);
+    response_smith_label(right,148,"Ω",GRID_SECONDARY);
   }
   if(full || mem!=fr.smith_label_memory) {
-    response_smith_label(0,88,mem?"MEM":"",breeze_theme.trace_memory);
+    response_smith_label(0,88,mem?"记忆":"",breeze_theme.trace_memory);
     fr.smith_label_memory=mem;
   }
   uint32_t hz=fr.ready?breeze_response_frequency(&fr.live,fr.marker):0;
@@ -404,7 +434,7 @@ static void response_rect_graph_draw(void) {
     for (unsigned c=0;c<response_curves();++c) {
       float v=fr.value[c][fr.marker];
       unsigned kind=breeze_response_kind(fr.live.graph,c);
-      const char *unit=kind==BR_VALUE_DB?"dB":kind==BR_VALUE_PHASE?"deg":kind==BR_VALUE_SWR?"SWR":"Ohm";
+      const char *unit=kind==BR_VALUE_DB?"dB":kind==BR_VALUE_PHASE?"°":kind==BR_VALUE_SWR?"驻波比":"Ω";
       if (response_finite(v)) plot_printf(labels[c+1],sizeof(labels[0]),"%.2f %s",v,unit);
       else strcpy(labels[c+1],"---");
     }
@@ -433,43 +463,43 @@ static void response_rect_graph_draw(void) {
   if(response_is_loss()) {
     const h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE_LOSS);
     if(fr.loss_cal!=BREEZE_CAL_OK && fr.loss_cal!=BREEZE_CAL_INT)
-      strcpy(analysis_labels[analysis_rows++],"Full CAL required");
+      strcpy(analysis_labels[analysis_rows++],"需要完整校准");
     else if(r->swr_scale!=H4_LENGTH_NONE) {
-      if(fr.loss_length>0)response_loss_length_text(analysis_labels[analysis_rows++],r->swr_scale==H4_LENGTH_AUTO?"Est. length: ":"Length: ",fr.loss_length);
+      if(fr.loss_length>0)response_loss_length_text(analysis_labels[analysis_rows++],r->swr_scale==H4_LENGTH_AUTO?"估计长度: ":"长度: ",fr.loss_length);
 #ifdef BREEZE_ADAPTIVE_SD
-      else if(fr.loss_sd==BR_SD_ABORTED)strcpy(analysis_labels[analysis_rows++],"Search cancelled");
+      else if(fr.loss_sd==BR_SD_ABORTED)strcpy(analysis_labels[analysis_rows++],"搜索已取消");
 #endif
-      else strcpy(analysis_labels[analysis_rows++],fr.loss_length_attempted||r->swr_scale==H4_LENGTH_MANUAL?"Length unavailable":"Measuring length...");
+      else strcpy(analysis_labels[analysis_rows++],fr.loss_length_attempted||r->swr_scale==H4_LENGTH_MANUAL?"长度不可用":"正在测量长度...");
 #ifdef BREEZE_ADAPTIVE_SD
-      if(fr.loss_sd==BR_SD_USED && fr.loss_length>0)strcpy(analysis_labels[analysis_rows++],"Length: SD CAL");
+      if(fr.loss_sd==BR_SD_USED && fr.loss_length>0)strcpy(analysis_labels[analysis_rows++],"长度: SD 校准");
 #endif
       if(r->swr_scale==H4_LENGTH_AUTO && r->swr_limit) {
         float max=breeze_cable_s21_limit(fr.base,fr.live.points,h4_cable_vf_percent(velocity_factor,r));
-        response_loss_length_text(analysis_labels[analysis_rows++],"Phase limit: ",max);
+        response_loss_length_text(analysis_labels[analysis_rows++],"相位限制: ",max);
       }
     }
   } else if(ant) {
     const breeze_antenna_point_t *r=&fr.antenna.res,*m=&fr.antenna.min;
     if(ant&H4_ANT_ANALYSIS_RES) {
-      response_cut_label(analysis_labels[analysis_rows++],28,"RES",res,r->hz);
-      if(res)plot_printf(analysis_labels[analysis_rows++],28,"R: %.1F SWR: %.2F",r->r,r->swr);
+      response_cut_label(analysis_labels[analysis_rows++],28,"谐振",res,r->hz);
+      if(res)plot_printf(analysis_labels[analysis_rows++],28,"R: %.1F 驻波比: %.2F",r->r,r->swr);
     }
     if(ant&H4_ANT_ANALYSIS_MIN) {
-      response_cut_label(analysis_labels[analysis_rows++],28,"MIN",min,m->hz);
+      response_cut_label(analysis_labels[analysis_rows++],28,"最低",min,m->hz);
       if(min) {
         plot_printf(analysis_labels[analysis_rows++],28,"R: %.1F X: %.1F",m->r,m->x);
-        plot_printf(analysis_labels[analysis_rows++],28,"SWR: %.2F",m->swr);
+        plot_printf(analysis_labels[analysis_rows++],28,"驻波比: %.2F",m->swr);
       }
     }
   } else if(analysis==BR_ANALYSIS_BPF || analysis==BR_ANALYSIS_BSF) {
-    response_cut_label(analysis_labels[0],sizeof(analysis_labels[0]),"FL",cuts&BR_CUT_LOW,fr.filter.low_hz);
-    response_cut_label(analysis_labels[1],sizeof(analysis_labels[1]),"FH",cuts&BR_CUT_HIGH,fr.filter.high_hz);
+    response_cut_label(analysis_labels[0],sizeof(analysis_labels[0]),"低端",cuts&BR_CUT_LOW,fr.filter.low_hz);
+    response_cut_label(analysis_labels[1],sizeof(analysis_labels[1]),"高端",cuts&BR_CUT_HIGH,fr.filter.high_hz);
     bool bw=cuts==(BR_CUT_LOW|BR_CUT_HIGH) && fr.filter.high_hz>fr.filter.low_hz;
-    response_cut_label(analysis_labels[2],sizeof(analysis_labels[2]),"BW",bw,bw?fr.filter.high_hz-fr.filter.low_hz:0);
+    response_cut_label(analysis_labels[2],sizeof(analysis_labels[2]),"带宽",bw,bw?fr.filter.high_hz-fr.filter.low_hz:0);
     analysis_rows=3;
   } else if(analysis==BR_ANALYSIS_LPF || analysis==BR_ANALYSIS_HPF) {
     bool low=analysis==BR_ANALYSIS_HPF;
-    response_cut_label(analysis_labels[0],sizeof(analysis_labels[0]),"Fc",cuts&(low?BR_CUT_LOW:BR_CUT_HIGH),low?fr.filter.low_hz:fr.filter.high_hz);
+    response_cut_label(analysis_labels[0],sizeof(analysis_labels[0]),"中心",cuts&(low?BR_CUT_LOW:BR_CUT_HIGH),low?fr.filter.low_hz:fr.filter.high_hz);
     analysis_rows=1;
   }
   for(unsigned i=0;i<analysis_rows;++i) {
@@ -614,7 +644,7 @@ static void response_buttons_draw(void) {
   bool smith=response_is_s11_group();
   if(smith)grid_fill(0,S11_BUTTON_Y,LCD_WIDTH,LCD_HEIGHT-S11_BUTTON_Y,breeze_theme.background);
   char text[28];
-  static const char *const keys[]={S_LARROW " Back","Zoom","Save","Memory"};
+  static const char *const keys[]={S_LARROW " 返回","缩放","保存","记忆"};
   int count=smith?3:4,w=smith?152:113;
   for (int i=0;i<count;++i) {
     int x=7+(smith?157:118)*i,k=smith && i>0?i+1:i;
@@ -623,24 +653,24 @@ static void response_buttons_draw(void) {
     grid_fill(x,282,w,32,GRID_BORDER);grid_fill(x+1,283,w-2,30,bg);
     const char *key=keys[k];
     if(k==1 && response_is_antenna()) {
-      grid_text(x+w/2,291,"Analysis",&aa_font_13,w-4,GRID_TEXT,bg);
+      grid_text(x+w/2,291,"分析",&aa_font_13,w-4,GRID_TEXT,bg);
       grid_text(x+w/2,305,antenna_analysis_names[antenna_analysis()],&aa_font_13,w-4,GRID_TEXT,bg);
       continue;
     }
-    if (k==1) {plot_printf(text,sizeof(text),"Zoom x%u",fr.zoom);key=text;}
+    if (k==1) {plot_printf(text,sizeof(text),"缩放 x%u",fr.zoom);key=text;}
     grid_text(x+w/2,298,key,band_tile_font(key,w-4,28),w-4,active?breeze_theme.band_selected_text:GRID_TEXT,bg);
   }
 }
 static void response_background(void) {
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,breeze_theme.background);
-  breeze_header_begin(response_is_loss()?"Cable Loss":response_is_antenna()?"Antenna analysis":"Frequency response",31);
+  breeze_header_begin(response_is_loss()?"线缆损耗":response_is_antenna()?"天线分析":"频率响应",31);
   if(response_is_s11_group()){fr.smith_labels_valid=false;fr.smith_restore_bottom=false;response_s11_draw();if(fr.s11_controls)response_buttons_draw();return;}
   at_text(FR_X,40,response_name(fr.live.graph,0),&aa_font_13,breeze_theme.trace_1,breeze_theme.background);
   const char *name=response_is_loss() && !(fr.loss_length>0)?"":response_name(fr.live.graph,1);
   at_text(FR_X+FR_W-aa_width(&aa_font_13,name),40,name,&aa_font_13,breeze_theme.trace_2,breeze_theme.background);
   char text[28];
   if(response_memory_matches()) {
-    plot_printf(text,sizeof(text),"MEM %s",response_memory_name());
+    plot_printf(text,sizeof(text),"记忆 %s",response_memory_name());
     grid_text(FR_X+FR_W/2,40,text,&aa_font_13,136,breeze_theme.trace_memory,breeze_theme.background);
   }
   response_axes_draw();
@@ -675,11 +705,11 @@ static void response_detail_value(unsigned i,const char *value) {
   grid_text(x+116,y+36,value,&aa_font_22,220,GRID_TEXT,GRID_TILE);
 }
 static void response_detail_draw(void) {
-  static const char *const names[]={"SWR","Return loss","Resistance (R)","Reactance (X)",
-    "|Impedance|","Impedance phase","Series equivalent","Reactance type"};
+  static const char *const names[]={"驻波比","回波损耗","电阻 (R)","电抗 (X)",
+    "|阻抗|","阻抗相位","串联等效","电抗类型"};
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
-  breeze_header_begin("Antenna details",35);
-  grid_text(240,48,"Waiting for completed sweep",&aa_font_17,468,GRID_SECONDARY,GRID_BG);
+  breeze_header_begin("天线详情",35);
+  grid_text(240,48,"等待扫描完成",&aa_font_17,468,GRID_SECONDARY,GRID_BG);
   for(unsigned i=0;i<8;++i) {
     int x=7+(i%2)*236,y=67+(i/2)*53;
     grid_fill(x,y,231,49,GRID_BORDER);grid_fill(x+1,y+1,229,47,GRID_TILE);
@@ -687,7 +717,7 @@ static void response_detail_draw(void) {
     response_detail_value(i,"---");
   }
   grid_fill(7,282,231,32,GRID_BORDER);grid_fill(8,283,229,30,GRID_EXIT);
-  grid_text(122,298,S_LARROW " Back",&aa_font_22,220,GRID_TEXT,GRID_EXIT);
+  grid_text(122,298,S_LARROW " 返回",&aa_font_22,220,GRID_TEXT,GRID_EXIT);
 }
 static void response_detail_update(void) {
   char text[48];
@@ -701,31 +731,31 @@ static void response_detail_update(void) {
   breeze_antenna_detail_t d;
   bool valid=breeze_response_antenna_detail(measured[0][i],z0,hz,&d);
   grid_fill(0,35,LCD_WIDTH,29,GRID_BG);
-  plot_printf(text,sizeof(text),"M1: %qHz  Z0: %.1f Ohm",hz,z0);
+  plot_printf(text,sizeof(text),"M1: %qHz  Z0: %.1f Ω",hz,z0);
   grid_text(240,48,text,&aa_font_17,468,GRID_TEXT,GRID_BG);
   if(!valid) {
     for(unsigned n=0;n<8;++n)response_detail_value(n,"---");
-    response_detail_value(7,"Invalid S11");
+    response_detail_value(7,"无效 S11");
     return;
   }
   plot_printf(text,sizeof(text),d.swr<1000.0f?"%.2f":"%.3F",d.swr);response_detail_value(0,text);
-  if(d.matched)response_detail_value(1,"Inf dB");
+  if(d.matched)response_detail_value(1,"无反射");
   else {
     float rl=-trace_info_list[TRC_LOGMAG].get_value_cb(i,measured[0][i]);
     if(response_finite(rl))plot_printf(text,sizeof(text),"%.2f dB",rl);else strcpy(text,"---");
     response_detail_value(1,text);
   }
-  plot_printf(text,sizeof(text),"%.3F Ohm",d.r);response_detail_value(2,text);
-  plot_printf(text,sizeof(text),"%+.3F Ohm",d.x);response_detail_value(3,text);
-  plot_printf(text,sizeof(text),"%.3F Ohm",d.z);response_detail_value(4,text);
+  plot_printf(text,sizeof(text),"%.3F Ω",d.r);response_detail_value(2,text);
+  plot_printf(text,sizeof(text),"%+.3F Ω",d.x);response_detail_value(3,text);
+  plot_printf(text,sizeof(text),"%.3F Ω",d.z);response_detail_value(4,text);
   float phase=trace_info_list[TRC_ZPHASE].get_value_cb(i,measured[0][i]);
-  if(response_finite(phase))plot_printf(text,sizeof(text),"%+.2f deg",phase);else strcpy(text,"---");
+  if(response_finite(phase))plot_printf(text,sizeof(text),"%+.2f°",phase);else strcpy(text,"---");
   response_detail_value(5,text);
   if(d.x!=0.0f && d.equivalent>0.0f)
     plot_printf(text,sizeof(text),d.x>0.0f?"L: %.3FH":"C: %.3FF",d.equivalent);
   else strcpy(text,"---");
   response_detail_value(6,text);
-  response_detail_value(7,d.x>0.0f?"Inductive":d.x<0.0f?"Capacitive":"Resistive");
+  response_detail_value(7,d.x>0.0f?"感性":d.x<0.0f?"容性":"阻性");
 }
 static void response_detail_open(void) {
   fr.detail_menu=true;response_s11_hide_controls();
@@ -762,12 +792,12 @@ static void response_analysis_or_zoom(void) {
   h4_mode_view_for(H4_MODE_ANTENNA_ANALYSIS)->measure=(antenna_analysis()+1)%H4_ANT_ANALYSIS_COUNT;
   response_background(); // use the cached completed sweep, do not restart it
 }
-static const char *const response_scale_names[]={"Default","Auto Max","Auto Min","Auto Min Max",S_LARROW " Back","Apply"};
+static const char *const response_scale_names[]={"默认","自动最大","自动最小","自动最小最大",S_LARROW " 返回","应用"};
 static void response_scale_draw(void) {
   unsigned c=fr.scale_menu-1;
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
   char title[32];
-  plot_printf(title,sizeof(title),"%s scale",response_name(fr.live.graph,c));
+  plot_printf(title,sizeof(title),"%s 刻度",response_name(fr.live.graph,c));
   breeze_header_begin(title,35);
   for(unsigned i=0;i<6;++i) {
     int x=7+(i%2)*236,y=39+(i/2)*94,h=i>=4?87:88;
@@ -803,7 +833,7 @@ static void response_scale_action(unsigned i) {
  * Back and Clear. Keep the existing response workspace while in the menu. */
 static void response_memory_menu_draw(void) {
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
-  breeze_header_begin("Memory Trace",33);
+  breeze_header_begin("记忆迹线",33);
   for(unsigned i=0;i<5;++i) {
     if(response_single_memory() && i==1)continue;
     int x=i==1||i==4?243:7, y=i<2?36:i==2?131:226;
@@ -815,8 +845,8 @@ static void response_memory_menu_draw(void) {
     int border=i==fr.memory_focus?2:1;
     grid_fill(x,y,w,h,i==fr.memory_focus?breeze_theme.accent:GRID_BORDER);
     grid_fill(x+border,y+border,w-2*border,h-2*border,bg);
-    const char *title=i<2?(response_is_s11_group()?"S11 (complex)":response_name(fr.live.graph,i)):i==2?(!fr.memory_valid?"Memory: Empty":fr.memory_visible?"Memory: ON":"Memory: OFF"):i==3?S_LARROW " Back":"Clear Memory";
-    const char *subtitle=i<2?"Store":i==2 && fr.memory_valid?response_memory_name():NULL;
+    const char *title=i<2?(response_is_s11_group()?"S11 (复数)":response_name(fr.live.graph,i)):i==2?(!fr.memory_valid?"记忆: 空":fr.memory_visible?"记忆: 开":"记忆: 关"):i==3?S_LARROW " 返回":"清除记忆";
+    const char *subtitle=i<2?"存储":i==2 && fr.memory_valid?response_memory_name():NULL;
     grid_text(x+w/2,y+h/2-(subtitle?10:0),title,&aa_font_22,w-16,fg,bg);
     if(subtitle)grid_text(x+w/2,y+h/2+15,subtitle,&aa_font_22,w-16,fg,bg);
   }

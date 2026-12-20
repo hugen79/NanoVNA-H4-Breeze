@@ -31,6 +31,7 @@
 #include "mode_store.h"
 #include "cable_presets.h"
 #include "breeze_version.h"
+#include "cjk_font.h"
 
 // Use size optimization (UI not need fast speed, better have smallest size)
 #pragma GCC optimize ("Os")
@@ -720,7 +721,7 @@ static void getTouchPoint(uint16_t x, uint16_t y, const char *name, int16_t *dat
   breeze_legacy_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 #endif
   lcd_blitBitmap(x, y, TOUCH_MARK_W, TOUCH_MARK_H, (const uint8_t*)touch_bitmap);
-  lcd_printf((LCD_WIDTH-FONT_STR_WIDTH(18))/2, (LCD_HEIGHT-FONT_GET_HEIGHT)/2, "TOUCH %s *", name);
+  lcd_printf((LCD_WIDTH-FONT_STR_WIDTH(18))/2, (LCD_HEIGHT-FONT_GET_HEIGHT)/2, "触屏 %s *", name);
   // Wait release, and fill data
   touch_wait_release();
   data[0] = last_touch_x;
@@ -736,8 +737,8 @@ void ui_touch_cal_exec(void) {
 #ifdef __FLIP_DISPLAY__
   if (VNA_MODE(VNA_MODE_FLIP_DISPLAY)) {p1 = 2, p2 = 0;}
 #endif
-  getTouchPoint(x1, y1, "UPPER LEFT", &config._touch_cal[p1]);
-  getTouchPoint(x2, y2, "LOWER RIGHT", &config._touch_cal[p2]);
+  getTouchPoint(x1, y1, "左上角", &config._touch_cal[p1]);
+  getTouchPoint(x2, y2, "右下角", &config._touch_cal[p2]);
 }
 
 static void touch_position(int *x, int *y) {
@@ -773,10 +774,10 @@ void ui_touch_draw_test(void) {
 #endif
   lcd_clear_screen();
 #ifdef H4_GRID_MENU
-  if (!profi_active) breeze_header_begin("Touch test",30);
+  if (!profi_active) breeze_header_begin("触屏测试",30);
   breeze_legacy_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 #endif
-  lcd_drawstring(OFFSETX, LCD_HEIGHT - FONT_GET_HEIGHT, "TOUCH TEST: DRAG PANEL, PRESS BUTTON TO FINISH");
+  lcd_drawstring(OFFSETX, LCD_HEIGHT - FONT_GET_HEIGHT, "触屏测试：拖动面板，按按键结束");
 
   while (1) {
     if (btn_check() & EVT_BUTTON_SINGLE_CLICK) break;
@@ -791,7 +792,7 @@ void ui_touch_draw_test(void) {
         y0 = y1;
       } while (touch_check_raw() != EVT_TOUCH_RELEASED);
 #ifdef H4_GRID_MENU
-      if (!profi_active) breeze_header_begin("Touch test",30);
+      if (!profi_active) breeze_header_begin("触屏测试",30);
       breeze_legacy_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 #endif
     }
@@ -880,7 +881,7 @@ static void ui_show_version(void) {
 #ifdef __USE_RTC__
     uint32_t tr = rtc_get_tr_bin(); // TR read first
     uint32_t dr = rtc_get_dr_bin(); // DR read second
-    lcd_printf(x, y, "Time: 20%02d/%02d/%02d %02d:%02d:%02d" " (LS%c)",
+    lcd_printf(x, y, "时间: 20%02d/%02d/%02d %02d:%02d:%02d" " (LS%c)",
       RTC_DR_YEAR(dr),
       RTC_DR_MONTH(dr),
       RTC_DR_DAY(dr),
@@ -891,7 +892,7 @@ static void ui_show_version(void) {
 #endif
 #if 1
     uint32_t vbat=adc_vbat_read();
-    lcd_printf(x, y + str_height, "Batt: %d.%03d" S_VOLT, vbat/1000, vbat%1000);
+    lcd_printf(x, y + str_height, "电池: %d.%03d" S_VOLT, vbat/1000, vbat%1000);
 #endif
   }
 }
@@ -908,11 +909,11 @@ void ui_enter_dfu(void) {
   // leave a last message 
   lcd_clear_screen();
 #ifdef H4_GRID_MENU
-  if (!profi_active) {breeze_header_begin("Firmware update",36);y=45;
+  if (!profi_active) {breeze_header_begin("固件更新",36);y=45;
     breeze_legacy_colors(LCD_FG_COLOR,LCD_BG_COLOR);}
 #endif
-  lcd_drawstring(x, y, "DFU: Device Firmware Update Mode\n"
-                       "To exit DFU mode, please reset device yourself.");
+  lcd_drawstring(x, y, "DFU：设备固件更新模式\n"
+                       "退出 DFU 模式请自行重启设备。");
   boardDFUEnter();
 }
 #endif
@@ -968,7 +969,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_cal_enh_acb) {
   if (!profi_active) {
     breeze_sweep_settings g=breeze_sweep_read(config._reserved);
     if (b) {
-      plot_printf(b->label,sizeof(b->label),"Enhanced Response\n%s",g.enhanced?"ON":"OFF");
+      plot_printf(b->label,sizeof(b->label),"增强响应\n%s",g.enhanced?"开":"关");
       return;
     }
     g.enhanced=!g.enhanced;
@@ -1021,7 +1022,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_cal_range_acb) {
 #ifdef H4_GRID_MENU
   if (!profi_active) {
     if (!b) { cal_pick_open(); return; }
-    if (!calibrated) { strcpy(b->label,"Calibration\nNot set"); return; }
+    if (!calibrated) { strcpy(b->label,"校准\n未设置"); return; }
   }
 #endif
   if (!calibrated) return;
@@ -1104,7 +1105,7 @@ static UI_FUNCTION_CALLBACK(menu_config_cb) {
 #if defined(__SD_CARD_LOAD__) && !defined(__SD_FILE_BROWSER__)
   case MENU_CONFIG_LOAD:
       if (!sd_card_load_config())
-        ui_message_box("Error", "No config.ini", 2000);
+        ui_message_box("错误", "缺少 config.ini", 2000);
       break;
 #endif
   }
@@ -1225,7 +1226,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_channel_acb) {
   if (current_trace == TRACE_INVALID) {if (b) b->p1.text = ""; return;}
   int ch = trace[current_trace].channel;
   if (b){
-    b->p1.text = ch == 0 ? "S11 (REFL)" : "S21 (THRU)";
+    b->p1.text = ch == 0 ? "S11 (反射)" : "S21 (直通)";
     return;
   }
   // Change channel only if trace type available for this
@@ -1236,9 +1237,9 @@ static UI_FUNCTION_ADV_CALLBACK(menu_channel_acb) {
 static UI_FUNCTION_ADV_CALLBACK(menu_transform_window_acb) {
   const char *text = "";
   switch(props_mode & TD_WINDOW){
-    case TD_WINDOW_MINIMUM: text = "MINIMUM"; data = TD_WINDOW_NORMAL;  break;
-    case TD_WINDOW_NORMAL:  text = "NORMAL";  data = TD_WINDOW_MAXIMUM; break;
-    case TD_WINDOW_MAXIMUM: text = "MAXIMUM"; data = TD_WINDOW_MINIMUM; break;
+    case TD_WINDOW_MINIMUM: text = "最小"; data = TD_WINDOW_NORMAL;  break;
+    case TD_WINDOW_NORMAL:  text = "正常";  data = TD_WINDOW_MAXIMUM; break;
+    case TD_WINDOW_MAXIMUM: text = "最大"; data = TD_WINDOW_MINIMUM; break;
   }
   if(b){
     b->p1.text = text;
@@ -1251,7 +1252,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_transform_acb) {
   (void)data;
   if(b){
     if (props_mode & DOMAIN_TIME) b->icon = BUTTON_ICON_CHECK;
-    b->p1.text = (props_mode&DOMAIN_TIME) ? "ON" : "OFF";
+    b->p1.text = (props_mode&DOMAIN_TIME) ? "开" : "关";
     return;
   }
   props_mode ^= DOMAIN_TIME;
@@ -1309,12 +1310,12 @@ const vna_mode_data_t vna_mode_data[] = {
 //                        text (if 0 use checkbox) Redraw flags on change
   [VNA_MODE_AUTO_NAME]   = {0,                     REDRAW_BACKUP},
 #ifdef __USE_SMOOTH__
-  [VNA_MODE_SMOOTH]      = {"Geom\0Arith",         REDRAW_BACKUP},
+  [VNA_MODE_SMOOTH]      = {"几何\0算术",         REDRAW_BACKUP},
 #endif
 #ifdef __USE_SERIAL_CONSOLE__
-  [VNA_MODE_CONNECTION]  = {"USB\0SERIAL",         REDRAW_BACKUP},
+  [VNA_MODE_CONNECTION]  = {"USB\0串口",         REDRAW_BACKUP},
 #endif
-  [VNA_MODE_SEARCH]      = {"MAXIMUM\0MINIMUM",    REDRAW_BACKUP},
+  [VNA_MODE_SEARCH]      = {"最大\0最小",    REDRAW_BACKUP},
   [VNA_MODE_SHOW_GRID]   = {0,                     REDRAW_BACKUP | REDRAW_AREA},
   [VNA_MODE_DOT_GRID]    = {0,                     REDRAW_BACKUP | REDRAW_AREA},
 #ifdef __USE_BACKUP__
@@ -1324,7 +1325,7 @@ const vna_mode_data_t vna_mode_data[] = {
   [VNA_MODE_FLIP_DISPLAY]= {0,                     REDRAW_BACKUP | REDRAW_ALL},
 #endif
 #ifdef __DIGIT_SEPARATOR__
-  [VNA_MODE_SEPARATOR]   = {"DOT '.'\0COMMA ','",  REDRAW_BACKUP | REDRAW_MARKER | REDRAW_FREQUENCY},
+  [VNA_MODE_SEPARATOR]   = {"点 '.'\0逗号 ','",  REDRAW_BACKUP | REDRAW_MARKER | REDRAW_FREQUENCY},
 #endif
 #ifdef __SD_CARD_DUMP_TIFF__
   [VNA_MODE_TIFF]        = {"BMP\0TIFF",           REDRAW_BACKUP},
@@ -1439,13 +1440,13 @@ static UI_FUNCTION_ADV_CALLBACK(menu_power_sel_acb) {
     if (settings_session) {
       uint8_t power=breeze_sweep_read(config._reserved).power;
       if (power==SI5351_CLK_DRIVE_STRENGTH_AUTO)
-        plot_printf(b->label,sizeof(b->label),"Output power\nAuto");
-      else plot_printf(b->label,sizeof(b->label),"Output power\n%u m" S_AMPER,2+power*2);
+        plot_printf(b->label,sizeof(b->label),"输出功率\n自动");
+      else plot_printf(b->label,sizeof(b->label),"输出功率\n%u m" S_AMPER,2+power*2);
       return;
     }
 #endif
     if (current_props._power != SI5351_CLK_DRIVE_STRENGTH_AUTO)
-      plot_printf(b->label, sizeof(b->label), "POWER" R_LINK_COLOR "  %um" S_AMPER, 2+current_props._power*2);
+      plot_printf(b->label, sizeof(b->label), "功率" R_LINK_COLOR "  %um" S_AMPER, 2+current_props._power*2);
     return;
   }
   menu_push_submenu(menu_power);
@@ -1534,7 +1535,7 @@ static UI_FUNCTION_CALLBACK(menu_auto_scale_cb) {
 static UI_FUNCTION_ADV_CALLBACK(menu_pause_acb) {
   (void)data;
   if (b){
-    b->p1.text = (sweep_mode & SWEEP_ENABLE) ? "PAUSE" : "RESUME";
+    b->p1.text = (sweep_mode & SWEEP_ENABLE) ? "暂停" : "继续";
     b->icon = (sweep_mode & SWEEP_ENABLE) ? BUTTON_ICON_NOCHECK : BUTTON_ICON_CHECK;
     return;
   }
@@ -1738,8 +1739,8 @@ static UI_FUNCTION_ADV_CALLBACK(menu_brightness_acb) {
   lcd_set_colors(LCD_MENU_TEXT_COLOR,LCD_MENU_COLOR);
 #endif
   lcd_fill(LCD_WIDTH/2-FONT_STR_WIDTH(12), LCD_HEIGHT/2-20, FONT_STR_WIDTH(23), 40);
-  lcd_printf(LCD_WIDTH/2-FONT_STR_WIDTH(8), LCD_HEIGHT/2-13, "BRIGHTNESS %3d%% ", value);
-  lcd_printf(LCD_WIDTH/2-FONT_STR_WIDTH(11), LCD_HEIGHT/2+2, S_LARROW " USE LEVELER BUTTON " S_RARROW);
+  lcd_printf(LCD_WIDTH/2-FONT_STR_WIDTH(8), LCD_HEIGHT/2-13, "亮度 %3d%% ", value);
+  lcd_printf(LCD_WIDTH/2-FONT_STR_WIDTH(11), LCD_HEIGHT/2+2, S_LARROW " 使用拨轮 " S_RARROW);
   while (TRUE) {
 #ifdef H4_DEBUG_SCREENSHOT
     (void)touch_check();
@@ -1751,7 +1752,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_brightness_acb) {
         if (status & EVT_DOWN) value-=5;
         if (value <   0) value =   0;
         if (value > 100) value = 100;
-        lcd_printf(LCD_WIDTH/2-FONT_STR_WIDTH(8), LCD_HEIGHT/2-13, "BRIGHTNESS %3d%% ", value);
+        lcd_printf(LCD_WIDTH/2-FONT_STR_WIDTH(8), LCD_HEIGHT/2-13, "亮度 %3d%% ", value);
         lcd_setBrightness(value);
         chThdSleepMilliseconds(200);
       } while ((status = btn_wait_release()) != 0);
@@ -1837,7 +1838,7 @@ static FILE_LOAD_CALLBACK(load_snp) {
         int nargs = parse_line(line, args, 16);                            // Parse line to 16 args
         if (nargs < 2 || args[0][0] == '#' || args[0][0] == '!') continue; // No data or comment or settings
         freq = my_atoui(args[0]);                                          // Get frequency
-        if (count >= SWEEP_POINTS_MAX || freq > FREQUENCY_MAX) return "Format err";
+        if (count >= SWEEP_POINTS_MAX || freq > FREQUENCY_MAX) return "格式错误";
         if (count == 0) start = freq;                                      // For index 0 set as start
         stop  = freq;                                                      // last set as stop
         measured[0][count][0] = my_atof(args[1]);
@@ -1990,7 +1991,7 @@ static FILE_LOAD_CALLBACK(load_bmp) {
   UINT size;
   uint16_t *buf_16 = (uint16_t *)spi_buffer; // prepare buffer
   FRESULT res = f_read(f, (void *)buf_16, sizeof(bmp_header_v4), &size); // read header
-  if (res != FR_OK || buf_16[9] != LCD_WIDTH || buf_16[11] != LCD_HEIGHT || buf_16[14] != 16) return "Format err";
+  if (res != FR_OK || buf_16[9] != LCD_WIDTH || buf_16[11] != LCD_HEIGHT || buf_16[14] != 16) return "格式错误";
   for (int y = LCD_HEIGHT-1; y >=0 && res == FR_OK; y--) {
     res = f_read(f, (void *)buf_16, LCD_WIDTH * sizeof(uint16_t), &size);
     swap_bytes(buf_16, LCD_WIDTH);
@@ -2118,7 +2119,7 @@ static FILE_LOAD_CALLBACK(load_tiff) {
         buf_16[0] != 0x4949 ||       // Check header ID
         buf_16[9] != LCD_WIDTH ||    // Check Width
         buf_16[15] != LCD_HEIGHT ||  // Check Height
-        buf_16[27] != TIFF_PACKBITS) return "Format err";
+        buf_16[27] != TIFF_PACKBITS) return "格式错误";
   for (int y = 0; y < LCD_HEIGHT && res == FR_OK; y++) {
     // Unpack RLE compression sequence
     for (int x = 0; x < LCD_WIDTH * 3;) {
@@ -2169,7 +2170,7 @@ static FILE_LOAD_CALLBACK(load_cal) {
   // Compare file size and try read magic header, if all OK load it
   if (fno->fsize != sizeof(current_props) || f_read(f, &magic, sizeof(magic), &size) != FR_OK ||
       magic != PROPERTIES_MAGIC || f_read(f, src, total, &size) != FR_OK)
-	  return "Format err";
+	  return "格式错误";
 #ifdef H4_GRID_MENU
   // A legacy full-record SD recall must not override Breeze's global power
   // or its independent profile point count. Keep the existing file format.
@@ -2296,7 +2297,7 @@ static void ui_save_file(char *name, uint8_t format) {
     strcpy(cal_source_name,fs_filename);
 #endif
   if (keyboard_temp == 1) toggle_sweep();
-  ui_message_box("SD CARD SAVE", res == FR_OK ? fs_filename : "  Fail write  ", 2000);
+  ui_message_box("SD 卡保存", res == FR_OK ? fs_filename : " 写入失败 ", 2000);
   request_to_redraw(REDRAW_AREA|REDRAW_FREQUENCY);
 #ifdef H4_GRID_MENU
   if (!profi_active && format==FMT_CAL_FILE &&
@@ -2354,7 +2355,7 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_sel_acb) {
 #if STORED_TRACES > 0
 static UI_FUNCTION_ADV_CALLBACK(menu_stored_trace_acb) {
   if (b){
-    b->p1.text = getStoredTraces() & (1<<data) ? "CLEAR" : "STORE";
+    b->p1.text = getStoredTraces() & (1<<data) ? "清除" : "存储";
     return;
   }
   toogleStoredTrace(data);
@@ -2374,97 +2375,97 @@ static UI_FUNCTION_CALLBACK(menu_back_cb) {
 
 // Back button submenu list
 static const menuitem_t menu_back[] = {
-  { MT_CALLBACK,   0, S_LARROW " BACK", menu_back_cb },
+  { MT_CALLBACK,   0, S_LARROW " 返回", menu_back_cb },
   { MT_NEXT,       0, NULL,             NULL } // sentinel
 };
 
 #ifdef __USE_SD_CARD__
 #ifdef __SD_FILE_BROWSER__
 static const menuitem_t menu_sdcard_browse[] = {
-  { MT_CALLBACK, FMT_BMP_FILE, "LOAD\nSCREENSHOT", menu_sdcard_browse_cb },
-  { MT_CALLBACK, FMT_S1P_FILE, "LOAD S1P", menu_sdcard_browse_cb },
-  { MT_CALLBACK, FMT_S2P_FILE, "LOAD S2P", menu_sdcard_browse_cb },
-  { MT_CALLBACK, FMT_CAL_FILE, "LOAD CAL", menu_sdcard_browse_cb },
+  { MT_CALLBACK, FMT_BMP_FILE, "读取\n截图", menu_sdcard_browse_cb },
+  { MT_CALLBACK, FMT_S1P_FILE, "读取 S1P", menu_sdcard_browse_cb },
+  { MT_CALLBACK, FMT_S2P_FILE, "读取 S2P", menu_sdcard_browse_cb },
+  { MT_CALLBACK, FMT_CAL_FILE, "读取校准", menu_sdcard_browse_cb },
   { MT_NEXT,     0, NULL, menu_back } // next-> menu_back
 };
 #endif
 
 static const menuitem_t menu_sdcard[] = {
 #ifdef __SD_FILE_BROWSER__
-  { MT_SUBMENU,              0, "LOAD",       menu_sdcard_browse },
+  { MT_SUBMENU,              0, "读取",       menu_sdcard_browse },
 #endif
-  { MT_CALLBACK, FMT_S1P_FILE, "SAVE S1P",   menu_sdcard_cb },
-  { MT_CALLBACK, FMT_S2P_FILE, "SAVE S2P",   menu_sdcard_cb },
-  { MT_CALLBACK, FMT_BMP_FILE, "SCREENSHOT", menu_sdcard_cb },
-  { MT_CALLBACK, FMT_CAL_FILE, "SAVE\nCALIBRATION", menu_sdcard_cb },
-  { MT_ADV_CALLBACK, VNA_MODE_AUTO_NAME, "AUTO NAME", menu_vna_mode_acb},
+  { MT_CALLBACK, FMT_S1P_FILE, "保存 S1P",   menu_sdcard_cb },
+  { MT_CALLBACK, FMT_S2P_FILE, "保存 S2P",   menu_sdcard_cb },
+  { MT_CALLBACK, FMT_BMP_FILE, "截图", menu_sdcard_cb },
+  { MT_CALLBACK, FMT_CAL_FILE, "保存\n校准", menu_sdcard_cb },
+  { MT_ADV_CALLBACK, VNA_MODE_AUTO_NAME, "自动命名", menu_vna_mode_acb},
 #ifdef __SD_CARD_DUMP_TIFF__
-  { MT_ADV_CALLBACK, VNA_MODE_TIFF, "IMAGE FORMAT\n " R_LINK_COLOR "%s", menu_vna_mode_acb },
+  { MT_ADV_CALLBACK, VNA_MODE_TIFF, "图像格式\n " R_LINK_COLOR "%s", menu_vna_mode_acb },
 #endif
   { MT_NEXT,     0, NULL, menu_back } // next-> menu_back
 };
 #endif
 
 static const menuitem_t menu_calop[] = {
-  { MT_ADV_CALLBACK, CAL_OPEN,  "OPEN",  menu_calop_acb },
-  { MT_ADV_CALLBACK, CAL_SHORT, "SHORT", menu_calop_acb },
-  { MT_ADV_CALLBACK, CAL_LOAD,  "LOAD",  menu_calop_acb },
-  { MT_ADV_CALLBACK, CAL_ISOLN, "ISOLN", menu_calop_acb },
-  { MT_ADV_CALLBACK, CAL_THRU,  "THRU",  menu_calop_acb },
-//{ MT_ADV_CALLBACK, KM_EDELAY, "E-DELAY", menu_keyboard_acb },
-  { MT_CALLBACK, 0,             "DONE",  menu_caldone_cb },
-  { MT_CALLBACK, 1,             "DONE IN RAM",  menu_caldone_cb },
+  { MT_ADV_CALLBACK, CAL_OPEN,  "开路",  menu_calop_acb },
+  { MT_ADV_CALLBACK, CAL_SHORT, "短路", menu_calop_acb },
+  { MT_ADV_CALLBACK, CAL_LOAD,  "负载",  menu_calop_acb },
+  { MT_ADV_CALLBACK, CAL_ISOLN, "隔离", menu_calop_acb },
+  { MT_ADV_CALLBACK, CAL_THRU,  "直通",  menu_calop_acb },
+//{ MT_ADV_CALLBACK, KM_EDELAY, "电延时", menu_keyboard_acb },
+  { MT_CALLBACK, 0,             "完成",  menu_caldone_cb },
+  { MT_CALLBACK, 1,             "仅内存",  menu_caldone_cb },
   { MT_NEXT,     0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_save[] = {
-  { MT_ADV_CALLBACK, 0, "Empty %d", menu_save_acb },//87632
+  { MT_ADV_CALLBACK, 0, "空 %d", menu_save_acb },//87632
 #if SAVEAREA_MAX > 1
-  { MT_ADV_CALLBACK, 1, "Empty %d", menu_save_acb },
+  { MT_ADV_CALLBACK, 1, "空 %d", menu_save_acb },
 #endif
 #if SAVEAREA_MAX > 2
-  { MT_ADV_CALLBACK, 2, "Empty %d", menu_save_acb },
+  { MT_ADV_CALLBACK, 2, "空 %d", menu_save_acb },
 #endif
 #if SAVEAREA_MAX > 3
-  { MT_ADV_CALLBACK, 3, "Empty %d", menu_save_acb },
+  { MT_ADV_CALLBACK, 3, "空 %d", menu_save_acb },
 #endif
 #if SAVEAREA_MAX > 4
-  { MT_ADV_CALLBACK, 4, "Empty %d", menu_save_acb },
+  { MT_ADV_CALLBACK, 4, "空 %d", menu_save_acb },
 #endif
 #if SAVEAREA_MAX > 5
-  { MT_ADV_CALLBACK, 5, "Empty %d", menu_save_acb },
+  { MT_ADV_CALLBACK, 5, "空 %d", menu_save_acb },
 #endif
 #if SAVEAREA_MAX > 6
-  { MT_ADV_CALLBACK, 6, "Empty %d", menu_save_acb },
+  { MT_ADV_CALLBACK, 6, "空 %d", menu_save_acb },
 #endif
 #ifdef __SD_FILE_BROWSER__
-  { MT_CALLBACK, FMT_CAL_FILE, "SAVE TO\n SD CARD", menu_sdcard_cb },
+  { MT_CALLBACK, FMT_CAL_FILE, "保存到\n SD 卡", menu_sdcard_cb },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_recall[] = {
-  { MT_ADV_CALLBACK, 0, "Empty %d", menu_recall_acb },
+  { MT_ADV_CALLBACK, 0, "空 %d", menu_recall_acb },
 #if SAVEAREA_MAX > 1
-  { MT_ADV_CALLBACK, 1, "Empty %d", menu_recall_acb },
+  { MT_ADV_CALLBACK, 1, "空 %d", menu_recall_acb },
 #endif
 #if SAVEAREA_MAX > 2
-  { MT_ADV_CALLBACK, 2, "Empty %d", menu_recall_acb },
+  { MT_ADV_CALLBACK, 2, "空 %d", menu_recall_acb },
 #endif
 #if SAVEAREA_MAX > 3
-  { MT_ADV_CALLBACK, 3, "Empty %d", menu_recall_acb },
+  { MT_ADV_CALLBACK, 3, "空 %d", menu_recall_acb },
 #endif
 #if SAVEAREA_MAX > 4
-  { MT_ADV_CALLBACK, 4, "Empty %d", menu_recall_acb },
+  { MT_ADV_CALLBACK, 4, "空 %d", menu_recall_acb },
 #endif
 #if SAVEAREA_MAX > 5
-  { MT_ADV_CALLBACK, 5, "Empty %d", menu_recall_acb },
+  { MT_ADV_CALLBACK, 5, "空 %d", menu_recall_acb },
 #endif
 #if SAVEAREA_MAX > 6
-  { MT_ADV_CALLBACK, 6, "Empty %d", menu_recall_acb },
+  { MT_ADV_CALLBACK, 6, "空 %d", menu_recall_acb },
 #endif
 #ifdef __SD_FILE_BROWSER__
-  { MT_CALLBACK, FMT_CAL_FILE, "LOAD FROM\n SD CARD", menu_sdcard_browse_cb },
+  { MT_CALLBACK, FMT_CAL_FILE, "从 SD 卡\n读取", menu_sdcard_browse_cb },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
@@ -2476,10 +2477,10 @@ static UI_FUNCTION_CALLBACK(cal_pick_action_cb) {
     unsigned first=cal_pick_first_sd();
     if(data<first) {
       if(!load_calibration_only(0)) menu_move_back(false);
-      else {ui_message_box("Calibration","Invalid / unreadable slot",1500);menu_invalidate_display();}
+      else {ui_message_box("校准","无效/不可读的槽位",1500);menu_invalidate_display();}
     } else if(data-first<cal_pick.count) {
       if(cal_pick_load(cal_pick.row[data-first].name)) menu_move_back(false);
-      else {ui_message_box("Calibration", "Invalid / unreadable file", 1500);menu_invalidate_display();}
+      else {ui_message_box("校准", "无效/不可读的文件", 1500);menu_invalidate_display();}
     }
     return;
   }
@@ -2496,9 +2497,9 @@ static const menuitem_t menu_load_calibration[]={
   {MT_CALLBACK,3,"",cal_pick_action_cb},
   {MT_CALLBACK,4,"",cal_pick_action_cb},
   {MT_CALLBACK,5,"",cal_pick_action_cb},
-  {MT_CALLBACK,0,"Back",menu_back_cb},
-  {MT_CALLBACK,CAL_PICK_PAGE,"Prev",cal_pick_action_cb},
-  {MT_CALLBACK,CAL_PICK_PAGE+1,"Next",cal_pick_action_cb},
+  {MT_CALLBACK,0,"返回",menu_back_cb},
+  {MT_CALLBACK,CAL_PICK_PAGE,"上页",cal_pick_action_cb},
+  {MT_CALLBACK,CAL_PICK_PAGE+1,"下页",cal_pick_action_cb},
   {MT_NEXT,0,NULL,NULL}
 };
 static void cal_pick_open(void) {
@@ -2516,7 +2517,7 @@ static bool cal_pick_disabled(const menuitem_t *m) {
 #endif
 
 const menuitem_t menu_power[] = {
-  { MT_ADV_CALLBACK, SI5351_CLK_DRIVE_STRENGTH_AUTO, "AUTO",  menu_power_acb },
+  { MT_ADV_CALLBACK, SI5351_CLK_DRIVE_STRENGTH_AUTO, "自动",  menu_power_acb },
   { MT_ADV_CALLBACK, SI5351_CLK_DRIVE_STRENGTH_2MA, "%u m" S_AMPER, menu_power_acb },
   { MT_ADV_CALLBACK, SI5351_CLK_DRIVE_STRENGTH_4MA, "%u m" S_AMPER, menu_power_acb },
   { MT_ADV_CALLBACK, SI5351_CLK_DRIVE_STRENGTH_6MA, "%u m" S_AMPER, menu_power_acb },
@@ -2526,135 +2527,135 @@ const menuitem_t menu_power[] = {
 
 #ifdef H4_GRID_MENU
 static const menuitem_t menu_grid_sweep[] = {
-  { MT_ADV_CALLBACK, 0, "Sweep Points\n%u", menu_points_sel_acb },
-  { MT_ADV_CALLBACK, 0, "Bandwidth\n%u " S_Hz, menu_bandwidth_sel_acb },
-  { MT_ADV_CALLBACK, 0, "Output Power", menu_power_sel_acb },
-  { MT_ADV_CALLBACK, 0, "Enhanced Response", menu_cal_enh_acb },
+  { MT_ADV_CALLBACK, 0, "扫描点数\n%u", menu_points_sel_acb },
+  { MT_ADV_CALLBACK, 0, "带宽\n%u " S_Hz, menu_bandwidth_sel_acb },
+  { MT_ADV_CALLBACK, 0, "输出功率", menu_power_sel_acb },
+  { MT_ADV_CALLBACK, 0, "增强响应", menu_cal_enh_acb },
   { MT_NEXT, 0, NULL, menu_back }
 };
 #endif
 
 const menuitem_t menu_cal[] = {
-  { MT_SUBMENU,      0, "CALIBRATE",     menu_calop },
+  { MT_SUBMENU,      0, "校准",     menu_calop },
 #ifndef H4_GRID_MENU
-  { MT_ADV_CALLBACK, 0, "POWER  AUTO",   menu_power_sel_acb },
+  { MT_ADV_CALLBACK, 0, "功率  自动",   menu_power_sel_acb },
 #endif
-  { MT_SUBMENU,      0, "SAVE",          menu_save },
+  { MT_SUBMENU,      0, "保存",          menu_save },
 #ifdef H4_GRID_MENU
-  { MT_CALLBACK,     0, "RESET",         menu_cal_reset_cb },
-  { MT_ADV_CALLBACK, 0, "Calibration",   menu_cal_range_acb },
+  { MT_CALLBACK,     0, "重置",         menu_cal_reset_cb },
+  { MT_ADV_CALLBACK, 0, "校准",   menu_cal_range_acb },
 #else
-  { MT_ADV_CALLBACK, 0, "RANGE",         menu_cal_range_acb },
-  { MT_CALLBACK,     0, "RESET",         menu_cal_reset_cb },
-  { MT_ADV_CALLBACK, 0, "APPLY",         menu_cal_apply_acb },
-  { MT_ADV_CALLBACK, 0, "ENHANCED\nRESPONSE", menu_cal_enh_acb},
+  { MT_ADV_CALLBACK, 0, "范围",         menu_cal_range_acb },
+  { MT_CALLBACK,     0, "重置",         menu_cal_reset_cb },
+  { MT_ADV_CALLBACK, 0, "应用",         menu_cal_apply_acb },
+  { MT_ADV_CALLBACK, 0, "增强\n响应", menu_cal_enh_acb},
 #endif
 #ifdef __VNA_Z_RENORMALIZATION__
-  { MT_ADV_CALLBACK, KM_CAL_LOAD_R, "STANDARD\nLOAD R " R_LINK_COLOR "%bF" S_OHM, menu_keyboard_acb},
+  { MT_ADV_CALLBACK, KM_CAL_LOAD_R, "标准\n负载 R " R_LINK_COLOR "%bF" S_OHM, menu_keyboard_acb},
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_trace[] = {
-  { MT_ADV_CALLBACK, 0, "TRACE %d", menu_trace_acb },
-  { MT_ADV_CALLBACK, 1, "TRACE %d", menu_trace_acb },
-  { MT_ADV_CALLBACK, 2, "TRACE %d", menu_trace_acb },
-  { MT_ADV_CALLBACK, 3, "TRACE %d", menu_trace_acb },
+  { MT_ADV_CALLBACK, 0, "迹线 %d", menu_trace_acb },
+  { MT_ADV_CALLBACK, 1, "迹线 %d", menu_trace_acb },
+  { MT_ADV_CALLBACK, 2, "迹线 %d", menu_trace_acb },
+  { MT_ADV_CALLBACK, 3, "迹线 %d", menu_trace_acb },
 #if STORED_TRACES == 1
-  { MT_ADV_CALLBACK, 0, "%s TRACE", menu_stored_trace_acb},
+  { MT_ADV_CALLBACK, 0, "%s 迹线", menu_stored_trace_acb},
 #elif STORED_TRACES > 1
-  { MT_ADV_CALLBACK, 0, "%s TRACE A", menu_stored_trace_acb},
-  { MT_ADV_CALLBACK, 1, "%s TRACE B", menu_stored_trace_acb},
+  { MT_ADV_CALLBACK, 0, "%s 迹线 A", menu_stored_trace_acb},
+  { MT_ADV_CALLBACK, 1, "%s 迹线 B", menu_stored_trace_acb},
 #if STORED_TRACES > 2
-  { MT_ADV_CALLBACK, 2, "%s TRACE C", menu_stored_trace_acb},
+  { MT_ADV_CALLBACK, 2, "%s 迹线 C", menu_stored_trace_acb},
 #endif
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_format4[] = {
-  { MT_ADV_CALLBACK, F_S21|TRC_Rser,   "SERIES R",   menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_Xser,   "SERIES X",   menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_Zser,   "SERIES |Z|", menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_Rsh,    "SHUNT R",    menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_Xsh,    "SHUNT X",    menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_Zsh,    "SHUNT |Z|",  menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_Qs21,   "Q FACTOR",   menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_Rser,   "串联 R",   menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_Xser,   "串联 X",   menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_Zser,   "串联 |Z|", menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_Rsh,    "并联 R",    menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_Xsh,    "并联 X",    menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_Zsh,    "并联 |Z|",  menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_Qs21,   "Q 值",   menu_format_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_formatS21[] = {
-  { MT_ADV_CALLBACK, F_S21|TRC_LOGMAG, "LOGMAG",      menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_PHASE,  "PHASE",       menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_DELAY,  "DELAY",       menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_SMITH,  "SMITH",       menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_POLAR,  "POLAR",       menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_LINEAR, "LINEAR",      menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_REAL,   "REAL",        menu_format_acb },
-  { MT_ADV_CALLBACK, F_S21|TRC_IMAG,   "IMAG",        menu_format_acb },
-  { MT_SUBMENU,          0, S_RARROW " MORE",     menu_format4 },
+  { MT_ADV_CALLBACK, F_S21|TRC_LOGMAG, "对数幅度",      menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_PHASE,  "相位",       menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_DELAY,  "群时延",       menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_SMITH,  "史密斯",       menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_POLAR,  "极坐标",       menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_LINEAR, "线性",      menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_REAL,   "实部",        menu_format_acb },
+  { MT_ADV_CALLBACK, F_S21|TRC_IMAG,   "虚部",        menu_format_acb },
+  { MT_SUBMENU,          0, S_RARROW " 更多",     menu_format4 },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_format3[] = {
-  { MT_ADV_CALLBACK, F_S11|TRC_ZPHASE, "Z PHASE",    menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_Cs,     "SERIES C",   menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_Ls,     "SERIES L",   menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_Rp,     "PARALLEL R", menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_Xp,     "PARALLEL X", menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_Cp,     "PARALLEL C", menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_Lp,     "PARALLEL L", menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_ZPHASE, "Z 相位",    menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_Cs,     "串联 C",   menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_Ls,     "串联 L",   menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_Rp,     "并联 R", menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_Xp,     "并联 X", menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_Cp,     "并联 C", menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_Lp,     "并联 L", menu_format_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_format2[] = {
-  { MT_ADV_CALLBACK, F_S11|TRC_POLAR,  "POLAR",       menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_LINEAR, "LINEAR",      menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_REAL,   "REAL",        menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_IMAG,   "IMAG",        menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_Q,      "Q FACTOR",    menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_G,      "CONDUCTANCE", menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_B,      "SUSCEPTANCE", menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_POLAR,  "极坐标",       menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_LINEAR, "线性",      menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_REAL,   "实部",        menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_IMAG,   "虚部",        menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_Q,      "Q 值",    menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_G,      "电导", menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_B,      "电纳", menu_format_acb },
   { MT_ADV_CALLBACK, F_S11|TRC_Y,      "|Y|",         menu_format_acb },
-  { MT_SUBMENU,         0, S_RARROW " MORE",     menu_format3 },
+  { MT_SUBMENU,         0, S_RARROW " 更多",     menu_format3 },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_formatS11[] = {
-  { MT_ADV_CALLBACK, F_S11|TRC_LOGMAG, "LOGMAG",       menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_PHASE,  "PHASE",        menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_DELAY,  "DELAY",        menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_SMITH,  "SMITH",        menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_SWR,    "SWR",          menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_R,      "RESISTANCE",   menu_format_acb },
-  { MT_ADV_CALLBACK, F_S11|TRC_X,      "REACTANCE",    menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_LOGMAG, "对数幅度",       menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_PHASE,  "相位",        menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_DELAY,  "群时延",        menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_SMITH,  "史密斯",        menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_SWR,    "驻波比",          menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_R,      "电阻",   menu_format_acb },
+  { MT_ADV_CALLBACK, F_S11|TRC_X,      "电抗",    menu_format_acb },
   { MT_ADV_CALLBACK, F_S11|TRC_Z,      "|Z|",          menu_format_acb },
-  { MT_SUBMENU,          0, S_RARROW " MORE",     menu_format2 },
+  { MT_SUBMENU,          0, S_RARROW " 更多",     menu_format2 },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_scale[] = {
-  { MT_CALLBACK,     0,            "AUTO SCALE",          menu_auto_scale_cb },
-  { MT_ADV_CALLBACK, KM_TOP,       "TOP",                 menu_scale_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_BOTTOM,    "BOTTOM",              menu_scale_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_SCALE,     "SCALE/DIV",           menu_scale_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_REFPOS,    "REFERENCE\nPOSITION", menu_scale_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_EDELAY,    "E-DELAY",             menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_S21OFFSET, "S21 OFFSET\n " R_LINK_COLOR "%b.3F" S_dB, menu_keyboard_acb },
+  { MT_CALLBACK,     0,            "自动刻度",          menu_auto_scale_cb },
+  { MT_ADV_CALLBACK, KM_TOP,       "上限",                 menu_scale_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_BOTTOM,    "下限",              menu_scale_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_SCALE,     "每格刻度",           menu_scale_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_REFPOS,    "参考\n位置", menu_scale_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_EDELAY,    "电延时",             menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_S21OFFSET, "S21 偏移\n " R_LINK_COLOR "%b.3F" S_dB, menu_keyboard_acb },
 #ifdef __USE_GRID_VALUES__
-  { MT_ADV_CALLBACK, VNA_MODE_SHOW_GRID, "SHOW GRID\nVALUES", menu_vna_mode_acb },
-  { MT_ADV_CALLBACK, VNA_MODE_DOT_GRID , "DOT GRID",          menu_vna_mode_acb },
+  { MT_ADV_CALLBACK, VNA_MODE_SHOW_GRID, "显示网格\n数值", menu_vna_mode_acb },
+  { MT_ADV_CALLBACK, VNA_MODE_DOT_GRID , "点阵网格",          menu_vna_mode_acb },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_transform[] = {
-  { MT_ADV_CALLBACK, 0,                       "TRANSFORM\n%s",      menu_transform_acb },
-  { MT_ADV_CALLBACK, TD_FUNC_LOWPASS_IMPULSE, "LOW PASS\nIMPULSE",  menu_transform_filter_acb },
-  { MT_ADV_CALLBACK, TD_FUNC_LOWPASS_STEP,    "LOW PASS\nSTEP",     menu_transform_filter_acb },
-  { MT_ADV_CALLBACK, TD_FUNC_BANDPASS,        "BANDPASS",           menu_transform_filter_acb },
-  { MT_ADV_CALLBACK, 0,                       "WINDOW\n " R_LINK_COLOR "%s", menu_transform_window_acb },
-  { MT_ADV_CALLBACK, KM_VELOCITY_FACTOR,      "VELOCITY F.\n " R_LINK_COLOR "%d%%%%", menu_keyboard_acb },
+  { MT_ADV_CALLBACK, 0,                       "变换\n%s",      menu_transform_acb },
+  { MT_ADV_CALLBACK, TD_FUNC_LOWPASS_IMPULSE, "低通\n脉冲",  menu_transform_filter_acb },
+  { MT_ADV_CALLBACK, TD_FUNC_LOWPASS_STEP,    "低通\n阶跃",     menu_transform_filter_acb },
+  { MT_ADV_CALLBACK, TD_FUNC_BANDPASS,        "带通",           menu_transform_filter_acb },
+  { MT_ADV_CALLBACK, 0,                       "窗函数\n " R_LINK_COLOR "%s", menu_transform_window_acb },
+  { MT_ADV_CALLBACK, KM_VELOCITY_FACTOR,      "速度因子\n " R_LINK_COLOR "%d%%%%", menu_keyboard_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
@@ -2688,8 +2689,8 @@ const menuitem_t menu_bandwidth[] = {
 
 #ifdef __USE_SMOOTH__
 const menuitem_t menu_smooth_count[] = {
-  { MT_ADV_CALLBACK, VNA_MODE_SMOOTH, "SMOOTH\n " R_LINK_COLOR "%s avg",menu_vna_mode_acb },
-  { MT_ADV_CALLBACK, 0, "SMOOTH\nOFF",menu_smooth_acb },
+  { MT_ADV_CALLBACK, VNA_MODE_SMOOTH, "平滑\n " R_LINK_COLOR "%s avg",menu_vna_mode_acb },
+  { MT_ADV_CALLBACK, 0, "平滑\n关",menu_smooth_acb },
   { MT_ADV_CALLBACK, 1, "x%d", menu_smooth_acb },
   { MT_ADV_CALLBACK, 2, "x%d", menu_smooth_acb },
   { MT_ADV_CALLBACK, 4, "x%d", menu_smooth_acb },
@@ -2700,36 +2701,36 @@ const menuitem_t menu_smooth_count[] = {
 #endif
 
 const menuitem_t menu_display[] = {
-  { MT_ADV_CALLBACK, 0, "TRACE",                               menu_traces_acb },
-  { MT_SUBMENU,      0, "FORMAT\n S11 (REFL)",                 menu_formatS11 },
-  { MT_SUBMENU,      0, "FORMAT\n S21 (THRU)",                 menu_formatS21 },
-  { MT_ADV_CALLBACK, 0, "CHANNEL\n " R_LINK_COLOR "%s",        menu_channel_acb },
-  { MT_SUBMENU,      0, "SCALE",                               menu_scale },
-  { MT_SUBMENU,      0, "TRANSFORM",                           menu_transform },
-  { MT_ADV_CALLBACK, 0, "IF BANDWIDTH\n " R_LINK_COLOR "%u" S_Hz, menu_bandwidth_sel_acb },
+  { MT_ADV_CALLBACK, 0, "迹线",                               menu_traces_acb },
+  { MT_SUBMENU,      0, "格式\n S11 (反射)",                 menu_formatS11 },
+  { MT_SUBMENU,      0, "格式\n S21 (直通)",                 menu_formatS21 },
+  { MT_ADV_CALLBACK, 0, "通道\n " R_LINK_COLOR "%s",        menu_channel_acb },
+  { MT_SUBMENU,      0, "刻度",                               menu_scale },
+  { MT_SUBMENU,      0, "变换",                           menu_transform },
+  { MT_ADV_CALLBACK, 0, "中频带宽\n " R_LINK_COLOR "%u" S_Hz, menu_bandwidth_sel_acb },
 #ifdef __USE_SMOOTH__
-  { MT_SUBMENU,      0, "DATA SMOOTH",                         menu_smooth_count },
+  { MT_SUBMENU,      0, "数据平滑",                         menu_smooth_count },
 #endif
 #ifdef __VNA_Z_RENORMALIZATION__
-  { MT_ADV_CALLBACK, KM_Z_PORT, "PORT-Z\n " R_LINK_COLOR "50 " S_RARROW "%bF" S_OHM, menu_keyboard_acb},
+  { MT_ADV_CALLBACK, KM_Z_PORT, "端口 Z\n " R_LINK_COLOR "50 " S_RARROW "%bF" S_OHM, menu_keyboard_acb},
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_sweep_points[] = {
-  { MT_ADV_CALLBACK, KM_POINTS, "SET POINTS\n " R_LINK_COLOR "%d", (const void *)menu_keyboard_acb },
-  { MT_ADV_CALLBACK, 0, "%d point", menu_points_acb },
+  { MT_ADV_CALLBACK, KM_POINTS, "设置点数\n " R_LINK_COLOR "%d", (const void *)menu_keyboard_acb },
+  { MT_ADV_CALLBACK, 0, "%d 点", menu_points_acb },
 #if POINTS_SET_COUNT > 1
-  { MT_ADV_CALLBACK, 1, "%d point", menu_points_acb },
+  { MT_ADV_CALLBACK, 1, "%d 点", menu_points_acb },
 #endif
 #if POINTS_SET_COUNT > 2
-  { MT_ADV_CALLBACK, 2, "%d point", menu_points_acb },
+  { MT_ADV_CALLBACK, 2, "%d 点", menu_points_acb },
 #endif
 #if POINTS_SET_COUNT > 3
-  { MT_ADV_CALLBACK, 3, "%d point", menu_points_acb },
+  { MT_ADV_CALLBACK, 3, "%d 点", menu_points_acb },
 #endif
 #if POINTS_SET_COUNT > 4
-  { MT_ADV_CALLBACK, 4, "%d point", menu_points_acb },
+  { MT_ADV_CALLBACK, 4, "%d 点", menu_points_acb },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
@@ -2870,11 +2871,11 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_open_cb) {
       for (unsigned i=0;i<band_count;++i) {
         if (!(band_last_mask&(UINT32_C(1)<<i))) continue;
         ++n;
-        if (n==1) plot_printf(b->label,sizeof(b->label),"Bands / range\n%s",band_table[i].name);
+        if (n==1) plot_printf(b->label,sizeof(b->label),"频段/范围\n%s",band_table[i].name);
       }
     }
-    if (n>1) plot_printf(b->label,sizeof(b->label),"Bands / range\n%u selected",n);
-    else if (!n) plot_printf(b->label,sizeof(b->label),"Bands / range\nCustom");
+    if (n>1) plot_printf(b->label,sizeof(b->label),"频段/范围\n已选 %u",n);
+    else if (!n) plot_printf(b->label,sizeof(b->label),"频段/范围\n自定义");
     return;
   }
   if (!band_count) band_reload();
@@ -2938,13 +2939,13 @@ static void band_build_picker(void) {
   for (unsigned i=0;i<band_count && n<9;++i) {
     if (band_quick && !band_table[i].quick) continue;
     if (skip) {--skip; continue;}
-    band_picker[n++]=(menuitem_t){MT_ADV_CALLBACK,i,"Band",menu_band_item_acb};
+    band_picker[n++]=(menuitem_t){MT_ADV_CALLBACK,i,"频段",menu_band_item_acb};
   }
-  if (band_page<last_page) band_picker[n++]=(menuitem_t){MT_CALLBACK,1,"Next page",menu_band_page_cb};
-  if (!band_page) band_picker[n++]=(menuitem_t){MT_CALLBACK,3,"Clean",menu_band_page_cb};
-  else band_picker[n++]=(menuitem_t){MT_CALLBACK,2,band_quick?"All bands":"Quick bands",menu_band_page_cb};
+  if (band_page<last_page) band_picker[n++]=(menuitem_t){MT_CALLBACK,1,"下一页",menu_band_page_cb};
+  if (!band_page) band_picker[n++]=(menuitem_t){MT_CALLBACK,3,"清除",menu_band_page_cb};
+  else band_picker[n++]=(menuitem_t){MT_CALLBACK,2,band_quick?"全部频段":"快速频段",menu_band_page_cb};
   if (band_page) {
-    band_picker[n++]=(menuitem_t){MT_CALLBACK,0,S_LARROW " Back",menu_band_page_cb};
+    band_picker[n++]=(menuitem_t){MT_CALLBACK,0,S_LARROW " 返回",menu_band_page_cb};
     band_picker[n++]=(menuitem_t){MT_NEXT,0,NULL,NULL};
   } else band_picker[n++]=(menuitem_t){MT_NEXT,0,NULL,menu_back};
 }
@@ -2952,13 +2953,13 @@ static void band_build_picker(void) {
 static void band_selection_label(char *label, unsigned capacity) {
   unsigned n=band_selected_count(), shown=0;
   if (!n) {
-    plot_printf(label,capacity,"Bands\nCustom range");
+    plot_printf(label,capacity,"频段\n自定义范围");
     return;
   }
   h4_range_t raw;
   if (!h4_band_range(band_table,band_count,band_mask,0,
                      FREQUENCY_MIN,FREQUENCY_MAX,&raw)) {
-    plot_printf(label,capacity,"Bands\nInvalid selection");
+    plot_printf(label,capacity,"频段\n选择无效");
     return;
   }
   // The actual full-width tile uses a 64-byte label. Reserve its last line
@@ -2966,10 +2967,10 @@ static void band_selection_label(char *label, unsigned capacity) {
   char bounds[40];
   plot_printf(bounds,sizeof(bounds),"\n%q" S_Hz " - %q" S_Hz,raw.start,raw.stop);
   unsigned suffix=strlen(bounds);
-  plot_printf(label,capacity,"Bands\n");
+  plot_printf(label,capacity,"频段\n");
   unsigned len=strlen(label);
   if (capacity<=len+suffix+8) {
-    plot_printf(label,capacity,"Bands\n%u selected",n);
+    plot_printf(label,capacity,"频段\n已选 %u",n);
     return;
   }
   unsigned names_cap=capacity-suffix;
@@ -2984,7 +2985,7 @@ static void band_selection_label(char *label, unsigned capacity) {
   }
   if (shown<n) {
     if (shown) plot_printf(label+len,names_cap-len," +%u",n-shown);
-    else plot_printf(label+len,names_cap-len,"%u bands",n);
+    else plot_printf(label+len,names_cap-len,"%u 个频段",n);
   }
   len=strlen(label);
   memcpy(label+len,bounds,suffix+1);
@@ -3018,10 +3019,10 @@ static UI_FUNCTION_CALLBACK(menu_band_cancel_cb) {
 static UI_FUNCTION_ADV_CALLBACK(menu_band_apply_acb) {
   (void)data;
   if (b) {
-    const char *status=band_input_error?"Invalid input":!band_valid_range()?"Invalid range":band_outside_cal()?"Cal will turn off":
-         !breeze_cal_complete()?"Uncalibrated":cal_power!=current_props._power?"Cal power differs":
-         band_draft.start==cal_frequency0 && band_draft.stop==cal_frequency1 && sweep_points==cal_sweep_points?"Cal exact":"Cal interpolated";
-    plot_printf(b->label,sizeof(b->label),"Apply\n%s",status);
+    const char *status=band_input_error?"输入无效":!band_valid_range()?"范围无效":band_outside_cal()?"校准将失效":
+         !breeze_cal_complete()?"未校准":cal_power!=current_props._power?"校准功率不同":
+         band_draft.start==cal_frequency0 && band_draft.stop==cal_frequency1 && sweep_points==cal_sweep_points?"校准精确匹配":"校准插值";
+    plot_printf(b->label,sizeof(b->label),"应用\n%s",status);
     return;
   }
   if (!band_commit(true)) return;
@@ -3030,64 +3031,64 @@ static UI_FUNCTION_ADV_CALLBACK(menu_band_apply_acb) {
 }
 // End band editor callbacks. Bands are loaded at startup, not by a menu item.
 static const menuitem_t menu_band_range[]={
-  {MT_ADV_CALLBACK,0,"Bands",menu_band_select_acb},
-  {MT_ADV_CALLBACK,KM_BAND_EXPANSION,"Expansion",menu_keyboard_acb},
-  {MT_CALLBACK,0,"Show bands",menu_show_bands_cb},
-  {MT_ADV_CALLBACK,KM_BAND_START,"Start",menu_keyboard_acb},
-  {MT_ADV_CALLBACK,KM_BAND_STOP,"Stop",menu_keyboard_acb},
-  {MT_CALLBACK,0,S_LARROW " BACK",menu_back_cb},
-  {MT_CALLBACK,0,"Cancel",menu_band_cancel_cb},
-  {MT_ADV_CALLBACK,0,"Apply",menu_band_apply_acb},
+  {MT_ADV_CALLBACK,0,"频段",menu_band_select_acb},
+  {MT_ADV_CALLBACK,KM_BAND_EXPANSION,"扩展",menu_keyboard_acb},
+  {MT_CALLBACK,0,"显示频段",menu_show_bands_cb},
+  {MT_ADV_CALLBACK,KM_BAND_START,"起始",menu_keyboard_acb},
+  {MT_ADV_CALLBACK,KM_BAND_STOP,"终止",menu_keyboard_acb},
+  {MT_CALLBACK,0,S_LARROW " 返回",menu_back_cb},
+  {MT_CALLBACK,0,"取消",menu_band_cancel_cb},
+  {MT_ADV_CALLBACK,0,"应用",menu_band_apply_acb},
   {MT_NEXT,0,NULL,NULL}
 };
 #endif
 
 const menuitem_t menu_stimulus[] = {
-  { MT_ADV_CALLBACK, KM_START,  "START",         menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_STOP,   "STOP",          menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_CENTER, "CENTER",        menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_SPAN,   "SPAN",          menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_CW,     "CW FREQ",       menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_STEP,   "FREQ STEP\n " R_LINK_COLOR "%bF" S_Hz, menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_VAR,    "JOG STEP\n " R_LINK_COLOR "AUTO",      menu_keyboard_acb },
-  { MT_ADV_CALLBACK,      0,    "SWEEP POINTS\n " R_LINK_COLOR "%u",  menu_points_sel_acb },
+  { MT_ADV_CALLBACK, KM_START,  "起始",         menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_STOP,   "终止",          menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_CENTER, "中心",        menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_SPAN,   "跨度",          menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_CW,     "CW 频率",       menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_STEP,   "频率步进\n " R_LINK_COLOR "%bF" S_Hz, menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_VAR,    "微调步进\n " R_LINK_COLOR "自动",      menu_keyboard_acb },
+  { MT_ADV_CALLBACK,      0,    "扫描点数\n " R_LINK_COLOR "%u",  menu_points_sel_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_marker_sel[] = {
-  { MT_ADV_CALLBACK, 0, "MARKER %d", menu_marker_sel_acb },
+  { MT_ADV_CALLBACK, 0, "标记 %d", menu_marker_sel_acb },
 #if MARKERS_MAX >=2
-  { MT_ADV_CALLBACK, 1, "MARKER %d", menu_marker_sel_acb },
+  { MT_ADV_CALLBACK, 1, "标记 %d", menu_marker_sel_acb },
 #endif
 #if MARKERS_MAX >=3
-  { MT_ADV_CALLBACK, 2, "MARKER %d", menu_marker_sel_acb },
+  { MT_ADV_CALLBACK, 2, "标记 %d", menu_marker_sel_acb },
 #endif
 #if MARKERS_MAX >=4
-  { MT_ADV_CALLBACK, 3, "MARKER %d", menu_marker_sel_acb },
+  { MT_ADV_CALLBACK, 3, "标记 %d", menu_marker_sel_acb },
 #endif
 #if MARKERS_MAX >=5
-  { MT_ADV_CALLBACK, 4, "MARKER %d", menu_marker_sel_acb },
+  { MT_ADV_CALLBACK, 4, "标记 %d", menu_marker_sel_acb },
 #endif
 #if MARKERS_MAX >=6
-  { MT_ADV_CALLBACK, 5, "MARKER %d", menu_marker_sel_acb },
+  { MT_ADV_CALLBACK, 5, "标记 %d", menu_marker_sel_acb },
 #endif
 #if MARKERS_MAX >=7
-  { MT_ADV_CALLBACK, 6, "MARKER %d", menu_marker_sel_acb },
+  { MT_ADV_CALLBACK, 6, "标记 %d", menu_marker_sel_acb },
 #endif
 #if MARKERS_MAX >=8
-  { MT_ADV_CALLBACK, 7, "MARKER %d", menu_marker_sel_acb },
+  { MT_ADV_CALLBACK, 7, "标记 %d", menu_marker_sel_acb },
 #endif
-  { MT_CALLBACK, 0,     "ALL OFF", menu_marker_disable_all_cb },
-  { MT_ADV_CALLBACK, 0,   "DELTA", menu_marker_delta_acb },
+  { MT_CALLBACK, 0,     "全部关闭", menu_marker_disable_all_cb },
+  { MT_ADV_CALLBACK, 0,   "差值", menu_marker_delta_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_marker_ops[] = {
-  { MT_CALLBACK, ST_START,         S_RARROW" START",   menu_marker_op_cb },
-  { MT_CALLBACK, ST_STOP,          S_RARROW" STOP",    menu_marker_op_cb },
-  { MT_CALLBACK, ST_CENTER,        S_RARROW" CENTER",  menu_marker_op_cb },
-  { MT_CALLBACK, ST_SPAN,          S_RARROW" SPAN",    menu_marker_op_cb },
-  { MT_CALLBACK, UI_MARKER_EDELAY, S_RARROW" E-DELAY", menu_marker_op_cb },
+  { MT_CALLBACK, ST_START,         S_RARROW" 起始",   menu_marker_op_cb },
+  { MT_CALLBACK, ST_STOP,          S_RARROW" 终止",    menu_marker_op_cb },
+  { MT_CALLBACK, ST_CENTER,        S_RARROW" 中心",  menu_marker_op_cb },
+  { MT_CALLBACK, ST_SPAN,          S_RARROW" 跨度",    menu_marker_op_cb },
+  { MT_CALLBACK, UI_MARKER_EDELAY, S_RARROW" 电延时", menu_marker_op_cb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
@@ -3119,63 +3120,63 @@ const menuitem_t menu_marker_s11smith[] = {
 // Select menu depend from measure mode
 #ifdef __USE_LC_MATCHING__
 const menuitem_t menu_measure_lc[] = {
-  { MT_ADV_CALLBACK, MEASURE_NONE,        "OFF",                menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_LC_MATH,     "L/C MATCH",          menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_NONE,        "关",                menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_LC_MATH,     "L/C 匹配",          menu_measure_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 #endif
 
 #ifdef __S11_CABLE_MEASURE__
 const menuitem_t menu_measure_cable[] = {
-  { MT_ADV_CALLBACK, MEASURE_NONE,        "OFF",                menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_S11_CABLE,   "CABLE\n (S11)",      menu_measure_acb },
-  { MT_ADV_CALLBACK, KM_VELOCITY_FACTOR,  "VELOCITY F.\n " R_LINK_COLOR "%d%%%%", menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_ACTUAL_CABLE_LEN, "CABLE LENGTH",       menu_keyboard_acb },
+  { MT_ADV_CALLBACK, MEASURE_NONE,        "关",                menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_S11_CABLE,   "线缆\n (S11)",      menu_measure_acb },
+  { MT_ADV_CALLBACK, KM_VELOCITY_FACTOR,  "速度因子\n " R_LINK_COLOR "%d%%%%", menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_ACTUAL_CABLE_LEN, "线缆长度",       menu_keyboard_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 #endif
 
 #ifdef __S11_RESONANCE_MEASURE__
 const menuitem_t menu_measure_resonance[] = {
-  { MT_ADV_CALLBACK, MEASURE_NONE,        "OFF",                menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_S11_RESONANCE,"RESONANCE\n (S11)", menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_NONE,        "关",                menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_S11_RESONANCE,"谐振\n (S11)", menu_measure_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 #endif
 
 #ifdef __S21_MEASURE__
 const menuitem_t menu_measure_s21[] = {
-  { MT_ADV_CALLBACK, MEASURE_NONE,        "OFF",                menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_SHUNT_LC,    "SHUNT LC\n (S21)",   menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_SERIES_LC,   "SERIES LC\n (S21)",  menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_SERIES_XTAL, "SERIES\nXTAL (S21)", menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_NONE,        "关",                menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_SHUNT_LC,    "并联 LC\n (S21)",   menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_SERIES_LC,   "串联 LC\n (S21)",  menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_SERIES_XTAL, "串联\n晶振 (S21)", menu_measure_acb },
   { MT_ADV_CALLBACK, KM_MEASURE_R,        " Rl = " R_LINK_COLOR "%b.4F" S_OHM, menu_keyboard_acb},
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 const menuitem_t menu_measure_filter[] = {
-  { MT_ADV_CALLBACK, MEASURE_NONE,         "OFF",               menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_FILTER,       "FILTER\n (S21)",    menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_NONE,         "关",               menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_FILTER,       "滤波器\n (S21)",    menu_measure_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 #endif
 
 const menuitem_t menu_measure[] = {
-  { MT_ADV_CALLBACK, MEASURE_NONE,        "OFF",                menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_NONE,        "关",                menu_measure_acb },
 #ifdef __USE_LC_MATCHING__
-  { MT_ADV_CALLBACK, MEASURE_LC_MATH,     "L/C MATCH",          menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_LC_MATH,     "L/C 匹配",          menu_measure_acb },
 #endif
 #ifdef __S11_CABLE_MEASURE__
-  { MT_ADV_CALLBACK, MEASURE_S11_CABLE,   "CABLE\n (S11)",      menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_S11_CABLE,   "线缆\n (S11)",      menu_measure_acb },
 #endif
 #ifdef __S11_RESONANCE_MEASURE__
-  { MT_ADV_CALLBACK, MEASURE_S11_RESONANCE,"RESONANCE\n (S11)", menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_S11_RESONANCE,"谐振\n (S11)", menu_measure_acb },
 #endif
 #ifdef __S21_MEASURE__
-  { MT_ADV_CALLBACK, MEASURE_SHUNT_LC,    "SHUNT LC\n (S21)",   menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_SERIES_LC,   "SERIES LC\n (S21)",  menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_SERIES_XTAL, "SERIES\nXTAL (S21)", menu_measure_acb },
-  { MT_ADV_CALLBACK, MEASURE_FILTER,      "FILTER\n (S21)",     menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_SHUNT_LC,    "并联 LC\n (S21)",   menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_SERIES_LC,   "串联 LC\n (S21)",  menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_SERIES_XTAL, "串联\n晶振 (S21)", menu_measure_acb },
+  { MT_ADV_CALLBACK, MEASURE_FILTER,      "滤波器\n (S21)",     menu_measure_acb },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
@@ -3202,21 +3203,21 @@ const menuitem_t *menu_measure_list[] = {
 #endif
 
 const menuitem_t menu_marker[] = {
-  { MT_SUBMENU,                0,   "SELECT\nMARKER",              menu_marker_sel    },
-  { MT_ADV_CALLBACK,VNA_MODE_SEARCH,"SEARCH\n " R_LINK_COLOR "%s", menu_vna_mode_acb },
-  { MT_CALLBACK, MK_SEARCH_LEFT,    "SEARCH\n " S_LARROW "LEFT",   menu_marker_search_dir_cb },
-  { MT_CALLBACK, MK_SEARCH_RIGHT,   "SEARCH\n " S_RARROW "RIGHT",  menu_marker_search_dir_cb },
-  { MT_SUBMENU,                0,   "OPERATIONS",                  menu_marker_ops    },
-  { MT_ADV_CALLBACK,           0,   "TRACKING",                    menu_marker_tracking_acb },
+  { MT_SUBMENU,                0,   "选择\n标记",              menu_marker_sel    },
+  { MT_ADV_CALLBACK,VNA_MODE_SEARCH,"搜索\n " R_LINK_COLOR "%s", menu_vna_mode_acb },
+  { MT_CALLBACK, MK_SEARCH_LEFT,    "搜索\n " S_LARROW "向左",   menu_marker_search_dir_cb },
+  { MT_CALLBACK, MK_SEARCH_RIGHT,   "搜索\n " S_RARROW "向右",  menu_marker_search_dir_cb },
+  { MT_SUBMENU,                0,   "操作",                  menu_marker_ops    },
+  { MT_ADV_CALLBACK,           0,   "跟踪",                    menu_marker_tracking_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 #ifdef __DFU_SOFTWARE_MODE__
 const menuitem_t menu_dfu[] = {
 #ifdef __SD_CARD_DUMP_FIRMWARE__
-  { MT_CALLBACK, FMT_BIN_FILE, "Dump Firmware", menu_sdcard_cb },
+  { MT_CALLBACK, FMT_BIN_FILE, "导出固件", menu_sdcard_cb },
 #endif
-  { MT_CALLBACK, 0, "Reset and enter DFU", menu_dfu_cb },
+  { MT_CALLBACK, 0, "重置并进入 DFU", menu_dfu_cb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 #endif
@@ -3237,8 +3238,8 @@ const menuitem_t menu_serial_speed[] = {
 };
 
 const menuitem_t menu_connection[] = {
-  { MT_ADV_CALLBACK, VNA_MODE_CONNECTION, "CONNECTION\n " R_LINK_COLOR "%s", menu_vna_mode_acb },
-  { MT_ADV_CALLBACK, 0, "SERIAL SPEED\n " R_LINK_COLOR "%u", menu_serial_speed_sel_acb },
+  { MT_ADV_CALLBACK, VNA_MODE_CONNECTION, "连接\n " R_LINK_COLOR "%s", menu_vna_mode_acb },
+  { MT_ADV_CALLBACK, 0, "串口速率\n " R_LINK_COLOR "%u", menu_serial_speed_sel_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 #endif
@@ -3251,20 +3252,20 @@ static UI_FUNCTION_CALLBACK(menu_reset_execute_cb) {
     sd_ok=mode_sd_reset();
   bool flash_ok=breeze_reset_storage((breeze_reset_scope_t)data);
   if (!sd_ok || !flash_ok)
-    ui_message_box("Reset failed", !sd_ok?"Check SD profiles.bin":"Check Flash after restart", 2000);
+    ui_message_box("重置失败", !sd_ok?"检查 SD profiles.bin":"重启后检查 Flash", 2000);
   // Restart without capturing or saving the old RAM profile.
   NVIC_SystemReset();
 }
 #define RESET_CONFIRM(name, scope, caption) \
 static const menuitem_t name[] = { \
-  { MT_CALLBACK, 0, S_LARROW " BACK", menu_back_cb }, \
+  { MT_CALLBACK, 0, S_LARROW " 返回", menu_back_cb }, \
   { MT_CALLBACK, scope, caption, menu_reset_execute_cb }, \
   { MT_NEXT, 0, NULL, NULL } \
 }
-RESET_CONFIRM(menu_reset_settings, BREEZE_RESET_SETTINGS, "Reset CONFIG\nand restart");
-RESET_CONFIRM(menu_reset_cal, BREEZE_RESET_CALIBRATION, "Erase C0\nand restart");
-RESET_CONFIRM(menu_reset_profiles, BREEZE_RESET_PROFILES, "Erase SD/Flash profiles\nand restart");
-RESET_CONFIRM(menu_reset_factory, BREEZE_RESET_FACTORY, "Erase settings and profiles\nand restart");
+RESET_CONFIRM(menu_reset_settings, BREEZE_RESET_SETTINGS, "重置 CONFIG\n并重启");
+RESET_CONFIRM(menu_reset_cal, BREEZE_RESET_CALIBRATION, "清除 C0\n并重启");
+RESET_CONFIRM(menu_reset_profiles, BREEZE_RESET_PROFILES, "清除 SD/Flash 配置\n并重启");
+RESET_CONFIRM(menu_reset_factory, BREEZE_RESET_FACTORY, "清除设置和配置\n并重启");
 #undef RESET_CONFIRM
 static UI_FUNCTION_CALLBACK(menu_reset_select_cb) {
   static const menuitem_t *const menus[] = {
@@ -3275,15 +3276,15 @@ static UI_FUNCTION_CALLBACK(menu_reset_select_cb) {
   selection = 0; // Default joystick focus is Back, never the destructive action.
 }
 const menuitem_t menu_clear[] = {
-  { MT_CALLBACK, BREEZE_RESET_SETTINGS, "Reset HW CONFIG", menu_reset_select_cb },
-  { MT_CALLBACK, BREEZE_RESET_CALIBRATION, "Clear calibration", menu_reset_select_cb },
-  { MT_CALLBACK, BREEZE_RESET_PROFILES, "Reset profiles", menu_reset_select_cb },
-  { MT_CALLBACK, BREEZE_RESET_FACTORY, "Factory reset", menu_reset_select_cb },
+  { MT_CALLBACK, BREEZE_RESET_SETTINGS, "重置硬件配置", menu_reset_select_cb },
+  { MT_CALLBACK, BREEZE_RESET_CALIBRATION, "清除校准", menu_reset_select_cb },
+  { MT_CALLBACK, BREEZE_RESET_PROFILES, "重置配置", menu_reset_select_cb },
+  { MT_CALLBACK, BREEZE_RESET_FACTORY, "恢复出厂", menu_reset_select_cb },
   { MT_NEXT, 0, NULL, menu_back }
 };
 #else
 const menuitem_t menu_clear[] = {
-  { MT_CALLBACK, MENU_CONFIG_RESET, "CLEAR ALL\nAND RESET", menu_config_cb },
+  { MT_CALLBACK, MENU_CONFIG_RESET, "全部清除\n并重置", menu_config_cb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 #endif
@@ -3308,82 +3309,82 @@ static UI_FUNCTION_ADV_CALLBACK(menu_rtc_out_acb) {
   if(b) {
     if (rtc_clock_output_enabled()) {
       b->icon = BUTTON_ICON_CHECK;
-      b->p1.text = "ON";
+      b->p1.text = "开";
     } else
-      b->p1.text = "OFF";
+      b->p1.text = "关";
     return;
   }
   rtc_clock_output_toggle();
 }
 
 const menuitem_t menu_rtc[] = {
-  { MT_ADV_CALLBACK, KM_RTC_DATE,  "SET DATE",                               menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_RTC_TIME,  "SET TIME",                               menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_RTC_CAL,   "RTC CAL\n " R_LINK_COLOR "%+b.3f" S_PPM, menu_keyboard_acb },
-  { MT_ADV_CALLBACK, 0,            "RTC 512" S_Hz "\n Led2 %s",              menu_rtc_out_acb },
+  { MT_ADV_CALLBACK, KM_RTC_DATE,  "设置日期",                               menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_RTC_TIME,  "设置时间",                               menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_RTC_CAL,   "RTC 校准\n " R_LINK_COLOR "%+b.3f" S_PPM, menu_keyboard_acb },
+  { MT_ADV_CALLBACK, 0,            "RTC 512" S_Hz "\n LED2 %s",              menu_rtc_out_acb },
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 #endif
 
 const menuitem_t menu_device[] = {
-  { MT_ADV_CALLBACK, KM_THRESHOLD, "THRESHOLD\n " R_LINK_COLOR "%.6q",         menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_THRESHOLD, "阈值\n " R_LINK_COLOR "%.6q",         menu_keyboard_acb },
   { MT_ADV_CALLBACK, KM_XTAL,      "TCXO\n " R_LINK_COLOR "%.6q",              menu_keyboard_acb },
-  { MT_ADV_CALLBACK, KM_VBAT,      "VBAT OFFSET\n " R_LINK_COLOR "%um" S_VOLT, menu_keyboard_acb },
+  { MT_ADV_CALLBACK, KM_VBAT,      "VBAT 偏移\n " R_LINK_COLOR "%um" S_VOLT, menu_keyboard_acb },
 #ifdef USE_VARIABLE_OFFSET_MENU
-  { MT_ADV_CALLBACK, 0,            "IF OFFSET\n " R_LINK_COLOR "%d" S_Hz,      menu_offset_sel_acb },
+  { MT_ADV_CALLBACK, 0,            "中频偏移\n " R_LINK_COLOR "%d" S_Hz,      menu_offset_sel_acb },
 #endif
 #ifdef __USE_BACKUP__
-  { MT_ADV_CALLBACK, VNA_MODE_BACKUP,"REMEMBER\nSTATE",                        menu_vna_mode_acb},
+  { MT_ADV_CALLBACK, VNA_MODE_BACKUP,"记忆\n状态",                        menu_vna_mode_acb},
 #endif
-  { MT_ADV_CALLBACK, 0,                  "MODE\n " R_LINK_COLOR "%s",      menu_band_sel_acb },
+  { MT_ADV_CALLBACK, 0,                  "模式\n " R_LINK_COLOR "%s",      menu_band_sel_acb },
 #ifdef __DIGIT_SEPARATOR__
-  { MT_ADV_CALLBACK, VNA_MODE_SEPARATOR, "SEPARATOR\n " R_LINK_COLOR "%s", menu_vna_mode_acb },
+  { MT_ADV_CALLBACK, VNA_MODE_SEPARATOR, "分隔符\n " R_LINK_COLOR "%s", menu_vna_mode_acb },
 #endif
 #ifdef __USB_UID__
-  { MT_ADV_CALLBACK, VNA_MODE_USB_UID,   "USB DEVICE\nUID",                menu_vna_mode_acb},
+  { MT_ADV_CALLBACK, VNA_MODE_USB_UID,   "USB 设备\nUID",                menu_vna_mode_acb},
 #endif
 #if defined(__SD_CARD_LOAD__) && !defined(__SD_FILE_BROWSER__)
-  { MT_CALLBACK, MENU_CONFIG_LOAD, "LOAD\nCONFIG.INI", menu_config_cb },
+  { MT_CALLBACK, MENU_CONFIG_LOAD, "读取\nCONFIG.INI", menu_config_cb },
 #endif
 #ifndef H4_GRID_MENU
-  { MT_SUBMENU, 0, "CLEAR CONFIG", menu_clear },
+  { MT_SUBMENU, 0, "清除配置", menu_clear },
 #endif
 #ifdef H4_GRID_MENU
   // One level higher so every confirmation fits the original five-level stack.
-  { MT_SUBMENU, 0, "Reset", menu_clear },
+  { MT_SUBMENU, 0, "重置", menu_clear },
 #endif
   { MT_NEXT, 0, NULL, menu_back } // next-> menu_back
 };
 
 static const menuitem_t menu_screen[] = {
-  { MT_CALLBACK, MENU_CONFIG_TOUCH_CAL, "Touch calibration", menu_config_cb },
-  { MT_CALLBACK, MENU_CONFIG_TOUCH_TEST, "Touch test", menu_config_cb },
+  { MT_CALLBACK, MENU_CONFIG_TOUCH_CAL, "触屏校准", menu_config_cb },
+  { MT_CALLBACK, MENU_CONFIG_TOUCH_TEST, "触屏测试", menu_config_cb },
 #ifdef __LCD_BRIGHTNESS__
-  { MT_ADV_CALLBACK, 0, "Brightness\n " R_LINK_COLOR "%d%%%%", menu_brightness_acb },
+  { MT_ADV_CALLBACK, 0, "亮度\n " R_LINK_COLOR "%d%%%%", menu_brightness_acb },
 #endif
 #ifdef __FLIP_DISPLAY__
-  { MT_ADV_CALLBACK, VNA_MODE_FLIP_DISPLAY, "Flip display", menu_vna_mode_acb },
+  { MT_ADV_CALLBACK, VNA_MODE_FLIP_DISPLAY, "翻转显示", menu_vna_mode_acb },
 #endif
   { MT_NEXT, 0, NULL, menu_back }
 };
 
 const menuitem_t menu_config[] = {
-  { MT_CALLBACK, MENU_CONFIG_SAVE, "Save config", menu_config_cb },
-  { MT_SUBMENU, 0, "Screen", menu_screen },
+  { MT_CALLBACK, MENU_CONFIG_SAVE, "保存配置", menu_config_cb },
+  { MT_SUBMENU, 0, "屏幕", menu_screen },
 #ifdef H4_GRID_MENU
-  { MT_SUBMENU, 0, "Sweep", menu_grid_sweep },
-  { MT_CALLBACK, 0, "Theme", menu_theme_open_cb },
+  { MT_SUBMENU, 0, "扫描", menu_grid_sweep },
+  { MT_CALLBACK, 0, "主题", menu_theme_open_cb },
 #endif
 #ifdef __USE_RTC__
-  { MT_SUBMENU, 0, "Date/time", menu_rtc },
+  { MT_SUBMENU, 0, "日期/时间", menu_rtc },
 #endif
 #ifdef __USE_SERIAL_CONSOLE__
-  { MT_SUBMENU, 0, "Connection", menu_connection },
+  { MT_SUBMENU, 0, "连接", menu_connection },
 #endif
-  { MT_CALLBACK, MENU_CONFIG_VERSION, "Version", menu_config_cb },
-  { MT_SUBMENU, 0, "Expert settings", menu_device },
+  { MT_CALLBACK, MENU_CONFIG_VERSION, "版本", menu_config_cb },
+  { MT_SUBMENU, 0, "专家设置", menu_device },
 #ifdef __DFU_SOFTWARE_MODE__
-  { MT_SUBMENU, 0, "Firmware", menu_dfu },
+  { MT_SUBMENU, 0, "固件", menu_dfu },
 #endif
   { MT_NEXT, 0, NULL, menu_back }
 };
@@ -3405,8 +3406,8 @@ static H4_UI_CCM_INIT h4_mode_id mode_last_breeze=H4_MODE_NONE;
 static const menuitem_t menu_swr[], menu_response[], menu_mode_actions[], menu_mode_cable_actions[], menu_mode_loss_actions[], menu_mode_tdr_actions[], menu_profi[];
 extern const menuitem_t menu_top[];
 static const char * const mode_names[H4_MODE_COUNT]={
-  "Frequency response", "Antenna SWR", "Cable Loss", "Antenna Smith", "Antenna analysis",
-  "Multi Band SWR", "Cable Analysis", "Cable TDR", "Components", "Profi"
+  "频率响应", "天线驻波比", "线缆损耗", "天线史密斯", "天线分析",
+  "多频段驻波比", "线缆分析", "线缆 TDR", "元件", "专业"
 };
 #define H4_VIEW_FLAGS (DOMAIN_MODE|TD_FUNC|TD_WINDOW|TD_MARKER_TRACK|TD_MARKER_DELTA|TD_CENTER_SPAN)
 _Static_assert(TRACES_MAX==4 && MARKERS_MAX==8, "H4 mode profile dimensions");
@@ -3787,7 +3788,7 @@ _Static_assert(sizeof(tune_scales)==H4_SWR_SCALE_COUNT && sizeof(tune_limits)==H
 // Profile point count is independent of Setup's calibration point count.
 static UI_FUNCTION_ADV_CALLBACK(profile_points_acb) {
   (void)data;
-  if (b) {plot_printf(b->label,sizeof(b->label),"Sweep Points\n%u",(unsigned)sweep_points);return;}
+  if (b) {plot_printf(b->label,sizeof(b->label),"扫描点数\n%u",(unsigned)sweep_points);return;}
   unsigned i=0;
   while (i<POINTS_SET_COUNT && point_counts_set[i]<=sweep_points) ++i;
   set_sweep_points(point_counts_set[i==POINTS_SET_COUNT?0:i]);
@@ -3800,8 +3801,8 @@ static UI_FUNCTION_ADV_CALLBACK(tune_setting) {
     return;
   }
   unsigned v=data?tune_limits[*idx]:tune_scales[*idx];
-  if (!v) strcpy(b->label,"SWR scale\nAuto");
-  else plot_printf(b->label,sizeof(b->label),data?"SWR limit\n%u.%u":"SWR scale\n1.0 - %u.%u",v/10,v%10);
+  if (!v) strcpy(b->label,"驻波比刻度\n自动");
+  else plot_printf(b->label,sizeof(b->label),data?"驻波比阈值\n%u.%u":"驻波比刻度\n1.0 - %u.%u",v/10,v%10);
 }
 static UI_FUNCTION_CALLBACK(menu_swr_plot_cb) {
   // Persist the configured aggregate range before Tune or cyclic sweeps.
@@ -3809,21 +3810,21 @@ static UI_FUNCTION_CALLBACK(menu_swr_plot_cb) {
   tune_open(data);
 }
 static const menuitem_t menu_swr[]={
-  {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
-  {MT_ADV_CALLBACK,0,"SWR scale",tune_setting},
-  {MT_ADV_CALLBACK,1,"SWR limit",tune_setting},
-  {MT_ADV_CALLBACK,0,"Sweep Points",profile_points_acb},
-  {MT_SUBMENU,0,"Calibration",menu_cal},
-  {MT_CALLBACK,0,"Back",menu_back_cb},
-  {MT_CALLBACK,0,"Plot",menu_swr_plot_cb},
+  {MT_ADV_CALLBACK,0,"频段/范围",menu_band_open_cb},
+  {MT_ADV_CALLBACK,0,"驻波比刻度",tune_setting},
+  {MT_ADV_CALLBACK,1,"驻波比阈值",tune_setting},
+  {MT_ADV_CALLBACK,0,"扫描点数",profile_points_acb},
+  {MT_SUBMENU,0,"校准",menu_cal},
+  {MT_CALLBACK,0,"返回",menu_back_cb},
+  {MT_CALLBACK,0,"绘图",menu_swr_plot_cb},
   {MT_NEXT,0,NULL,NULL}
 };
 static const menuitem_t menu_mode_actions[]={
-  {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
-  {MT_SUBMENU,0,"Markers",menu_marker},
-  {MT_SUBMENU,0,"Display",menu_display},
-  {MT_SUBMENU,0,"Calibration",menu_cal},
-  {MT_CALLBACK,0,"Plot",menu_grid_exit_cb},
+  {MT_ADV_CALLBACK,0,"频段/范围",menu_band_open_cb},
+  {MT_SUBMENU,0,"标记",menu_marker},
+  {MT_SUBMENU,0,"显示",menu_display},
+  {MT_SUBMENU,0,"校准",menu_cal},
+  {MT_CALLBACK,0,"绘图",menu_grid_exit_cb},
   {MT_NEXT,0,NULL,menu_back}
 };
 // Only the dedicated response renderer reads these selections. Existing
@@ -3834,10 +3835,13 @@ static unsigned response_graph(void) {
   return trace[1].type==TRC_PHASE && trace[1].channel==1?BR_GRAPH_S21_PHASE:
          trace[1].type==TRC_LOGMAG && trace[1].channel==0?BR_GRAPH_S21_S11:BR_GRAPH_S21_SWR;
 }
-static const char *const response_second_names[]={"S11 SWR","S11 LogMag","S21 Phase",""};
+static const char *const response_second_names[]={"S11 驻波比","S11 对数幅度","S21 相位",""};
+// The 32-byte callback label cannot hold the full "S21 对数幅度 + ..."
+// wording in UTF-8.  This compact form is used only by the Graph button.
+static const char *const response_second_short[]={"S11驻波比","S11幅度","S21相位",""};
 // A single geometry and table for both dedicated two-trace setups.
-static const char *const antenna_graph_names[]={"R + X","SWR + X","|Z| + Phase","Smith chart"};
-static const char *const antenna_analysis_names[]={"OFF","Resonance","Min SWR","RES + MIN"};
+static const char *const antenna_graph_names[]={"R + X","驻波比+X","|Z| + 相位","史密斯圆图"};
+static const char *const antenna_analysis_names[]={"关","谐振","最低驻波比","谐振+最低"};
 static unsigned antenna_analysis(void) {
   unsigned a=h4_mode_view_for(H4_MODE_ANTENNA_ANALYSIS)->measure;
   return a<H4_ANT_ANALYSIS_COUNT?a:H4_ANT_ANALYSIS_OFF;
@@ -3846,13 +3850,13 @@ static UI_FUNCTION_ADV_CALLBACK(response_graph_acb) {
   (void)data;
   if (mode_active==H4_MODE_ANTENNA_ANALYSIS) {
     unsigned g=antenna_graph();
-    if (b) plot_printf(b->label,sizeof(b->label),"Graph\n%s",antenna_graph_names[g]);
+    if (b) plot_printf(b->label,sizeof(b->label),"图表\n%s",antenna_graph_names[g]);
     else antenna_set_graph((g+1)%4);
     return;
   }
   unsigned g=response_graph();
-  if (b && g==BR_GRAPH_S21_ONLY) {strcpy(b->label,"Graph\nS21 LogMag");return;}
-  if (b) {plot_printf(b->label,sizeof(b->label),"Graph\nS21 LogMag +\n%s",response_second_names[g]);return;}
+  if (b && g==BR_GRAPH_S21_ONLY) {strcpy(b->label,"图表\nS21 对数幅度");return;}
+  if (b) {plot_printf(b->label,sizeof(b->label),"图表\nS21幅度+\n%s",response_second_short[g]);return;}
   g=(g+1)%BR_GRAPH_COUNT;
   if (g==BR_GRAPH_S21_ONLY) {set_trace_enable(1,false);return;}
   set_trace_type(1,g==BR_GRAPH_S21_SWR?TRC_SWR:g==BR_GRAPH_S21_S11?TRC_LOGMAG:TRC_PHASE,g==BR_GRAPH_S21_PHASE);
@@ -3862,18 +3866,18 @@ static UI_FUNCTION_ADV_CALLBACK(response_analysis_acb) {
   (void)data;
   if (mode_active==H4_MODE_ANTENNA_ANALYSIS) {
     if (antenna_graph()==3) {
-      if(b) strcpy(b->label,"Analysis"); // visible, disabled in Smith
+      if(b) strcpy(b->label,"分析"); // visible, disabled in Smith
       return;
     }
     unsigned a=antenna_analysis();
-    if (b) plot_printf(b->label,sizeof(b->label),"Analysis\n%s",antenna_analysis_names[a]);
+    if (b) plot_printf(b->label,sizeof(b->label),"分析\n%s",antenna_analysis_names[a]);
     else h4_mode_view_for(H4_MODE_ANTENNA_ANALYSIS)->measure=(a+1)%H4_ANT_ANALYSIS_COUNT;
     return;
   }
-  static const char *const names[]={"OFF","BPF","LPF","HPF","BSF"};
+  static const char *const names[]={"关","带通","低通","高通","带阻"};
   h4_mode_view *v=h4_mode_view_for(H4_MODE_RESPONSE);
   unsigned a=v->measure<BR_ANALYSIS_COUNT?v->measure:BR_ANALYSIS_OFF;
-  if (b) {plot_printf(b->label,sizeof(b->label),"Filter analysis\n%s",names[a]);return;}
+  if (b) {plot_printf(b->label,sizeof(b->label),"滤波器分析\n%s",names[a]);return;}
   v->measure=(a+1)%BR_ANALYSIS_COUNT;
 }
 static UI_FUNCTION_CALLBACK(response_plot_cb) {
@@ -3882,13 +3886,13 @@ static UI_FUNCTION_CALLBACK(response_plot_cb) {
   if (mode_active==H4_MODE_RESPONSE || mode_active==H4_MODE_ANTENNA_ANALYSIS || mode_active==H4_MODE_CABLE_LOSS) response_open();
 }
 static const menuitem_t menu_response[]={
-  {MT_ADV_CALLBACK,0,"Bands / range",menu_band_open_cb},
-  {MT_ADV_CALLBACK,0,"Graph",response_graph_acb},
-  {MT_ADV_CALLBACK,0,"Filter analysis",response_analysis_acb},
-  {MT_ADV_CALLBACK,0,"Sweep Points",profile_points_acb},
-  {MT_SUBMENU,0,"Calibration",menu_cal},
-  {MT_CALLBACK,0,"Back",menu_back_cb},
-  {MT_CALLBACK,0,"Plot",response_plot_cb},
+  {MT_ADV_CALLBACK,0,"频段/范围",menu_band_open_cb},
+  {MT_ADV_CALLBACK,0,"图表",response_graph_acb},
+  {MT_ADV_CALLBACK,0,"滤波器分析",response_analysis_acb},
+  {MT_ADV_CALLBACK,0,"扫描点数",profile_points_acb},
+  {MT_SUBMENU,0,"校准",menu_cal},
+  {MT_CALLBACK,0,"返回",menu_back_cb},
+  {MT_CALLBACK,0,"绘图",response_plot_cb},
   {MT_NEXT,0,NULL,NULL}
 };
 // Keep Cable Analysis setup at the same stack depth as the other modes.
@@ -3898,25 +3902,25 @@ static UI_FUNCTION_ADV_CALLBACK(cable_selector_acb) {
   h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE);
   (void)data;
   if (!b) {r->swr_scale=!r->swr_scale;return;}
-  plot_printf(b->label,sizeof(b->label),"Measure\n%s",r->swr_scale?"Velocity factor":"Cable length");
+  plot_printf(b->label,sizeof(b->label),"测量\n%s",r->swr_scale?"速度因子":"线缆长度");
 }
 static UI_FUNCTION_ADV_CALLBACK(cable_value_acb) {
   (void)data;
   bool known=h4_mode_range_for(H4_MODE_CABLE)->swr_scale!=0;
   if (!b) {menu_keyboard_acb(known?KM_CABLE_LEN:KM_CABLE_VF,NULL);return;}
-  if (!known) plot_printf(b->label,sizeof(b->label),"Velocity factor\n%.1f%%",h4_cable_vf_percent(velocity_factor,h4_mode_range_for(H4_MODE_CABLE)));
-  else if (real_cable_len>0) plot_printf(b->label,sizeof(b->label),"Known length\n%.4F" S_METRE,real_cable_len);
-  else strcpy(b->label,"Known length\nNot set");
+  if (!known) plot_printf(b->label,sizeof(b->label),"速度因子\n%.1f%%",h4_cable_vf_percent(velocity_factor,h4_mode_range_for(H4_MODE_CABLE)));
+  else if (real_cable_len>0) plot_printf(b->label,sizeof(b->label),"已知长度\n%.4F" S_METRE,real_cable_len);
+  else strcpy(b->label,"已知长度\n未设置");
 }
 static UI_FUNCTION_ADV_CALLBACK(cable_range_acb) {
   if (!b) {menu_keyboard_acb(data,NULL);return;}
-  plot_printf(b->label,sizeof(b->label),"%s\n%q" S_Hz,data==KM_START?"Start":"Stop",
+  plot_printf(b->label,sizeof(b->label),"%s\n%q" S_Hz,data==KM_START?"起始":"终止",
               get_sweep_frequency(data==KM_START?ST_START:ST_STOP));
 }
 static const menuitem_t menu_cable_range[]={
-  {MT_ADV_CALLBACK,KM_START,"Start",cable_range_acb},
-  {MT_ADV_CALLBACK,KM_STOP,"Stop",cable_range_acb},
-  {MT_CALLBACK,0,"Back",menu_back_cb},
+  {MT_ADV_CALLBACK,KM_START,"起始",cable_range_acb},
+  {MT_ADV_CALLBACK,KM_STOP,"终止",cable_range_acb},
+  {MT_CALLBACK,0,"返回",menu_back_cb},
   {MT_NEXT,0,NULL,NULL}
 };
 static UI_FUNCTION_CALLBACK(cable_back_cb) {
@@ -3928,20 +3932,20 @@ static UI_FUNCTION_CALLBACK(cable_back_cb) {
 static UI_FUNCTION_ADV_CALLBACK(cable_measure_acb) {
   (void)data;
   if (!b) {mode_disk_save(true);cable_open();return;}
-  strcpy(b->label,"Measure cable\nOPEN / SHORT");
+  strcpy(b->label,"测量线缆\n开路/短路");
 }
 static const menuitem_t menu_mode_cable_actions[]={
-  {MT_ADV_CALLBACK,0,"Measure",cable_selector_acb},
-  {MT_ADV_CALLBACK,0,"Velocity factor",cable_value_acb},
-  {MT_CALLBACK,0,"Calibration",cable_cal_open_cb},
-  {MT_CALLBACK,0,"Back",cable_back_cb},
-  {MT_ADV_CALLBACK,0,"Measure cable",cable_measure_acb},
+  {MT_ADV_CALLBACK,0,"测量",cable_selector_acb},
+  {MT_ADV_CALLBACK,0,"速度因子",cable_value_acb},
+  {MT_CALLBACK,0,"校准",cable_cal_open_cb},
+  {MT_CALLBACK,0,"返回",cable_back_cb},
+  {MT_ADV_CALLBACK,0,"测量线缆",cable_measure_acb},
   {MT_NEXT,0,NULL,NULL}
 };
 // Cable Loss shares the existing keypads, cable picker and response renderer.
 static UI_FUNCTION_ADV_CALLBACK(loss_method_acb) {
   (void)data;h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE_LOSS);
-  if(b){plot_printf(b->label,sizeof(b->label),"Method\n%s",r->swr_limit?"S21 Transmission":"S11 Reflection");return;}
+  if(b){plot_printf(b->label,sizeof(b->label),"方法\n%s",r->swr_limit?"S21 传输":"S11 反射");return;}
   r->swr_limit=!r->swr_limit;
   set_trace_type(0,TRC_LOGMAG,r->swr_limit);set_trace_enable(0,true);
 }
@@ -3949,42 +3953,42 @@ static UI_FUNCTION_ADV_CALLBACK(loss_length_acb) {
   h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE_LOSS);
   if(data==0){
     if(!b){r->swr_scale=(r->swr_scale+1)%3;return;}
-    static const char *const names[]={"Not set","Manual","Auto"};
-    plot_printf(b->label,sizeof(b->label),"Length mode\n%s",names[r->swr_scale%3]);return;
+    static const char *const names[]={"未设置","手动","自动"};
+    plot_printf(b->label,sizeof(b->label),"长度模式\n%s",names[r->swr_scale%3]);return;
   }
   if(!b){if(r->swr_scale==data)menu_keyboard_acb(data==H4_LENGTH_MANUAL?KM_CABLE_LEN:KM_CABLE_VF,NULL);return;}
   if(data==H4_LENGTH_MANUAL) {
-    if(r->swr_scale==data && real_cable_len>0)plot_printf(b->label,sizeof(b->label),"Cable length\n%.4F" S_METRE,real_cable_len);
-    else strcpy(b->label,"Cable length\nNot set");
-  } else plot_printf(b->label,sizeof(b->label),"Velocity factor\n%.1f%%",h4_cable_vf_percent(velocity_factor,r));
+    if(r->swr_scale==data && real_cable_len>0)plot_printf(b->label,sizeof(b->label),"线缆长度\n%.4F" S_METRE,real_cable_len);
+    else strcpy(b->label,"线缆长度\n未设置");
+  } else plot_printf(b->label,sizeof(b->label),"速度因子\n%.1f%%",h4_cable_vf_percent(velocity_factor,r));
 }
 static const menuitem_t menu_loss_length[]={
-  {MT_ADV_CALLBACK,0,"Length mode",loss_length_acb},
-  {MT_ADV_CALLBACK,H4_LENGTH_MANUAL,"Cable length",loss_length_acb},
-  {MT_ADV_CALLBACK,H4_LENGTH_AUTO,"Velocity factor",loss_length_acb},
-  {MT_CALLBACK,0,"Back",menu_back_cb},
+  {MT_ADV_CALLBACK,0,"长度模式",loss_length_acb},
+  {MT_ADV_CALLBACK,H4_LENGTH_MANUAL,"线缆长度",loss_length_acb},
+  {MT_ADV_CALLBACK,H4_LENGTH_AUTO,"速度因子",loss_length_acb},
+  {MT_CALLBACK,0,"返回",menu_back_cb},
   {MT_NEXT,0,NULL,NULL}
 };
 static UI_FUNCTION_ADV_CALLBACK(loss_length_menu_acb) {
   (void)data;
   if(!b){menu_push_submenu(menu_loss_length);return;}
   const h4_mode_range *r=h4_mode_range_for(H4_MODE_CABLE_LOSS);
-  if(r->swr_scale==H4_LENGTH_MANUAL && real_cable_len>0)plot_printf(b->label,sizeof(b->label),"Cable length\n%.4F" S_METRE,real_cable_len);
-  else plot_printf(b->label,sizeof(b->label),"Cable length\n%s",r->swr_scale==H4_LENGTH_AUTO?"Auto":"Not set");
+  if(r->swr_scale==H4_LENGTH_MANUAL && real_cable_len>0)plot_printf(b->label,sizeof(b->label),"线缆长度\n%.4F" S_METRE,real_cable_len);
+  else plot_printf(b->label,sizeof(b->label),"线缆长度\n%s",r->swr_scale==H4_LENGTH_AUTO?"自动":"未设置");
 }
 static UI_FUNCTION_ADV_CALLBACK(loss_plot_acb) {
   (void)data;
   if(!b){response_plot_cb(0);return;}
-  strcpy(b->label,h4_mode_range_for(H4_MODE_CABLE_LOSS)->swr_limit?"Plot\nCH0 - Cable - CH1":"Plot\nOPEN / SHORT");
+  strcpy(b->label,h4_mode_range_for(H4_MODE_CABLE_LOSS)->swr_limit?"绘图\nCH0 - 线缆 - CH1":"绘图\n开路/短路");
 }
 static const menuitem_t menu_mode_loss_actions[]={
-  {MT_SUBMENU,0,"Frequency range",menu_cable_range},
-  {MT_ADV_CALLBACK,0,"Method",loss_method_acb},
-  {MT_ADV_CALLBACK,0,"Cable length",loss_length_menu_acb},
-  {MT_ADV_CALLBACK,0,"Sweep Points",profile_points_acb},
-  {MT_SUBMENU,0,"Calibration",menu_cal},
-  {MT_CALLBACK,0,"Back",cable_back_cb},
-  {MT_ADV_CALLBACK,0,"Plot",loss_plot_acb},
+  {MT_SUBMENU,0,"频率范围",menu_cable_range},
+  {MT_ADV_CALLBACK,0,"方法",loss_method_acb},
+  {MT_ADV_CALLBACK,0,"线缆长度",loss_length_menu_acb},
+  {MT_ADV_CALLBACK,0,"扫描点数",profile_points_acb},
+  {MT_SUBMENU,0,"校准",menu_cal},
+  {MT_CALLBACK,0,"返回",cable_back_cb},
+  {MT_ADV_CALLBACK,0,"绘图",loss_plot_acb},
   {MT_NEXT,0,NULL,NULL}
 };
 static bool loss_menu_disabled(const menuitem_t *m) {
@@ -3993,7 +3997,7 @@ static bool loss_menu_disabled(const menuitem_t *m) {
 // TDR display range and window are independent of all other profiles.
 static UI_FUNCTION_ADV_CALLBACK(tdr_range_acb) {
   (void)data;h4_mode_range *r=h4_mode_range_for(H4_MODE_TDR);
-  if(b){plot_printf(b->label,sizeof(b->label),"Distance range\n%u m",(unsigned)r->cable_len);return;}
+  if(b){plot_printf(b->label,sizeof(b->label),"距离范围\n%u m",(unsigned)r->cable_len);return;}
   static const uint8_t ranges[]={5,10,20,50,100,120};
   unsigned i=0;while(i<sizeof(ranges) && r->cable_len!=ranges[i])++i;
   r->cable_len=ranges[(i+1)%sizeof(ranges)];
@@ -4001,28 +4005,28 @@ static UI_FUNCTION_ADV_CALLBACK(tdr_range_acb) {
 static UI_FUNCTION_ADV_CALLBACK(tdr_vf_acb) {
   (void)data;
   if(!b){menu_keyboard_acb(KM_CABLE_VF,NULL);return;}
-  plot_printf(b->label,sizeof(b->label),"Velocity factor\n%.1f%%",h4_cable_vf_percent(velocity_factor,h4_mode_range_for(H4_MODE_TDR)));
+  plot_printf(b->label,sizeof(b->label),"速度因子\n%.1f%%",h4_cable_vf_percent(velocity_factor,h4_mode_range_for(H4_MODE_TDR)));
 }
 static UI_FUNCTION_ADV_CALLBACK(tdr_window_acb) {
   (void)data;h4_mode_range *r=h4_mode_range_for(H4_MODE_TDR);
-  static const char *const names[]={"Minimum","Normal","Maximum"};
-  if(b){plot_printf(b->label,sizeof(b->label),"Window\n%s",names[r->swr_scale%3]);return;}
+  static const char *const names[]={"最小","正常","最大"};
+  if(b){plot_printf(b->label,sizeof(b->label),"窗函数\n%s",names[r->swr_scale%3]);return;}
   r->swr_scale=(r->swr_scale+1)%3;
 }
 static const menuitem_t menu_mode_tdr_actions[]={
-  {MT_ADV_CALLBACK,0,"Distance range",tdr_range_acb},
-  {MT_ADV_CALLBACK,0,"Velocity factor",tdr_vf_acb},
-  {MT_ADV_CALLBACK,0,"Window",tdr_window_acb},
-  {MT_CALLBACK,0,"Calibration",cable_cal_open_cb},
-  {MT_CALLBACK,0,"Back",cable_back_cb},
-  {MT_CALLBACK,0,"Plot",tdr_open},
+  {MT_ADV_CALLBACK,0,"距离范围",tdr_range_acb},
+  {MT_ADV_CALLBACK,0,"速度因子",tdr_vf_acb},
+  {MT_ADV_CALLBACK,0,"窗函数",tdr_window_acb},
+  {MT_CALLBACK,0,"校准",cable_cal_open_cb},
+  {MT_CALLBACK,0,"返回",cable_back_cb},
+  {MT_CALLBACK,0,"绘图",tdr_open},
   {MT_NEXT,0,NULL,NULL}
 };
 static const menuitem_t menu_mode_cable[]={
-  {MT_CALLBACK,H4_MODE_CABLE,"Cable Analysis\nLength / VF / Z0",menu_mode_open_cb},
-  {MT_CALLBACK,H4_MODE_TDR,"Cable TDR\nS11 / Distance",menu_mode_open_cb},
-  {MT_CALLBACK,H4_MODE_CABLE_LOSS,"Cable Loss\nS11 / S21",menu_mode_open_cb},
-  {MT_CALLBACK,0,"Back",menu_back_cb},
+  {MT_CALLBACK,H4_MODE_CABLE,"线缆分析\n长度/VF/Z0",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_TDR,"线缆 TDR\nS11/距离",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_CABLE_LOSS,"线缆损耗\nS11/S21",menu_mode_open_cb},
+  {MT_CALLBACK,0,"返回",menu_back_cb},
   {MT_NEXT,0,NULL,NULL}
 };
 // Flash profiles are written only by explicit Apply or Plot in the UI thread.
@@ -4122,7 +4126,7 @@ static void mode_disk_write(bool force) {
     h4_store_pack(next,sd?sd->sequence+1:old?old->sequence+1:1,mode_band_hash(),H4_MODE_NONE);
     if (!h4_store_valid(next,&mode_disk_limits)) {
       f_mount(NULL,"",0);
-      ui_message_box("Profile save failed", "Invalid profile", 2000);
+      ui_message_box("配置保存失败", "配置无效", 2000);
       return;
     }
     bool ok=h4_store_same(sd,next) || mode_sd_write(next,state);
@@ -4133,73 +4137,73 @@ static void mode_disk_write(bool force) {
   // No usable SD: maintain the independent Flash A/B sequence and compare.
   h4_store_pack(next,old?old->sequence+1:1,mode_band_hash(),H4_MODE_NONE);
   if (!h4_store_valid(next,&mode_disk_limits)) {
-    ui_message_box("Profile save failed", "Invalid profile", 2000);
+    ui_message_box("配置保存失败", "配置无效", 2000);
     return;
   }
   if (!h4_store_same(old,next)) {
     const h4_store_record *dst=old==MODE_FLASH_A?MODE_FLASH_B:MODE_FLASH_A;
     flash_program_half_word_buffer((uint16_t *)(uintptr_t)dst,mode_flash_scratch.words,sizeof(*next));
     if (!h4_store_valid(dst,&mode_disk_limits) || memcmp(dst,next,sizeof(*next))) {
-      ui_message_box("Profile save failed", "Check Flash", 2000);
+      ui_message_box("配置保存失败", "检查 Flash", 2000);
       return;
     }
   }
-  if (sd_failed) ui_message_box("SD profile error", "Saved to Flash", 2000);
+  if (sd_failed) ui_message_box("SD 配置错误", "已保存到 Flash", 2000);
 }
 
 // The native root uses existing firmware callbacks and C0 slot.
 static const menuitem_t menu_profi_cal[]={
-  {MT_SUBMENU,0,"CALIBRATE",menu_calop},
-  {MT_ADV_CALLBACK,0,"POWER  AUTO",menu_power_sel_acb},
-  {MT_SUBMENU,0,"SAVE",menu_save},
-  {MT_ADV_CALLBACK,0,"RANGE",menu_cal_range_acb},
-  {MT_CALLBACK,0,"RESET",menu_cal_reset_cb},
-  {MT_ADV_CALLBACK,0,"APPLY",menu_cal_apply_acb},
-  {MT_ADV_CALLBACK,0,"ENHANCED\nRESPONSE",menu_cal_enh_acb},
+  {MT_SUBMENU,0,"校准",menu_calop},
+  {MT_ADV_CALLBACK,0,"功率  自动",menu_power_sel_acb},
+  {MT_SUBMENU,0,"保存",menu_save},
+  {MT_ADV_CALLBACK,0,"范围",menu_cal_range_acb},
+  {MT_CALLBACK,0,"重置",menu_cal_reset_cb},
+  {MT_ADV_CALLBACK,0,"应用",menu_cal_apply_acb},
+  {MT_ADV_CALLBACK,0,"增强\n响应",menu_cal_enh_acb},
 #ifdef __VNA_Z_RENORMALIZATION__
-  {MT_ADV_CALLBACK,KM_CAL_LOAD_R,"STANDARD\nLOAD R " R_LINK_COLOR "%bF" S_OHM,menu_keyboard_acb},
+  {MT_ADV_CALLBACK,KM_CAL_LOAD_R,"标准\n负载 R " R_LINK_COLOR "%bF" S_OHM,menu_keyboard_acb},
 #endif
   {MT_NEXT,0,NULL,menu_back}
 };
 static const menuitem_t menu_profi[]={
-  {MT_SUBMENU,0,"DISPLAY",menu_display},
-  {MT_SUBMENU,0,"MARKER",menu_marker},
-  {MT_SUBMENU,0,"STIMULUS",menu_stimulus},
-  {MT_SUBMENU,0,"CALIBRATE",menu_profi_cal},
-  {MT_SUBMENU,0,"RECALL",menu_recall},
-  {MT_CALLBACK,0,"MEASURE",menu_measure_cb},
-  {MT_SUBMENU,0,"SD CARD",menu_sdcard},
-  {MT_CALLBACK,0,S_LARROW " BACK",menu_profi_back_cb},
-  {MT_ADV_CALLBACK,0,"%s\nSWEEP",menu_pause_acb},
+  {MT_SUBMENU,0,"显示",menu_display},
+  {MT_SUBMENU,0,"标记",menu_marker},
+  {MT_SUBMENU,0,"激励",menu_stimulus},
+  {MT_SUBMENU,0,"校准",menu_profi_cal},
+  {MT_SUBMENU,0,"调用",menu_recall},
+  {MT_CALLBACK,0,"测量",menu_measure_cb},
+  {MT_SUBMENU,0,"SD 卡",menu_sdcard},
+  {MT_CALLBACK,0,S_LARROW " 返回",menu_profi_back_cb},
+  {MT_ADV_CALLBACK,0,"%s\n扫描",menu_pause_acb},
   {MT_NEXT,0,NULL,NULL}
 };
 #endif
 
 const menuitem_t menu_top[] = {
 #ifdef H4_GRID_MENU
-  {MT_CALLBACK,H4_MODE_RESPONSE,"Frequency response",menu_mode_open_cb},
-  {MT_CALLBACK,H4_MODE_SWR,"Antenna SWR",menu_mode_open_cb},
-  {MT_CALLBACK,H4_MODE_ANTENNA_ANALYSIS,"Antenna analysis",menu_mode_open_cb},
-  {MT_CALLBACK,H4_MODE_MULTI,"Multi Band SWR",menu_mode_open_cb},
-  {MT_SUBMENU,0,"Cable tools",menu_mode_cable},
-  {MT_CALLBACK,H4_MODE_COMPONENTS,"LC Meter",lc_enter},
-  {MT_CALLBACK,0,"Settings",menu_settings_open_cb},
-  {MT_CALLBACK,FMT_BMP_FILE,"Files",menu_sdcard_browse_cb},
-  {MT_CALLBACK,0,"Profi",menu_profi_open_cb},
+  {MT_CALLBACK,H4_MODE_RESPONSE,"频率响应",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_SWR,"天线驻波比",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_ANTENNA_ANALYSIS,"天线分析",menu_mode_open_cb},
+  {MT_CALLBACK,H4_MODE_MULTI,"多频段驻波比",menu_mode_open_cb},
+  {MT_SUBMENU,0,"线缆工具",menu_mode_cable},
+  {MT_CALLBACK,H4_MODE_COMPONENTS,"LC 测量",lc_enter},
+  {MT_CALLBACK,0,"设置",menu_settings_open_cb},
+  {MT_CALLBACK,FMT_BMP_FILE,"文件",menu_sdcard_browse_cb},
+  {MT_CALLBACK,0,"专业",menu_profi_open_cb},
 #else
-  { MT_SUBMENU, 0, "DISPLAY",   menu_display },
-  { MT_SUBMENU, 0, "MARKER",    menu_marker },
-  { MT_SUBMENU, 0, "STIMULUS",  menu_stimulus },
-  { MT_SUBMENU, 0, "CALIBRATE", menu_cal },
-  { MT_SUBMENU, 0, "RECALL",    menu_recall },
+  { MT_SUBMENU, 0, "显示",   menu_display },
+  { MT_SUBMENU, 0, "标记",    menu_marker },
+  { MT_SUBMENU, 0, "激励",  menu_stimulus },
+  { MT_SUBMENU, 0, "校准", menu_cal },
+  { MT_SUBMENU, 0, "调用",    menu_recall },
 #ifdef __VNA_MEASURE_MODULE__
-  { MT_CALLBACK,0, "MEASURE",   menu_measure_cb },
+  { MT_CALLBACK,0, "测量",   menu_measure_cb },
 #endif
 #ifdef __USE_SD_CARD__
-  { MT_SUBMENU, 0, "SD CARD",   menu_sdcard },
+  { MT_SUBMENU, 0, "SD 卡",   menu_sdcard },
 #endif
-  { MT_SUBMENU, 0, "CONFIG",    menu_config },
-  { MT_ADV_CALLBACK, 0, "%s\nSWEEP", menu_pause_acb },
+  { MT_SUBMENU, 0, "配置",    menu_config },
+  { MT_ADV_CALLBACK, 0, "%s\n扫描", menu_pause_acb },
 #endif
   { MT_NEXT, 0, NULL, NULL } // sentinel
 };
@@ -4572,13 +4576,52 @@ static int aa_draw_glyph(const aa_font_t *font, unsigned ch, int x, int y,
   return w;
 }
 
+static unsigned aa_cjk_scale(const aa_font_t *font) {
+  return font->height >= 20 ? 2 : 1;
+}
+
+static unsigned aa_cjk_advance(const aa_font_t *font) {
+  return CJK_GLYPH_WIDTH * aa_cjk_scale(font);
+}
+
+// The CJK table is a 1-bit 12px pixel font.  Draw it opaque like the Latin
+// AA glyphs; the 22px menu font uses the 2x table so headings stay bold.
+static void aa_draw_cjk(const aa_font_t *font, uint16_t code, int x, int y,
+                        pixel_t fg, pixel_t bg) {
+  const uint8_t *glyph = cjk_font_lookup(code);
+  if (!glyph) return;
+  unsigned scale = aa_cjk_scale(font);
+  unsigned w = CJK_GLYPH_WIDTH * scale, h = CJK_GLYPH_INK_HEIGHT * scale;
+  y += (font->height - (int)h) / 2;
+  if (x < 0 || y < 0 || x + (int)w > LCD_WIDTH || y + (int)h > LCD_HEIGHT)
+    return;
+  uint8_t rows[CJK_GLYPH_HEIGHT * CJK_GLYPH_ROW_BYTES];
+  cjk_font_expand(glyph, rows);
+  pixel_t old_fg = foreground_color, old_bg = background_color;
+  foreground_color = fg;
+  background_color = bg;
+  lcd_bulk_finish();
+  lcd_blitBitmapScale(x, y, CJK_GLYPH_WIDTH, CJK_GLYPH_INK_HEIGHT, scale,
+                      rows + CJK_GLYPH_ROW_BYTES);
+  foreground_color = old_fg;
+  background_color = old_bg;
+}
+
 static int aa_line_width(const aa_font_t *font, const unsigned char *p,
                          const unsigned char *end) {
   int w=0;
   while (p<end) {
     unsigned ch=*p++;
     if (ch<9) { if (p<end) ++p; continue; }
-    w+=aa_glyph(font,ch)->width;
+    if (ch < 0x80) {
+      w+=aa_glyph(font,ch)->width;
+    } else {
+      const char *s=(const char *)p-1;
+      uint16_t code;
+      if (!cjk_utf8_next(&s,&code)) break;
+      p=(const unsigned char *)s;
+      w+=cjk_font_lookup(code)?aa_cjk_advance(font):aa_glyph(font,'?')->width;
+    }
   }
   return w;
 }
@@ -4607,8 +4650,24 @@ static void aa_line(const aa_font_t *font, const unsigned char *p,
       }
       continue;
     }
-    if (x+aa_glyph(font,ch)->width>right) break;
-    x+=aa_draw_glyph(font,ch,x,y,palette);
+    if (ch < 0x80) {
+      if (x+aa_glyph(font,ch)->width>right) break;
+      x+=aa_draw_glyph(font,ch,x,y,palette);
+    } else {
+      const char *s=(const char *)p-1;
+      uint16_t code;
+      if (!cjk_utf8_next(&s,&code)) break;
+      p=(const unsigned char *)s;
+      if (cjk_font_lookup(code)) {
+        int advance=aa_cjk_advance(font);
+        if (x+advance>right) break;
+        aa_draw_cjk(font,code,x,y,*fg,bg);
+        x+=advance;
+      } else {
+        if (x+aa_glyph(font,'?')->width>right) break;
+        x+=aa_draw_glyph(font,'?',x,y,palette);
+      }
+    }
   }
 }
 
@@ -4709,7 +4768,7 @@ static int breeze_header_update(bool force,bool hide_cal) {
     grid_fill(337,4,70,23,BREEZE_HEADER_BG);
     breeze_header_cal=state;
   } else if (changed) {
-    static const char *const labels[]={"CAL OFF","CAL OK","CAL INT","CAL PWR",NULL,"CAL CA","CAL OK"};
+    static const char *const labels[]={"未校准","校准有效","插值校准","功率不符",NULL,"线缆校准","校准有效"};
     pixel_t color=(state==BREEZE_CAL_OFF || state==BREEZE_CAL_CA_BAD)?BREEZE_STATUS_RED:
                   (state==BREEZE_CAL_OK || state==BREEZE_CAL_CA_OK)?BREEZE_STATUS_GREEN:
                   state==BREEZE_CAL_INT?BREEZE_STATUS_YELLOW:BREEZE_STATUS_ORANGE;
@@ -4769,7 +4828,7 @@ static void breeze_about(void){
   menu_invalidate_display();
   grid_fill(0,0,LCD_WIDTH,36,BREEZE_HEADER_BG);
   grid_fill(0,35,LCD_WIDTH,1,BREEZE_HEADER_RULE);
-  breeze_header_title("About",15,224);
+  breeze_header_title("关于",15,224);
   about_static();
   int previous=-2;
   uint32_t last=~0u;
@@ -4823,12 +4882,12 @@ static void launcher_icon(int x,int y,unsigned id,pixel_t ink,pixel_t detail,pix
   }
 }
 static const char * const launcher_titles[9]={
-  "Frequency response", "Antenna SWR", "Antenna analysis",
-  "Multi Band SWR", "Cable tools", "LC Meter", "Settings", "Files", "Profi"
+  "频率响应", "天线驻波比", "天线分析",
+  "多频段驻波比", "线缆工具", "LC 测量", "设置", "文件", "专业"
 };
 static const char * const launcher_subtitles[6]={
-  "S21 / S11 / Filters", "SWR / Tuning", "R / X / Smith",
-  "Continuous overview", "Length / TDR / VF", "L / C / SRF"
+  "S21/S11/滤波器", "驻波比/调谐", "R/X/史密斯圆图",
+  "连续总览", "长度/TDR/VF", "L/C/SRF"
 };
 // One geometry routine for draw and hit testing.
 typedef struct {int x,y,w,h;} grid_rect_t;
@@ -4849,7 +4908,7 @@ static void grid_draw(uint32_t mask) {
     if (!(mask&(1u<<i))) continue;
     const char *title=launcher_titles[i];
     bool enabled=launcher_available(i);
-    const char *subtitle=i<6?(enabled?launcher_subtitles[i]:"Coming later"):"";
+    const char *subtitle=i<6?(enabled?launcher_subtitles[i]:"即将支持"):"";
     bool state=i==selection;
     if (!menu_tile_changed(i,state,subtitle)) continue;
     grid_rect_t r=grid_rect(i);
@@ -4940,53 +4999,53 @@ static int sub_hit_test(int x, int y, int count) {
 
 static const char *sub_title(void) {
   const menuitem_t *m = menu_stack[menu_current_level];
-  if(lc_active && m==menu_cable_calibration)return "LC Calibration";
+  if(lc_active && m==menu_cable_calibration)return "LC 校准";
   if (m==menu_swr || m==menu_response || m==menu_mode_actions || m==menu_mode_cable_actions || m==menu_mode_loss_actions || m==menu_mode_tdr_actions)
     return mode_names[mode_active];
   static const struct { const menuitem_t *menu; const char *title; } titles[] = {
-    {menu_mode_cable,"Cable tools"}, {menu_loss_length,"Cable length"}, {menu_cable_range,"Frequency range"},
-    {menu_stimulus,"Frequency"}, {menu_display,"Display"},
-    {menu_band_range,"Band range"}, {band_picker,"Select bands"},
-    {menu_marker,"Markers"}, {menu_cal,"Calibration"},
-    {menu_measure,"Measurement"}, {menu_sdcard,"Files"},
-    {menu_grid_sweep,"Sweep"}, {menu_config,"Settings"}, {menu_screen,"Screen"}, {menu_theme,"Theme"},
-    {menu_calop,"SOLT calibration"}, {menu_cable_calibration,"Cable Calibration"}, {menu_save,"Save calibration"},
-    {menu_load_calibration,"Load calibration"}, {menu_recall,"Recall calibration"}, {menu_power,"Output power"},
-    {menu_trace,"Traces"}, {menu_formatS11,"S11 format"},
-    {menu_formatS21,"S21 format"}, {menu_format2,"S11 format - more"},
-    {menu_format3,"S11 format - more"}, {menu_format4,"S21 format - more"},
-    {menu_scale,"Scale"}, {menu_transform,"Transform"},
-    {menu_bandwidth,"IF bandwidth"}, {menu_sweep_points + 1,"Sweep points"},
-    {menu_marker_sel,"Select marker"}, {menu_marker_ops,"Marker operations"},
-    {menu_marker_s11smith,"S11 Smith format"}, {menu_marker_s21smith,"S21 Smith format"},
-    {menu_device,"Expert settings"},
-    {menu_clear,"Reset"},
-    {menu_reset_settings,"Reset global settings?"},
-    {menu_reset_cal,"Erase calibration and native C0?"},
-    {menu_reset_profiles,"Reset Breeze profiles?"},
-    {menu_reset_factory,"Factory reset?"},
+    {menu_mode_cable,"线缆工具"}, {menu_loss_length,"线缆长度"}, {menu_cable_range,"频率范围"},
+    {menu_stimulus,"频率"}, {menu_display,"显示"},
+    {menu_band_range,"频段范围"}, {band_picker,"选择频段"},
+    {menu_marker,"标记"}, {menu_cal,"校准"},
+    {menu_measure,"测量"}, {menu_sdcard,"文件"},
+    {menu_grid_sweep,"扫描"}, {menu_config,"设置"}, {menu_screen,"屏幕"}, {menu_theme,"主题"},
+    {menu_calop,"SOLT 校准"}, {menu_cable_calibration,"线缆校准"}, {menu_save,"保存校准"},
+    {menu_load_calibration,"读取校准"}, {menu_recall,"调用校准"}, {menu_power,"输出功率"},
+    {menu_trace,"迹线"}, {menu_formatS11,"S11 格式"},
+    {menu_formatS21,"S21 格式"}, {menu_format2,"S11 格式 - 更多"},
+    {menu_format3,"S11 格式 - 更多"}, {menu_format4,"S21 格式 - 更多"},
+    {menu_scale,"刻度"}, {menu_transform,"变换"},
+    {menu_bandwidth,"中频带宽"}, {menu_sweep_points + 1,"扫描点数"},
+    {menu_marker_sel,"选择标记"}, {menu_marker_ops,"标记操作"},
+    {menu_marker_s11smith,"S11 史密斯格式"}, {menu_marker_s21smith,"S21 史密斯格式"},
+    {menu_device,"专家设置"},
+    {menu_clear,"重置"},
+    {menu_reset_settings,"重置全局设置？"},
+    {menu_reset_cal,"清除校准和本机 C0？"},
+    {menu_reset_profiles,"重置 Breeze 配置？"},
+    {menu_reset_factory,"恢复出厂？"},
 #ifdef __DFU_SOFTWARE_MODE__
-    {menu_dfu,"Firmware"},
+    {menu_dfu,"固件"},
 #endif
 #ifdef __SD_FILE_BROWSER__
-    {menu_sdcard_browse,"Load from SD"},
+    {menu_sdcard_browse,"从 SD 读取"},
 #endif
 #ifdef __USE_SERIAL_CONSOLE__
-    {menu_connection,"Connection"}, {menu_serial_speed,"Serial speed"},
+    {menu_connection,"连接"}, {menu_serial_speed,"串口速率"},
 #endif
 #ifdef __USE_RTC__
-    {menu_rtc,"Date / time"},
+    {menu_rtc,"日期/时间"},
 #endif
 #ifdef USE_VARIABLE_OFFSET_MENU
-    {menu_offset,"IF offset"},
+    {menu_offset,"中频偏移"},
 #endif
 #ifdef __USE_SMOOTH__
-    {menu_smooth_count,"Data smooth"},
+    {menu_smooth_count,"数据平滑"},
 #endif
   };
   for (unsigned i=0; i<sizeof(titles)/sizeof(titles[0]); ++i)
     if (m == titles[i].menu) return titles[i].title;
-  return "Measurement / options";
+  return "测量/选项";
 }
 
 // Clear only the margins and gaps. Visit tiles in display order, leaving
@@ -5021,10 +5080,10 @@ static void menu_clear_gaps(bool grid,int count,sub_rect_t (*list_rect)(unsigned
 // The legacy renderer consumed %% twice; the AA renderer consumes it once.
 static bool sub_keep_word(const char *p, unsigned n) {
   static const char * const keep[] = {
-    "IF", "BW", "CW", "RF", "SWR", "USB", "UID", "DFU", "RTC", "TCXO",
+    "IF", "BW", "CW", "RF", "驻波比", "USB", "UID", "DFU", "RTC", "TCXO",
     "VBAT", "ADC", "DAC", "DSP", "SD", "RAM", "ROM", "SOLT", "BMP",
-    "TIFF", "DC", "AC", "RLC", "REFL", "THRU", "LOGMAG", "ZEETK", "VNA",
-    "LC", "RMS", "ISOLN", "SNP", "SMITH", "ESR", "LR", "RX", "TX", "PPM"
+    "TIFF", "DC", "AC", "RLC", "REFL", "直通", "对数幅度", "ZEETK", "VNA",
+    "LC", "RMS", "隔离", "SNP", "史密斯", "ESR", "LR", "RX", "TX", "PPM"
   };
   if (n <= 1) return true;
   for (unsigned i=0; i<sizeof(keep)/sizeof(keep[0]); ++i)
@@ -5128,7 +5187,7 @@ static void sub_label(sub_rect_t r, const char *text, int left, int right, pixel
 // precision-limited %q variant: retain the original formatter's full digits.
 static void sub_sweep_label(char *label, int size, int width) {
   freq_t start=get_sweep_frequency(ST_START), stop=get_sweep_frequency(ST_STOP);
-  plot_printf(label,size,"Bands / range\n%q" S_Hz " - %q" S_Hz,start,stop);
+  plot_printf(label,size,"频段/范围\n%q" S_Hz " - %q" S_Hz,start,stop);
   char *value=strchr(label,'\n');
   if (!value || aa_width(&aa_font_13,++value)<=width) return;
   char *out=value;
@@ -5146,7 +5205,7 @@ static void sub_sweep_label(char *label, int size, int width) {
   }
   // Unusual mixed units: exact integer Hz is always shorter than two
   // prefixed 1-Hz-resolution values. Never clip a frequency digit.
-  plot_printf(label,size,"Bands / range\n%u - %u Hz",(unsigned)start,(unsigned)stop);
+  plot_printf(label,size,"频段/范围\n%u - %u Hz",(unsigned)start,(unsigned)stop);
 }
 
 // Keep the full SD name in runtime state; abbreviate only the displayed title.
@@ -5235,7 +5294,7 @@ static void sub_draw(uint32_t mask) {
       sub_sweep_label(pretty,sizeof(pretty),right-left);
     }
     if (m==&menu_mode_loss_actions[0])
-      plot_printf(pretty,sizeof(pretty),"Frequency range\n%q" S_Hz " - %q" S_Hz,get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP));
+      plot_printf(pretty,sizeof(pretty),"频率范围\n%q" S_Hz " - %q" S_Hz,get_sweep_frequency(ST_START),get_sweep_frequency(ST_STOP));
     if (m==&menu_response[1] || m==&menu_response[2] || m->reference==(const void *)profile_points_acb ||
         m==&menu_mode_cable_actions[0] || m==&menu_mode_cable_actions[1] || m==&menu_mode_cable_actions[4] ||
         m==&menu_cable_range[0] || m==&menu_cable_range[1] || menu_stack[menu_current_level]==menu_mode_cable || menu_stack[menu_current_level]==menu_loss_length ||
@@ -5252,12 +5311,12 @@ static void sub_draw(uint32_t mask) {
     // Show the actual calibration source, including the SD filename.
     if (m->reference==(const void *)menu_cal_range_acb && !strncmp(text,"CAL:",4)) {
       if (lastsaveid<SAVEAREA_MAX)
-        plot_printf(pretty,sizeof(pretty),"C%u: %up\nStart %.6F" S_Hz "\nStop %.6F" S_Hz,
+        plot_printf(pretty,sizeof(pretty),"C%u: %up\n起始 %.6F" S_Hz "\n终止 %.6F" S_Hz,
                     (unsigned)lastsaveid,(unsigned)cal_sweep_points,
                     (float)cal_frequency0,(float)cal_frequency1);
       else {
         char suffix[48];
-        plot_printf(suffix,sizeof suffix,": %up\nStart %q" S_Hz "\nStop %q" S_Hz,
+        plot_printf(suffix,sizeof suffix,": %up\n起始 %q" S_Hz "\n终止 %q" S_Hz,
                     (unsigned)cal_sweep_points,cal_frequency0,cal_frequency1);
         sub_cal_file_label(pretty,sizeof pretty,right-left,cal_source_name[0]?cal_source_name:"RAM",suffix);
       }
@@ -5274,7 +5333,7 @@ static void sub_draw(uint32_t mask) {
       bool slot=m->data<first;
       unsigned j=slot?0:m->data-first;
       if(!slot && j>=cal_pick.count) {
-        const char *msg=j==0?(cal_pick.error?"microSD unavailable":"No calibration files"):"";
+        const char *msg=j==0?(cal_pick.error?"microSD 不可用":"无校准文件"):"";
         if(menu_tile_changed(i,0,msg)) {
           grid_fill(r.x,r.y,r.w,r.h,GRID_BG);
           if(*msg) grid_text(r.x+r.w/2,r.y+r.h/2,msg,&aa_font_13,r.w-16,GRID_SECONDARY,GRID_BG);
@@ -5285,7 +5344,7 @@ static void sub_draw(uint32_t mask) {
       // if necessary, preserving both exact frequency lines.
       char bounds[40];
       const properties_t *p=slot?get_properties(0):NULL;
-      if(slot && !p) strcpy(pretty,"C0 / Empty");
+      if(slot && !p) strcpy(pretty,"C0 / 空");
       else {
         plot_printf(bounds,sizeof bounds,"\n%q" S_Hz "\n%q" S_Hz,
                     slot?p->_cal_frequency0:cal_pick.row[j].start,
@@ -5293,10 +5352,10 @@ static void sub_draw(uint32_t mask) {
         sub_cal_file_label(pretty,sizeof pretty,right-left,slot?"C0":cal_pick.row[j].name,bounds);
       }
     }
-    if (m==&menu_save[0] && !get_properties(0)) strcpy(pretty,"C0 / Empty");
-    if (m==&menu_save[1]) strcpy(pretty,"Save to SD CARD");
-    if (back) strcpy(pretty,S_LARROW " Back");
-    if (action==menu_show_bands_cb) strcpy(pretty,band_visibility.draft?"Show bands\nON":"Show bands\nOFF");
+    if (m==&menu_save[0] && !get_properties(0)) strcpy(pretty,"C0 / 空");
+    if (m==&menu_save[1]) strcpy(pretty,"保存到 SD 卡");
+    if (back) strcpy(pretty,S_LARROW " 返回");
+    if (action==menu_show_bands_cb) strcpy(pretty,band_visibility.draft?"显示频段\n开":"显示频段\n关");
     // Compare the final rendered label (including calibration overrides),
     // focus, icon, arrow and actual palette color. No LCD writes on a match.
     uint32_t state=(focused?1u:0u)|(back?2u:0u)|(custom?4u:0u)|(arrow?8u:0u)|(disabled?128u:0u)|
@@ -5354,7 +5413,7 @@ static void menu_draw(uint32_t mask) {
              menu_stack[menu_current_level]==menu_cal?120+current_menu_get_count():
              menu_stack[menu_current_level]==menu_reset_settings || menu_stack[menu_current_level]==menu_reset_cal ||
              menu_stack[menu_current_level]==menu_reset_profiles || menu_stack[menu_current_level]==menu_reset_factory?113:current_menu_get_count();
-  const char *title=grid?"Measurements":sub_title();
+  const char *title=grid?"测量":sub_title();
   bool full=!grid_menu_visible || menu_drawn_layout<0;
   bool geometry=full || layout!=menu_drawn_layout;
   if (full) {
@@ -5764,7 +5823,7 @@ int32_t keyboard_get_int(void)   {return my_atoi(kp_buf);}
 UI_KEYBOARD_CALLBACK(input_freq) {
   if (b) {
     if (data == ST_VAR && var_freq)
-      plot_printf(b->label, sizeof(b->label), "JOG STEP\n " R_LINK_COLOR "%.3q" S_Hz, var_freq);
+      plot_printf(b->label, sizeof(b->label), "微调步进\n " R_LINK_COLOR "%.3q" S_Hz, var_freq);
     if (data == ST_STEP) b->p1.f = (float)get_sweep_frequency(ST_SPAN) / (sweep_points - 1);
     return;
   }
@@ -5784,7 +5843,7 @@ UI_KEYBOARD_CALLBACK(input_var_delay) {
   (void)data;
   if (b) {
     if (current_props._var_delay)
-      plot_printf(b->label, sizeof(b->label), "JOG STEP\n " R_LINK_COLOR "%F" S_SECOND, current_props._var_delay);
+      plot_printf(b->label, sizeof(b->label), "微调步进\n " R_LINK_COLOR "%F" S_SECOND, current_props._var_delay);
     return;
   }
   current_props._var_delay = keyboard_get_float();
@@ -5807,7 +5866,7 @@ UI_KEYBOARD_CALLBACK(input_amplitude) {
   if (b) {
     float val = data == 0 ? top : bot;
     if (type == TRC_SWR) val+= 1.0f;
-    plot_printf(b->label, sizeof(b->label), "%s\n " R_LINK_COLOR "%.4F%s", data == 0 ? "TOP" : "BOTTOM", val, trace_info_list[type].symbol);
+    plot_printf(b->label, sizeof(b->label), "%s\n " R_LINK_COLOR "%.4F%s", data == 0 ? "上限" : "下限", val, trace_info_list[type].symbol);
     return;
   }
   float value = keyboard_get_float();
@@ -5837,7 +5896,7 @@ UI_KEYBOARD_CALLBACK(input_edelay) {
   if (current_trace == TRACE_INVALID) return;
   int ch = trace[current_trace].channel;
   if (b) {
-    plot_printf(b->label, sizeof(b->label), "E-DELAY S%d1\n " R_LINK_COLOR "%.7F" S_SECOND, ch + 1, current_props._electrical_delay[ch]);
+    plot_printf(b->label, sizeof(b->label), "电延时 S%d1\n " R_LINK_COLOR "%.7F" S_SECOND, ch + 1, current_props._electrical_delay[ch]);
     return;
 }
   set_electrical_delay(ch, keyboard_get_float());
@@ -5877,7 +5936,7 @@ UI_KEYBOARD_CALLBACK(input_cable_len) {
   (void)data;
   if (b) {
     if (real_cable_len == 0.0f) return;
-    plot_printf(b->label, sizeof(b->label), "%s\n " R_LINK_COLOR "%.4F%s", "CABLE LENGTH", real_cable_len, S_METRE);
+    plot_printf(b->label, sizeof(b->label), "%s\n " R_LINK_COLOR "%.4F%s", "线缆长度", real_cable_len, S_METRE);
     return;
   }
   float len=keyboard_get_float();
@@ -5982,9 +6041,9 @@ UI_KEYBOARD_CALLBACK(input_filename) {
 static void input_band_range(uint16_t data, button_t *b) {
   if (b) {
     if (data==KM_BAND_EXPANSION)
-      plot_printf(b->label,sizeof(b->label),"Expansion\n%u%%",band_expansion);
+      plot_printf(b->label,sizeof(b->label),"扩展\n%u%%",band_expansion);
     else plot_printf(b->label,sizeof(b->label),"%s\n%q" S_Hz,
-                     data==KM_BAND_START?"Start":"Stop",
+                     data==KM_BAND_START?"起始":"终止",
                      data==KM_BAND_START?band_draft.start:band_draft.stop);
     return;
   }
@@ -6017,49 +6076,49 @@ static void input_band_range(uint16_t data, button_t *b) {
 
 const keypads_list keypads_mode_tbl[KM_NONE] = {
 #ifdef H4_GRID_MENU
-[KM_CABLE_VF]       = {KEYPAD_CABLE_VF, 0, "Velocity factor", input_cable_vf},
-[KM_CABLE_LEN]      = {KEYPAD_CABLE_LEN,0, "Cable length", input_cable_len},
-[KM_BAND_EXPANSION] = {KEYPAD_PERCENT, KM_BAND_EXPANSION, "EXPANSION", input_band_range},
-[KM_BAND_START] = {KEYPAD_FREQ, KM_BAND_START, "BAND START", input_band_range},
-[KM_BAND_STOP] = {KEYPAD_FREQ, KM_BAND_STOP, "BAND STOP", input_band_range},
+[KM_CABLE_VF]       = {KEYPAD_CABLE_VF, 0, "速度因子", input_cable_vf},
+[KM_CABLE_LEN]      = {KEYPAD_CABLE_LEN,0, "线缆长度", input_cable_len},
+[KM_BAND_EXPANSION] = {KEYPAD_PERCENT, KM_BAND_EXPANSION, "扩展", input_band_range},
+[KM_BAND_START] = {KEYPAD_FREQ, KM_BAND_START, "频段起始", input_band_range},
+[KM_BAND_STOP] = {KEYPAD_FREQ, KM_BAND_STOP, "频段终止", input_band_range},
 #endif
 //                      key format     data for cb    text at bottom        callback function
-[KM_START]           = {KEYPAD_FREQ,   ST_START,      "START",              input_freq     }, // start
-[KM_STOP]            = {KEYPAD_FREQ,   ST_STOP,       "STOP",               input_freq     }, // stop
-[KM_CENTER]          = {KEYPAD_FREQ,   ST_CENTER,     "CENTER",             input_freq     }, // center
-[KM_SPAN]            = {KEYPAD_FREQ,   ST_SPAN,       "SPAN",               input_freq     }, // span
-[KM_CW]              = {KEYPAD_FREQ,   ST_CW,         "CW FREQ",            input_freq     }, // cw freq
-[KM_STEP]            = {KEYPAD_FREQ,   ST_STEP,       "FREQ STEP",          input_freq     }, // freq as point step
-[KM_VAR]             = {KEYPAD_FREQ,   ST_VAR,        "JOG STEP",           input_freq     }, // VAR freq step
-[KM_POINTS]          = {KEYPAD_UFLOAT, 0,             "POINTS",             input_points   }, // Points num
-[KM_TOP]             = {KEYPAD_MFLOAT, 0,             "TOP",                input_amplitude}, // top graph value
-[KM_nTOP]            = {KEYPAD_NFLOAT, 0,             "TOP",                input_amplitude}, // top graph value
-[KM_BOTTOM]          = {KEYPAD_MFLOAT, 1,             "BOTTOM",             input_amplitude}, // bottom graph value
-[KM_nBOTTOM]         = {KEYPAD_NFLOAT, 1,             "BOTTOM",             input_amplitude}, // bottom graph value
-[KM_SCALE]           = {KEYPAD_UFLOAT, KM_SCALE,      "SCALE",              input_scale    }, // scale
-[KM_nSCALE]          = {KEYPAD_NFLOAT, KM_nSCALE,     "SCALE",              input_scale    }, // nano / pico scale value
-[KM_REFPOS]          = {KEYPAD_FLOAT,  0,             "REFPOS",             input_ref      }, // refpos
-[KM_EDELAY]          = {KEYPAD_NFLOAT, 0,             "E-DELAY",            input_edelay   }, // electrical delay
-[KM_VAR_DELAY]       = {KEYPAD_NFLOAT, 0,             "JOG STEP",           input_var_delay}, // VAR electrical delay
-[KM_S21OFFSET]       = {KEYPAD_FLOAT,  0,             "S21 OFFSET",         input_s21_offset},// S21 level offset
-[KM_VELOCITY_FACTOR] = {KEYPAD_PERCENT,0,             "VELOCITY%%",         input_velocity }, // velocity factor
+[KM_START]           = {KEYPAD_FREQ,   ST_START,      "起始",              input_freq     }, // start
+[KM_STOP]            = {KEYPAD_FREQ,   ST_STOP,       "终止",               input_freq     }, // stop
+[KM_CENTER]          = {KEYPAD_FREQ,   ST_CENTER,     "中心",             input_freq     }, // center
+[KM_SPAN]            = {KEYPAD_FREQ,   ST_SPAN,       "跨度",               input_freq     }, // span
+[KM_CW]              = {KEYPAD_FREQ,   ST_CW,         "CW 频率",            input_freq     }, // cw freq
+[KM_STEP]            = {KEYPAD_FREQ,   ST_STEP,       "频率步进",          input_freq     }, // freq as point step
+[KM_VAR]             = {KEYPAD_FREQ,   ST_VAR,        "微调步进",           input_freq     }, // VAR freq step
+[KM_POINTS]          = {KEYPAD_UFLOAT, 0,             "点数",             input_points   }, // Points num
+[KM_TOP]             = {KEYPAD_MFLOAT, 0,             "上限",                input_amplitude}, // top graph value
+[KM_nTOP]            = {KEYPAD_NFLOAT, 0,             "上限",                input_amplitude}, // top graph value
+[KM_BOTTOM]          = {KEYPAD_MFLOAT, 1,             "下限",             input_amplitude}, // bottom graph value
+[KM_nBOTTOM]         = {KEYPAD_NFLOAT, 1,             "下限",             input_amplitude}, // bottom graph value
+[KM_SCALE]           = {KEYPAD_UFLOAT, KM_SCALE,      "刻度",              input_scale    }, // scale
+[KM_nSCALE]          = {KEYPAD_NFLOAT, KM_nSCALE,     "刻度",              input_scale    }, // nano / pico scale value
+[KM_REFPOS]          = {KEYPAD_FLOAT,  0,             "参考位置",             input_ref      }, // refpos
+[KM_EDELAY]          = {KEYPAD_NFLOAT, 0,             "电延时",            input_edelay   }, // electrical delay
+[KM_VAR_DELAY]       = {KEYPAD_NFLOAT, 0,             "微调步进",           input_var_delay}, // VAR electrical delay
+[KM_S21OFFSET]       = {KEYPAD_FLOAT,  0,             "S21 偏移",         input_s21_offset},// S21 level offset
+[KM_VELOCITY_FACTOR] = {KEYPAD_PERCENT,0,             "速度因子%%",         input_velocity }, // velocity factor
 #ifdef __S11_CABLE_MEASURE__
-[KM_ACTUAL_CABLE_LEN]= {KEYPAD_MKUFLOAT,0,            "CABLE LENGTH",       input_cable_len}, // real cable length input for VF calculation
+[KM_ACTUAL_CABLE_LEN]= {KEYPAD_MKUFLOAT,0,            "线缆长度",       input_cable_len}, // real cable length input for VF calculation
 #endif
 [KM_XTAL]            = {KEYPAD_FREQ,   0,             "TCXO 26M" S_Hz,      input_xtal     }, // XTAL frequency
-[KM_THRESHOLD]       = {KEYPAD_FREQ,   0,             "THRESHOLD",          input_harmonic }, // Harmonic threshold frequency
-[KM_VBAT]            = {KEYPAD_UFLOAT, 0,             "BAT OFFSET",         input_vbat     }, // Vbat offset input in mV
+[KM_THRESHOLD]       = {KEYPAD_FREQ,   0,             "阈值",          input_harmonic }, // Harmonic threshold frequency
+[KM_VBAT]            = {KEYPAD_UFLOAT, 0,             "电池偏移",         input_vbat     }, // Vbat offset input in mV
 #ifdef __S21_MEASURE__
-[KM_MEASURE_R]       = {KEYPAD_UFLOAT, 0,             "MEASURE Rl",         input_measure_r}, // CH0 port impedance in Om
+[KM_MEASURE_R]       = {KEYPAD_UFLOAT, 0,             "测量 Rl",         input_measure_r}, // CH0 port impedance in Om
 #endif
 #ifdef __VNA_Z_RENORMALIZATION__
-[KM_Z_PORT]          = {KEYPAD_UFLOAT, 0,             "PORT Z 50" S_RARROW, input_portz    }, // Port Z renormalization impedance
-[KM_CAL_LOAD_R]      = {KEYPAD_UFLOAT, 1,             "STANDARD\n LOAD R",  input_portz    }, // Calibration standard load R
+[KM_Z_PORT]          = {KEYPAD_UFLOAT, 0,             "端口 Z 50" S_RARROW, input_portz    }, // Port Z renormalization impedance
+[KM_CAL_LOAD_R]      = {KEYPAD_UFLOAT, 1,             "标准\n 负载 R",  input_portz    }, // Calibration standard load R
 #endif
 #ifdef __USE_RTC__
-[KM_RTC_DATE]        = {KEYPAD_UFLOAT, KM_RTC_DATE,   "SET DATE\nYY MM DD", input_date_time}, // Date
-[KM_RTC_TIME]        = {KEYPAD_UFLOAT, KM_RTC_TIME,   "SET TIME\nHH MM SS", input_date_time}, // Time
-[KM_RTC_CAL]         = {KEYPAD_FLOAT,  0,             "RTC CAL",            input_rtc_cal  }, // RTC calibration in ppm
+[KM_RTC_DATE]        = {KEYPAD_UFLOAT, KM_RTC_DATE,   "设置日期\n年 月 日", input_date_time}, // Date
+[KM_RTC_TIME]        = {KEYPAD_UFLOAT, KM_RTC_TIME,   "设置时间\n时 分 秒", input_date_time}, // Time
+[KM_RTC_CAL]         = {KEYPAD_FLOAT,  0,             "RTC 校准",            input_rtc_cal  }, // RTC calibration in ppm
 #endif
 #ifdef __USE_SD_CARD__
 [KM_S1P_NAME]        = {KEYPAD_TEXT,   FMT_S1P_FILE,  "S1P",                input_filename }, // s1p filename
@@ -6085,7 +6144,7 @@ void ui_keyboard_cb(uint16_t data, button_t *b) {
 // Keep the existing key codes and input callbacks. Only their presentation changes.
 static const char *h4_key_label(unsigned ch, char text[2]) {
   if (keypads->type == TXT_KEYBOARD) {
-    if (ch == (unsigned char)S_ENTER[0]) return "OK";
+    if (ch == (unsigned char)S_ENTER[0]) return "确定";
     if (ch == (unsigned char)S_LARROW[0]) return S_LARROW;
     text[0]=(char)ch; text[1]=0; return text;
   }
@@ -6101,10 +6160,10 @@ static const char *h4_key_label(unsigned ch, char text[2]) {
   case KP_u: return S_MICRO;
   case KP_n: return "n";
   case KP_p: return "p";
-  case KP_X1: return keypads == keypads_freq ? "Hz" : "OK";
-  case KP_ENTER: return "OK";
+  case KP_X1: return keypads == keypads_freq ? "Hz" : "确定";
+  case KP_ENTER: return "确定";
   case KP_PERCENT: return "%";
-  case KP_CABLE: return "Cable";
+  case KP_CABLE: return "线缆";
   default: return "";
   }
 }
@@ -6183,9 +6242,9 @@ static void draw_numeric_area_frame(void) {
   sub_pretty_label(title,sizeof(title),keypads_mode_tbl[keypad_mode].name,true,true);
   breeze_header_begin(title,36);
   grid_fill(H4_KEY_CLEAR_X,H4_KEY_HEADER_Y,92,H4_KEY_HEADER_H,GRID_TILE);
-  grid_text(H4_KEY_CLEAR_X+46,66,"Clear",&aa_font_22,84,GRID_TEXT,GRID_TILE);
+  grid_text(H4_KEY_CLEAR_X+46,66,"清除",&aa_font_22,84,GRID_TEXT,GRID_TILE);
   grid_fill(H4_KEY_CANCEL_X,H4_KEY_HEADER_Y,94,H4_KEY_HEADER_H,GRID_EXIT);
-  grid_text(H4_KEY_CANCEL_X+47,66,"Cancel",&aa_font_22,86,GRID_TEXT,GRID_EXIT);
+  grid_text(H4_KEY_CANCEL_X+47,66,"取消",&aa_font_22,86,GRID_TEXT,GRID_EXIT);
   grid_fill(6,42,270,48,GRID_BORDER);
   grid_fill(7,43,268,46,GRID_TILE);
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
@@ -6209,7 +6268,7 @@ static void draw_numeric_input(const char *buf) {
   int w=aa_width(font,p);
   while (w>254 && *p) w-=aa_glyph(font,(unsigned char)*p++)->width;
   grid_fill(8,44,266,44,GRID_TILE);
-  if (!*p) grid_text(141,66,keypads->type==TXT_KEYBOARD?"Enter filename":"Enter value",&aa_font_17,254,GRID_SECONDARY,GRID_TILE);
+  if (!*p) grid_text(141,66,keypads->type==TXT_KEYBOARD?"输入文件名":"输入数值",&aa_font_17,254,GRID_SECONDARY,GRID_TILE);
   else grid_text(267-w+w/2,66,p,font,w,GRID_TEXT,GRID_TILE);
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
   return;
@@ -6787,21 +6846,21 @@ void breeze_ui_usb_show(bool storage, bool card, const char *status) {
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);
   grid_fill(0,0,LCD_WIDTH,38,BREEZE_HEADER_BG);
   grid_fill(0,37,LCD_WIDTH,1,BREEZE_HEADER_RULE);
-  breeze_header_title("USB connected",15,320);
+  breeze_header_title("USB 已连接",15,320);
   pixel_t cdc_bg=storage?GRID_TILE:GRID_EXIT;
   pixel_t msc_bg=storage?GRID_EXIT:GRID_TILE;
   grid_fill(8,46,464,80,cdc_bg);
-  grid_text(240,72,"Serial / CDC",&aa_font_22,448,GRID_TEXT,cdc_bg);
-  grid_text(240,105,storage?"Inactive":"Active - PC control",&aa_font_22,448,GRID_SECONDARY,cdc_bg);
+  grid_text(240,72,"串口 / CDC",&aa_font_22,448,GRID_TEXT,cdc_bg);
+  grid_text(240,105,storage?"未启用":"活动 - PC 控制",&aa_font_22,448,GRID_SECONDARY,cdc_bg);
   grid_fill(8,134,464,80,msc_bg);
-  grid_text(240,160,"Mass Storage",&aa_font_22,448,card||storage?GRID_TEXT:GRID_SECONDARY,msc_bg);
-  grid_text(240,193,storage?status:card?"Access to microSD":"microSD unavailable",&aa_font_22,448,GRID_SECONDARY,msc_bg);
+  grid_text(240,160,"大容量存储",&aa_font_22,448,card||storage?GRID_TEXT:GRID_SECONDARY,msc_bg);
+  grid_text(240,193,storage?status:card?"访问 microSD":"microSD 不可用",&aa_font_22,448,GRID_SECONDARY,msc_bg);
   if (storage) {
     grid_fill(8,222,464,80,GRID_TILE);
-    grid_text(240,248,"Cancel",&aa_font_22,448,GRID_TEXT,GRID_TILE);
-    grid_text(240,282,"Eject in Windows first",&aa_font_22,448,GRID_SECONDARY,GRID_TILE);
+    grid_text(240,248,"取消",&aa_font_22,448,GRID_TEXT,GRID_TILE);
+    grid_text(240,282,"先在 Windows 中弹出",&aa_font_22,448,GRID_SECONDARY,GRID_TILE);
   } else {
-    grid_text(240,248,"Unplug USB to return",&aa_font_17,448,GRID_SECONDARY,GRID_BG);
+    grid_text(240,248,"拔出 USB 后返回",&aa_font_17,448,GRID_SECONDARY,GRID_BG);
     grid_text(240,282,status,&aa_font_13,448,GRID_SECONDARY,GRID_BG);
   }
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);

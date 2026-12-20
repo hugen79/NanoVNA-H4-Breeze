@@ -5,8 +5,8 @@ import tempfile
 import re
 
 ui = (Path(__file__).resolve().parents[1] / 'ui.c').read_text()
-labels = re.search(r'labels\[\]=\{("CAL OFF".*?)\};', ui)[1].split(',')
-assert labels[1] == labels[6] == '"CAL OK"'
+labels = re.search(r'labels\[\]=\{("未校准".*?)\};', ui)[1].split(',')
+assert labels[1] == labels[6] == '"校准有效"'
 
 def function(name):
     start = re.search(r'^.*\b' + name + r'(?:\([^;\n]*\)|\)) \{$', ui, re.M).start()

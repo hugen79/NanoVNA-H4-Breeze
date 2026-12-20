@@ -17,6 +17,7 @@ head=r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "cjk_font.h"
 #define H4_GRID_MENU 1
 #define SWEEP_POINTS_MAX 401
 #define LCD_WIDTH 480
@@ -34,7 +35,7 @@ head=r'''
 #define __USE_RTC__ 1
 #define RGB565(r,g,b) ((((g)&0x1c)<<11)|(((b)&0xf8)<<5)|((r)&0xf8)|(((g)&0xe0)>>5))
 typedef uint16_t pixel_t;
-static pixel_t background_color,spi_buffer[SPI_BUFFER_SIZE];
+static pixel_t foreground_color,background_color,spi_buffer[SPI_BUFFER_SIZE];
 static int transfers, menu_redraws, normal_calls, callbacks, invalidations, touch_releases, outside_field;
 static bool restrict_field, callback_closes, sd_open;
 static bool track_picker;
@@ -50,6 +51,18 @@ static pixel_t raster[480*320];
 static void lcd_fill(int x,int y,int w,int h){region(x,y,w,h);for(int j=y;j<y+h;++j)for(int i=x;i<x+w;++i)raster[j*480+i]=background_color;}
 static void lcd_bulk(int x,int y,int w,int h){region(x,y,w,h);assert(w*h<=SPI_BUFFER_SIZE);for(int j=0;j<h;++j)memcpy(&raster[(y+j)*480+x],&spi_buffer[j*w],w*sizeof(pixel_t));}
 static void lcd_bulk_finish(void){}
+static void lcd_blitBitmapScale(uint16_t x,uint16_t y,uint16_t w,uint16_t h,uint16_t size,const uint8_t *b){
+ region(x,y,w*size,h*size);
+ unsigned stride=(w+7)/8;
+ for(unsigned row=0;row<h;++row){
+  const uint8_t *src=b+row*stride;
+  for(unsigned col=0;col<w;++col){
+   pixel_t c=(src[col>>3]&(0x80u>>(col&7)))?foreground_color:background_color;
+   for(unsigned sy=0;sy<size;++sy)for(unsigned sx=0;sx<size;++sx)
+    raster[(y+row*size+sy)*480+x+col*size+sx]=c;
+  }
+ }
+}
 static void lcd_set_colors(int f,int b){(void)f;(void)b;}
 /* Native branches must compile, but this harness tests only Breeze. */
 #define LCD_MENU_TEXT_COLOR 1
@@ -224,5 +237,5 @@ with tempfile.TemporaryDirectory(prefix="h4-keypad-") as temp:
     source=Path(temp)/"test.c"
     binary=Path(temp)/"test"
     source.write_text('#include <stdlib.h>\n#define CABLE_FIXTURE "'+str(root/'doc/cables.ini')+'"\n'+head+geometry+font+pretty+keydata+table+picker_stubs+funcs+tests)
-    subprocess.run(shlex.split(os.environ.get("CC","cc"))+["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces","-Wno-unused-function","-no-pie","-fsanitize=address,undefined","-g","-I",str(root),str(source),"-o",str(binary)],check=True)
+    subprocess.run(shlex.split(os.environ.get("CC","cc"))+["-std=gnu11","-Wall","-Wextra","-Werror","-Wno-missing-braces","-Wno-unused-function","-no-pie","-fsanitize=address,undefined","-g","-I",str(root),str(source),str(root/"cjk_font.c"),"-o",str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

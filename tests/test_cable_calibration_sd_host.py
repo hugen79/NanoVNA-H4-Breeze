@@ -270,13 +270,13 @@ int main(void){
   device=4;lc_refresh();check_idle();
   assert(meter.ready && fabs(meter.filtered-100)<.01 && !meter.srf && meter.q[meter.peak]);
   device=1;lc_refresh();check_idle();
-  assert(!meter.ready && !strcmp(meter.notice,"No inductor"));
+  assert(!meter.ready && !strcmp(meter.notice,"无电感"));
   device=10;lc_refresh();check_idle();
-  assert(!meter.ready && meter.nominal<0 && !strcmp(meter.notice,"No inductor"));
+  assert(!meter.ready && meter.nominal<0 && !strcmp(meter.notice,"无电感"));
   meter.z_plot=true;lc_refresh();check_idle();
   assert(meter.ready && meter.q[meter.peak] && fabs(meter.filtered-100)<.1);
-  device=3;lc_refresh();check_idle();assert(!meter.ready && !strcmp(meter.notice,"No capacitor"));
-  device=1;lc_refresh();check_idle();assert(!meter.ready && !strcmp(meter.notice,"No capacitor"));
+  device=3;lc_refresh();check_idle();assert(!meter.ready && !strcmp(meter.notice,"无电容"));
+  device=1;lc_refresh();check_idle();assert(!meter.ready && !strcmp(meter.notice,"无电容"));
   device=10;meter.q_full=true;lc_refresh();check_idle();
   assert(meter.ready && meter.q[200] && meter.peak==200);
   meter.z_plot=false;
@@ -305,7 +305,7 @@ int main(void){
   for(device=5;device<=6;device++){
     lc_samples=0;meter.zero=true;lc_refresh();check_idle();
     assert(lc_samples==2 && !meter.errors && meter.mask==3 && !memcmp(&pair,&files[22],sizeof pair));
-    assert(!strcmp(meter.notice,"Check OPEN / SHORT"));
+    assert(!strcmp(meter.notice,"检查开路/短路"));
   }
   device=2;short_write=true;meter.zero=true;lc_refresh();short_write=false;
   assert(meter.errors==2 && meter.mask==3 && !memcmp(&pair,&files[22],sizeof pair));

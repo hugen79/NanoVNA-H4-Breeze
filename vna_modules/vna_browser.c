@@ -189,7 +189,7 @@ repeat:
 }
 
 static void browser_draw_buttons(void) {
-  browser_draw_button(FILE_BUTTON_DEL, "DEL");
+  browser_draw_button(FILE_BUTTON_DEL, "删除");
   browser_draw_button(FILE_BUTTON_LEFT,  "<");
   browser_draw_button(FILE_BUTTON_RIGHT, ">");
   browser_draw_button(FILE_BUTTON_EXIT,  "X");
@@ -201,13 +201,13 @@ static void browser_draw_page(int page) {
   // Mount SD card and open directory
   if (f_mount(fs_volume, "", 1) != FR_OK ||
       sd_open_dir(&dj, keypad_mode==FMT_CAL_FILE?BREEZE_CAL_DIR:"", file_opt[keypad_mode].ext) != FR_OK) {
-    ui_message_box("ERROR", "NO CARD", 2000);
+    ui_message_box("错误", "无卡", 2000);
     ui_mode_normal();
     return;
   }
   // Draw Browser UI
 #ifdef H4_GRID_MENU
-  if (!profi_active) breeze_header_begin("Files / microSD",browser_top());
+  if (!profi_active) breeze_header_begin("文件 / microSD",browser_top());
 #endif
   int cnt = 0;
   uint16_t start_file = (page - 1) * FILES_PER_PAGE;

@@ -221,12 +221,12 @@ int main(void){
  band_table=h4_default_bands;band_count=h4_default_band_count;
  char text[64];
  band_mask=(1u<<4)|(1u<<5)|(1u<<6);
- band_selection_label(text,sizeof(text)); assert(!strcmp(text,"Bands\n40m + 30m + 20m\n7.000 000 MHz - 14.350 000 MHz"));
+ band_selection_label(text,sizeof(text)); assert(!strcmp(text,"频段\n40m + 30m + 20m\n7.000 000 MHz - 14.350 000 MHz"));
  // The selected preset's raw endpoints must not depend on the draft.
  band_draft=(h4_range_t){4900000,18655000};
- band_selection_label(text,sizeof(text)); assert(!strcmp(text,"Bands\n40m + 30m + 20m\n7.000 000 MHz - 14.350 000 MHz"));
+ band_selection_label(text,sizeof(text)); assert(!strcmp(text,"频段\n40m + 30m + 20m\n7.000 000 MHz - 14.350 000 MHz"));
  band_draft=(h4_range_t){6940000,14455000};
- band_mask=0;band_selection_label(text,sizeof(text));assert(!strcmp(text,"Bands\nCustom range"));
+ band_mask=0;band_selection_label(text,sizeof(text));assert(!strcmp(text,"频段\n自定义范围"));
  h4_band_t long_bands[32];
  for(unsigned i=0;i<32;i++) {memset(&long_bands[i],0,sizeof(long_bands[i]));snprintf(long_bands[i].name,16,"WWWWWWWWWWWWW%02u",i);long_bands[i].start=1000000000u;long_bands[i].stop=1500000000u;}
  band_table=long_bands;band_count=32;band_mask=UINT32_MAX;
@@ -293,28 +293,28 @@ screen=part('static const menuitem_t menu_screen[] = {','\n};')
 firmware=part('const menuitem_t menu_dfu[] = {','\n};')
 expert=part('const menuitem_t menu_device[] = {','static const menuitem_t menu_screen[] = {')
 assert settings.splitlines()[1].strip().startswith('{ MT_CALLBACK, MENU_CONFIG_SAVE,')
-assert '"Screen", menu_screen' in settings and '"Firmware", menu_dfu' in settings
+assert '"屏幕", menu_screen' in settings and '"固件", menu_dfu' in settings
 for item in ('MENU_CONFIG_TOUCH_CAL','MENU_CONFIG_TOUCH_TEST','menu_brightness_acb','VNA_MODE_FLIP_DISPLAY'):
  assert item in screen and item not in settings and item not in expert
 assert 'menu_dfu_cb' in firmware and 'FMT_BIN_FILE' in firmware
 assert 'menu_device1' not in s and 'FMT_CMD_FILE' not in s and 'load_cmd' not in s
 assert all(x in expert for x in ('menu_band_sel_acb','VNA_MODE_SEPARATOR','VNA_MODE_USB_UID'))
 assert 'menu_dfu' not in expert and 'FMT_BIN_FILE' not in expert
-assert '"Sweep", menu_grid_sweep' in part('const menuitem_t menu_config[] = {','\n};')
+assert '"扫描", menu_grid_sweep' in part('const menuitem_t menu_config[] = {','\n};')
 assert 'Reload bands' not in part('const menuitem_t menu_device[] = {','\n};')
 for name in ('menu_swr','menu_response'):
-    assert '"Calibration",menu_cal' in part(f'static const menuitem_t {name}[]={{','\n};')
+    assert '"校准",menu_cal' in part(f'static const menuitem_t {name}[]={{','\n};')
 profi = part('static const menuitem_t menu_profi_cal[]={','\n};')
 assert 'menu_power_sel_acb' in profi and 'menu_grid_sweep' not in profi
 assert 'menu_calop' in profi and 'menu_calop' in cal
 assert 'menu_breeze_calop' not in s
-assert 'DONE IN RAM' in part('static const menuitem_t menu_calop[] = {','\n};')
+assert '仅内存' in part('static const menuitem_t menu_calop[] = {','\n};')
 assert 'if (!profi_active && m==&menu_calop[6]) ++m;' in s
 assert 'menu_stack[menu_current_level]==menu_calop) breeze_cal_restore()' in s
 assert 'Calibration\\nC' not in s
 # Compile the actual selector, preset callbacks and menu table, including
 # native chained Back traversal. No hardware or calibration is emulated.
-assert '{menu_sweep_points + 1,"Sweep points"}' in s
+assert '{menu_sweep_points + 1,"扫描点数"}' in s
 native_header=(root/'nanovna.h').read_text()
 preset_defs=native_header[native_header.index('// Optional sweep point (in UI menu)'):native_header.index('extern float measured')]
 points_head=r'''

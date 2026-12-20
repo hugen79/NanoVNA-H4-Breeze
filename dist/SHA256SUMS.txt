@@ -1,0 +1,1 @@
+8c57e59bfdf42170e4e5eca087109be52ac495a3cd3c4b44db8905f45fc4facc  NanoVNA-H4-Breeze-0.9.0-0066-zh_CN.bin

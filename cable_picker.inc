@@ -60,7 +60,7 @@ static void cable_picker_draw_item(unsigned i) {
     grid_text(r.x+r.w-49,r.y+r.h/2,v,&aa_font_22,82,GRID_GREEN,bg);
     return;
   }
-  static const char *const labels[]={S_LARROW " Back","Prev","Next"};
+  static const char *const labels[]={S_LARROW " 返回","上页","下页"};
   unsigned j=i-H4_CABLE_PAGE;
   bool active=j==0 || (j==1?cp.page!=0:cp.more);
   bool focused=cp.focus==i;
@@ -69,14 +69,14 @@ static void cable_picker_draw_item(unsigned i) {
   grid_text(r.x+r.w/2,r.y+r.h/2,labels[j],&aa_font_22,r.w-16,active?GRID_TEXT:GRID_SECONDARY,bg);
 }
 static void cable_picker_message(void) {
-  grid_text(240,150,cp.error?"Cannot read cables.ini":"No valid cables",&aa_font_17,464,GRID_SECONDARY,GRID_BG);
+  grid_text(240,150,cp.error?"无法读取 cables.ini":"无有效线缆",&aa_font_17,464,GRID_SECONDARY,GRID_BG);
 }
 static void cable_picker_open(void) {
   plot_cache_set_cable();memset(&cp,0,sizeof(cp));
   ui_mode=UI_CABLE_PICKER;menu_invalidate_display();
   cable_picker_read();cp.focus=cp.count?0:H4_CABLE_PAGE;
   menu_clear_gaps(false,H4_CABLE_PAGE+3,cable_picker_rect);
-  breeze_header_begin("Select cable",36);
+  breeze_header_begin("选择线缆",36);
   for (unsigned i=0;i<H4_CABLE_PAGE;++i) cable_picker_draw_item(i);
   if (!cp.count) cable_picker_message();
   for (unsigned i=H4_CABLE_PAGE;i<H4_CABLE_PAGE+3;++i) cable_picker_draw_item(i);

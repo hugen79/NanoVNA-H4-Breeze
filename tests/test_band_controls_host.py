@@ -63,12 +63,12 @@ static void expect(uint32_t a,uint32_t b){
  assert(band_draft.start==a&&band_draft.stop==b);
  button_t start={0},stop={0};char text[64];
  input_band_range(KM_BAND_START,&start);input_band_range(KM_BAND_STOP,&stop);
- plot_printf(text,sizeof(text),"Start\n%q" S_Hz,a);assert(!strcmp(start.label,text));
- plot_printf(text,sizeof(text),"Stop\n%q" S_Hz,b);assert(!strcmp(stop.label,text));
+ plot_printf(text,sizeof(text),"起始\n%q" S_Hz,a);assert(!strcmp(start.label,text));
+ plot_printf(text,sizeof(text),"终止\n%q" S_Hz,b);assert(!strcmp(stop.label,text));
 }
 int main(void){
  band_table=h4_default_bands;band_count=h4_default_band_count;
- band_build_picker();assert(has("Clean")&&!has("All bands")&&has("Next page"));
+ band_build_picker();assert(has("清除")&&!has("全部频段")&&has("下一页"));
  // The first visible band is selectable, but never draws a checkbox.
  menuitem_t first=band_picker[0];button_t tile={0};
  assert(band_tile_state(&first)==1);
@@ -89,20 +89,20 @@ int main(void){
  expect(4900000,18655000);assert(!band_manual);
  button_t start={0},stop={0};
  input_band_range(KM_BAND_START,&start);input_band_range(KM_BAND_STOP,&stop);
- assert(!strcmp(start.label,"Start\n4.900 000 MHz"));
- assert(!strcmp(stop.label,"Stop\n18.655 000 MHz"));
+ assert(!strcmp(start.label,"起始\n4.900 000 MHz"));
+ assert(!strcmp(stop.label,"终止\n18.655 000 MHz"));
  strcpy(kp_buf,"0");input_band_range(KM_BAND_EXPANSION,NULL);expect(7000000,14350000);
  strcpy(kp_buf,"30");input_band_range(KM_BAND_EXPANSION,NULL);expect(4900000,18655000);
  strcpy(kp_buf,"6000000");input_band_range(KM_BAND_START,NULL);assert(band_manual);expect(6000000,18655000);
  strcpy(kp_buf,"50");input_band_range(KM_BAND_EXPANSION,NULL);assert(!band_manual);expect(3500000,21525000);
- click("Next page");assert(has("All bands")&&!has("Clean")&&has("< Back"));
- click("< Back");assert(band_page==0&&has("Clean"));
- click("Next page");click("All bands");assert(!band_quick&&band_page==0&&has("Clean"));
- click("Clean");assert(!band_mask&&band_manual);expect(3500000,21525000);
+ click("下一页");assert(has("全部频段")&&!has("清除")&&has("< 返回"));
+ click("< 返回");assert(band_page==0&&has("清除"));
+ click("下一页");click("全部频段");assert(!band_quick&&band_page==0&&has("清除"));
+ click("清除");assert(!band_mask&&band_manual);expect(3500000,21525000);
  strcpy(kp_buf,"30");input_band_range(KM_BAND_EXPANSION,NULL);expect(3500000,21525000);
- click("Next page");assert(has("Quick bands"));click("Quick bands");assert(band_quick&&band_page==0);
- band_count=3;band_build_picker();assert(has("Clean")&&has("Next page"));
- click("Next page");assert(has("All bands"));click("All bands");assert(!band_quick&&band_page==0);
+ click("下一页");assert(has("快速频段"));click("快速频段");assert(band_quick&&band_page==0);
+ band_count=3;band_build_picker();assert(has("清除")&&has("下一页"));
+ click("下一页");assert(has("全部频段"));click("全部频段");assert(!band_quick&&band_page==0);
  band_count=h4_default_band_count;band_mask=0;band_expansion=30;menu_band_item_acb(6,NULL);assert(band_selected_count()==1);
  expect(9800000,18655000);
  strcpy(kp_buf,"0");input_band_range(KM_BAND_EXPANSION,NULL);expect(14000000,14350000);
@@ -113,7 +113,7 @@ int main(void){
 }
 '''
 launcher=part('const menuitem_t menu_top[] = {','#define MENU_STACK_DEPTH_MAX')
-assert '{MT_CALLBACK,0,"Profi",menu_profi_open_cb}' in launcher
+assert '{MT_CALLBACK,0,"专业",menu_profi_open_cb}' in launcher
 assert '{MT_SUBMENU,0,"Settings",menu_config}' not in launcher
 assert 'SUB_PLOT_' not in s and 'sub_has_plot' not in s
 fmt=(root/'chprintf.c').read_text()

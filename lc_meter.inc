@@ -6,11 +6,11 @@ static bool q_available(void){
   return meter.nominal!=0 && meter.cal && meter.ready && meter.filtered>=0.5f && !meter.zero;
 }
 static void lc_buttons(void) {
-  static const char *const keys[]={S_LARROW " Back","Calibration " S_RARROW,">0<","Plot Q"};
-  static const char *const plot_keys[]={S_LARROW " Back","Auto","Redraw","Save"};
+  static const char *const keys[]={S_LARROW " 返回","校准 " S_RARROW,">0<","Q 曲线"};
+  static const char *const plot_keys[]={S_LARROW " 返回","自动","重绘","保存"};
   for(unsigned i=0;i<4;i++){
     int w=113,x=7+(w+5)*i;
-    const char *key=meter.plot?(i==1 && meter.q_full?"Full":plot_keys[i]):i==3 && meter.ready && meter.nominal<0?"Plot |Z|":keys[i];
+    const char *key=meter.plot?(i==1 && meter.q_full?"全范围":plot_keys[i]):i==3 && meter.ready && meter.nominal<0?"|Z| 曲线":keys[i];
     bool disabled=meter.plot?(i==3 && !meter.ready):((i==3 && !q_available()) || (i==2 && !meter.cal));
     bool focus=i==meter.focus && !disabled;
     if(!menu_tile_changed(8+i,2*disabled+focus,key))continue;
@@ -58,7 +58,7 @@ static void lc_update(void){
   bool valid=meter.ready && meter.filtered>=0.5f && meter.filtered<999950000;
   bool shown=valid || meter.residual;
   pixel_t ink=!valid?GRID_SECONDARY:meter.mask==3?GRID_GREEN:AT_YELLOW;
-  const char *title=meter.notice[0]?meter.notice:valid?(meter.nominal>0?"Inductance":"Capacitance"):"Check component";
+  const char *title=meter.notice[0]?meter.notice:valid?(meter.nominal>0?"电感":"电容"):"检查元件";
   lc_text(0,240,60,460,title,GRID_TEXT,&aa_font_22);
   if(shown)lc_format(buf,sizeof buf,&unit);
   uint32_t state=((uint32_t)ink<<16)|((uint8_t)unit[0]<<8)|(uint8_t)(shown?unit[1]:0);
@@ -77,7 +77,7 @@ static void lc_update(void){
     else strcpy(buf,"---");
     lc_text(2+i,120+240*i,238,232,buf,GRID_TEXT,&aa_font_22);
     unsigned bit=1u<<i;
-    lc_text(4+i,272+52*i,272,50,i?"SHORT":"OPEN",
+    lc_text(4+i,272+52*i,272,50,i?"短路":"开路",
       meter.errors&bit?BREEZE_STATUS_RED:meter.mask&bit?BREEZE_STATUS_GREEN:GRID_SECONDARY,&aa_font_13);
   }
   cable_sd_header=meter.cal?1:meter.checked?0:2;
@@ -86,9 +86,9 @@ static void lc_update(void){
 static void lc_background(void){
   menu_invalidate_display();
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,AT_BG);
-  breeze_header_begin("LC Meter",35);
-  grid_text(120,211,"Frequency",&aa_font_17,224,GRID_SECONDARY,AT_BG);
-  grid_text(360,211,"SRF",&aa_font_17,224,GRID_SECONDARY,AT_BG);
+  breeze_header_begin("LC 测量",35);
+  grid_text(120,211,"频率",&aa_font_17,224,GRID_SECONDARY,AT_BG);
+  grid_text(360,211,"谐振频率",&aa_font_17,224,GRID_SECONDARY,AT_BG);
   lc_update();
 }
 static void lc_enter(uint16_t data) {
@@ -97,7 +97,7 @@ static void lc_enter(uint16_t data) {
   menu_current_level=0;selection=-1;ui_mode=UI_LC;grid_menu_visible=false;
   plot_cache_set_lc();
   memset(&meter,0,sizeof meter);
-  meter.first=true;strcpy(meter.notice,"Scanning...");
+  meter.first=true;strcpy(meter.notice,"扫描中...");
   cable_sd_header=2;
   set_area_size(0,0);lc_background();
 }
@@ -105,7 +105,7 @@ static void lc_choice_draw(void){
   bool focus=meter.focus==4;
   pixel_t bg=focus?GRID_SELECTED:GRID_TILE;
   grid_tile_frame(243,245,113,32,bg,focus);
-  grid_text(299,261,"Reset",band_tile_font("Reset",105,28),105,GRID_TEXT,bg);
+  grid_text(299,261,"重置",band_tile_font("重置",105,28),105,GRID_TEXT,bg);
   lc_buttons();
 }
 // Q plot owns the LC workspace until Back. Never draw with FatFs mounted.
@@ -119,7 +119,7 @@ static void q_request(bool redraw){
   meter.q_pending=true;meter.ready=false;
   grid_fill(0,31,480,289,AT_BG);
   menu_tile_valid=0;
-  grid_text(240,150,"Scanning...",&aa_font_22,460,GRID_TEXT,AT_BG);
+  grid_text(240,150,"扫描中...",&aa_font_22,460,GRID_TEXT,AT_BG);
   lcd_bulk_finish();
 }
 static __attribute__((noinline)) void q_plot(int old){
@@ -133,7 +133,7 @@ static __attribute__((noinline)) void q_plot(int old){
   for(unsigned k=0;k<(old<0?2u:1u);k++){
     int x=117+k*242;
     unsigned i=k?meter.peak:meter.cursor,q=meter.q[i];
-    if(old<0)grid_text(x,46,z?(k?"|Z| min (" S_OHM ")":"Marker |Z| (" S_OHM ")"):k?"Q max":"Marker",&aa_font_13,220,GRID_SECONDARY,AT_BG);
+    if(old<0)grid_text(x,46,z?(k?"|Z| 最小 (" S_OHM ")":"标记 |Z| (" S_OHM ")"):k?"Q 最大":"标记",&aa_font_13,220,GRID_SECONDARY,AT_BG);
     grid_fill(x-113,55,226,25,AT_BG);
     if(z)plot_printf(buf,sizeof buf,meter.impedance[i]<1?"%.3qHz  %.3f":"%.3qHz  %.3F",
                      qhz(i),meter.impedance[i]);
@@ -245,7 +245,7 @@ static void lc_action(unsigned i) {
   if(i==3 && q_available()){
     meter.z_plot=meter.nominal<0;meter.plot=true;meter.q_full=false;meter.focus=4;
     menu_invalidate_display();
-    breeze_header_begin(meter.z_plot?"LC Meter   /   |Z|(f)":"LC Meter   /   Plot Q",31);
+    breeze_header_begin(meter.z_plot?"LC 测量   /   |Z|(f)":"LC 测量   /   Q 曲线",31);
     q_request(false);lc_buttons();return;
   }
   if(meter.choice){
@@ -262,13 +262,13 @@ static void lc_action(unsigned i) {
   if(i==0){breeze_show_launcher();return;}
   if(i==1){
     if(!cable_cal_begin()){
-      ui_message_box("LC Calibration","Check microSD",1500);lc_enter(0);return;
+      ui_message_box("LC 校准","检查 microSD",1500);lc_enter(0);return;
     }
     ui_mode=UI_MENU;menu_push_submenu(menu_cable_calibration);selection=0;
     menu_invalidate_display();menu_draw(-1);return;
   }
   if(i==2 && meter.cal){
-    meter.zero=true;meter.ready=meter.residual=false;strcpy(meter.notice,"Checking contacts...");
+    meter.zero=true;meter.ready=meter.residual=false;strcpy(meter.notice,"检查触点...");
     lc_update();
   }
 }
@@ -326,7 +326,7 @@ static __attribute__((noinline)) bool lc_frame(void) {
       cable_sd_header=meter.cal;
       grid_fill(0,31,480,250,AT_BG);
       if(meter.ready){
-        if(meter.mask!=3)grid_text(240,45,"No zero",&aa_font_13,76,GRID_SECONDARY,AT_BG);
+        if(meter.mask!=3)grid_text(240,45,"未归零",&aa_font_13,76,GRID_SECONDARY,AT_BG);
         // The Full axis is logarithmic. Compare actual Hz across gaps.
         unsigned target=meter.q_target?meter.q_target:qhz(meter.cursor);
         if(!meter.q[meter.cursor] || qhz(meter.cursor)!=target){
@@ -339,7 +339,7 @@ static __attribute__((noinline)) bool lc_frame(void) {
         q_plot(-1);
       }
       else{
-        grid_text(240,150,meter.notice[0]?meter.notice:meter.z_plot?"No valid |Z|":"No valid Q",&aa_font_22,460,GRID_TEXT,AT_BG);
+        grid_text(240,150,meter.notice[0]?meter.notice:meter.z_plot?"无有效 |Z|":"无有效 Q",&aa_font_22,460,GRID_TEXT,AT_BG);
       }
       lc_buttons();
     }
@@ -358,7 +358,7 @@ static __attribute__((noinline)) bool lc_frame(void) {
   if(meter.ready){
     if(lc_track()){meter.change=0;++meter.cycles;}
     else if(!operation_requested && ++meter.change>=2){
-      meter.ready=false;strcpy(meter.notice,"Scanning...");
+      meter.ready=false;strcpy(meter.notice,"扫描中...");
     }
   }
   if(meter.focus==3 && !q_available())meter.focus=meter.cal?2:1;

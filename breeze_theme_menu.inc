@@ -125,11 +125,11 @@ static void theme_menu_cancel(void) {
 static UI_FUNCTION_ADV_CALLBACK(menu_theme_item_acb) {
   const char *name=data<BREEZE_THEME_PAGE?theme_page.names[data]:"";
   if (b) {
-    const char *label=*name?name:(!data&&!theme_page.total?"No themes on SD":"---");
+    const char *label=*name?name:(!data&&!theme_page.total?"SD 上无主题":"---");
     strcpy(b->label,label); b->icon=BUTTON_ICON_NONE;
     return;
   }
-  if (*name && !theme_read_preview(name)) ui_message_box("Theme error","Check themes.ini",1500);
+  if (*name && !theme_read_preview(name)) ui_message_box("主题错误","检查 themes.ini",1500);
 }
 static unsigned theme_tile_state(const menuitem_t *m) {
   if (m->reference!=(const void *)menu_theme_item_acb || m->data>=BREEZE_THEME_PAGE) return 0;
@@ -145,7 +145,7 @@ static UI_FUNCTION_CALLBACK(menu_theme_action_cb) {
       unsigned page=theme_page_index;
       if (data==THEME_PREV) {if (!page) return; --page;}
       else {if ((page+1u)*BREEZE_THEME_PAGE>=theme_page.total) return; ++page;}
-      if (!theme_read_page(page)) ui_message_box("Theme error","Check SD card",1500);
+      if (!theme_read_page(page)) ui_message_box("主题错误","检查 SD 卡",1500);
       menu_invalidate_display();
       break;
     }
@@ -153,7 +153,7 @@ static UI_FUNCTION_CALLBACK(menu_theme_action_cb) {
       // Reread the catalogue and active palette from the SD file.
       // Keep the original in theme_saved so Back remains a true cancel.
       if (!theme_read_page(0) || !theme_read_preview(NULL))
-        ui_message_box("Theme reload","Select a theme on SD",1500);
+        ui_message_box("重新加载主题","在 SD 上选择主题",1500);
       menu_invalidate_display();
       break;
     case THEME_BACK:
@@ -164,7 +164,7 @@ static UI_FUNCTION_CALLBACK(menu_theme_action_cb) {
         theme_editing=false; menu_move_back(false); break;
       }
       if (!theme_disk_save_active()) {
-        ui_message_box("Theme save failed","Check SD / backup",2000); break;
+        ui_message_box("主题保存失败","检查 SD/备份",2000); break;
       }
       strcpy(theme_active_name,theme_preview_name);
       theme_editing=false;
@@ -172,15 +172,15 @@ static UI_FUNCTION_CALLBACK(menu_theme_action_cb) {
   }
 }
 static const menuitem_t menu_theme[10]={
-  {MT_ADV_CALLBACK,0,"Theme",menu_theme_item_acb},
-  {MT_ADV_CALLBACK,1,"Theme",menu_theme_item_acb},
-  {MT_ADV_CALLBACK,2,"Theme",menu_theme_item_acb},
-  {MT_ADV_CALLBACK,3,"Theme",menu_theme_item_acb},
-  {MT_CALLBACK,THEME_PREV,"Previous",menu_theme_action_cb},
-  {MT_CALLBACK,THEME_NEXT,"Next page",menu_theme_action_cb},
-  {MT_CALLBACK,THEME_RELOAD,"Reload SD",menu_theme_action_cb},
-  {MT_CALLBACK,THEME_BACK,"Back",menu_theme_action_cb},
-  {MT_CALLBACK,THEME_APPLY,"Apply",menu_theme_action_cb},
+  {MT_ADV_CALLBACK,0,"主题",menu_theme_item_acb},
+  {MT_ADV_CALLBACK,1,"主题",menu_theme_item_acb},
+  {MT_ADV_CALLBACK,2,"主题",menu_theme_item_acb},
+  {MT_ADV_CALLBACK,3,"主题",menu_theme_item_acb},
+  {MT_CALLBACK,THEME_PREV,"上一个",menu_theme_action_cb},
+  {MT_CALLBACK,THEME_NEXT,"下一页",menu_theme_action_cb},
+  {MT_CALLBACK,THEME_RELOAD,"重载 SD",menu_theme_action_cb},
+  {MT_CALLBACK,THEME_BACK,"返回",menu_theme_action_cb},
+  {MT_CALLBACK,THEME_APPLY,"应用",menu_theme_action_cb},
   {MT_NEXT,0,NULL,NULL}
 };
 static UI_FUNCTION_CALLBACK(menu_theme_open_cb) {

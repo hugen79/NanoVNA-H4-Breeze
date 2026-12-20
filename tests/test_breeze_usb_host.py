@@ -177,7 +177,7 @@ int main(void){
  USBD1.cfg->event(&USBD1,USB_EVENT_SUSPEND);assert(!msc_done&&msc_eject_acked);
  breeze_usb_poll();assert(phase==BUSB_IDLE&&release==1&&fake_sdu_starts==1&&(sweep_mode&SWEEP_ENABLE)&&USBD1.cfg==&usbcfg);
  cdc(USB_EVENT_CONFIGURED,USB_ACTIVE);assert(breeze_usb_shell_allowed());
- assert(!strcmp(last_status,"PC control - measuring"));
+ assert(!strcmp(last_status,"PC 控制 - 测量中"));
  cdc(USB_EVENT_SUSPEND,USB_SUSPENDED);assert(!breeze_usb_dialog_active()&&(sweep_mode&SWEEP_ENABLE));
  /* Windows can remove the device without sending START STOP UNIT/EJECT.
   * A full second of continuous SUSPEND triggers exit in both builds. */
@@ -187,7 +187,7 @@ int main(void){
  /* Duplicate suspend must not restart the timer. */
  msc(USB_EVENT_SUSPEND,USB_SUSPENDED);unsigned final_syncs=syncs;
  fake_time+=1;breeze_usb_poll();assert(phase==BUSB_IDLE&&release==2&&syncs==final_syncs+1);
- cdc(USB_EVENT_CONFIGURED,USB_ACTIVE);assert(!strcmp(last_status,"PC control - measuring"));
+ cdc(USB_EVENT_CONFIGURED,USB_ACTIVE);assert(!strcmp(last_status,"PC 控制 - 测量中"));
  /* RESET alone, and suspend before configuration, must not trigger exit. */
  breeze_usb_request_storage();breeze_usb_poll();assert(phase==BUSB_STORAGE);
  msc(USB_EVENT_SUSPEND,USB_SUSPENDED);fake_time+=1200;breeze_usb_poll();assert(phase==BUSB_STORAGE);

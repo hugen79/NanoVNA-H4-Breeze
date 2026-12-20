@@ -166,7 +166,7 @@ static void lc_residual(void){
   if(!lc_finite(v) || fabsf(v)>10)return;
   meter.residual=true;meter.hz=LC_HIGH_HZ;meter.srf=0;
   meter.nominal=open?-1:1;meter.filtered=v;
-  strcpy(meter.notice,open?"OPEN residual":"SHORT residual");
+  strcpy(meter.notice,open?"开路残余":"短路残余");
 }
 static bool lc_scan(void){
   meter.ready=false;meter.filtered=0;meter.cycles=0;meter.change=0;
@@ -201,7 +201,7 @@ static void lc_reset_adapter(void){
     memset(meter.adapter,0,sizeof meter.adapter);
     memset(meter.point,0,sizeof meter.point);
   }else meter.errors=3;
-  strcpy(meter.notice,ok?"Adapter reset":"Reset failed");
+  strcpy(meter.notice,ok?"转接器已复位":"重置失败");
 }
 static bool lc_track(void);
 static __attribute__((noinline)) void lc_refresh(void) {
@@ -212,25 +212,25 @@ static __attribute__((noinline)) void lc_refresh(void) {
   meter.residual=false;
   bool zero=meter.zero;
   meter.zero=false;meter.notice[0]=0;
-  if(!cable_cal_mount()){meter.checked=true;meter.cal=false;meter.mask=0;strcpy(meter.notice,"Check microSD");return;}
+  if(!cable_cal_mount()){meter.checked=true;meter.cal=false;meter.mask=0;strcpy(meter.notice,"检查 microSD");return;}
   bool ok=lc_base(zero), base_ok=ok;
   if(ok && zero){
     unsigned kind=lc_identify();
     if(!kind){
       // Unknown contact state: preserve both previously verified indicators.
-      strcpy(meter.notice,"Check OPEN / SHORT");
+      strcpy(meter.notice,"检查开路/短路");
     }else if(!lc_capture(kind)){
       if(!operation_requested)meter.errors|=kind;
-      strcpy(meter.notice,"Zero failed");
+      strcpy(meter.notice,"归零失败");
     }else{
       meter.errors&=~kind;
-      strcpy(meter.notice,kind==1?"OPEN saved":"SHORT saved");
+      strcpy(meter.notice,kind==1?"开路已保存":"短路已保存");
     }
   }else if(ok && meter.plot){
     // Redraw shares the LC scan, SRF refinement and five-point median.
     // Keep the SD session open until the Q sweep is complete.
     if(meter.q_rescan && (!lc_scan() || (meter.nominal<0)!=meter.z_plot || !lc_track() || meter.filtered<0.5f)){
-      strcpy(meter.notice,operation_requested?"Scanning...":meter.z_plot?"No capacitor":"No inductor");
+      strcpy(meter.notice,operation_requested?"扫描中...":meter.z_plot?"无电容":"无电感");
     }else{
       lc_q_scan(&meter,lc_read);
       meter.ready=!operation_requested && meter.q[meter.peak]!=0;
@@ -244,7 +244,7 @@ static __attribute__((noinline)) void lc_refresh(void) {
     // The pending checksums are not published until all LC bands pass.
     if(!meter.cal && confirmed){meter.cal=true;meter.mask=mask;}
     meter.ready=meter.residual=false;
-    strcpy(meter.notice,zero?"Zero cancelled":"Scanning...");
+    strcpy(meter.notice,zero?"归零已取消":"扫描中...");
     return;
   }
   meter.checked=true;
@@ -252,7 +252,7 @@ static __attribute__((noinline)) void lc_refresh(void) {
     if(meter.cal && !meter.plot && !(zero && base_ok))meter.errors=3;
     meter.reuse=0;
     meter.ready=meter.residual=false;
-    strcpy(meter.notice,meter.cal?"Check LCADAPT.CAL":"Check LC calibration");
+    strcpy(meter.notice,meter.cal?"检查 LCADAPT.CAL":"检查 LC 校准");
   }
 }
 // No filesystem traffic on the fast path.

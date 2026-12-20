@@ -15,6 +15,7 @@ head=r'''
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include "cjk_font.h"
 #include "fonts/h4_smooth_generated.h"
 #define ARM_MATH_CM4 1
 #define CHPRINTF_USE_FLOAT 0
@@ -34,7 +35,7 @@ static freq_t sweep[2];
 static freq_t get_sweep_frequency(int i){return sweep[i];}
 '''
 formatter=fmt[fmt.index('// Enable [flags]'):]
-metrics=part(ui,'static const aa_glyph_t *aa_glyph(', 'static pixel_t aa_mix(')+part(ui,'static int aa_line_width(', 'static void aa_line(')+part(ui,'static int get_lines_count(', 'static void ensure_selection(')
+metrics=part(ui,'static const aa_glyph_t *aa_glyph(', 'static pixel_t aa_mix(')+part(ui,'static unsigned aa_cjk_scale(', 'static unsigned aa_cjk_advance(')+part(ui,'static unsigned aa_cjk_advance(', 'static void aa_draw_cjk(')+part(ui,'static int aa_line_width(', 'static void aa_line(')+part(ui,'static int get_lines_count(', 'static void ensure_selection(')
 stub=r'''
 static int rendered, heights[16], ys[16], widths[16], colors[16], clipped;
 static void aa_line(const aa_font_t *font,const unsigned char *p,const unsigned char *end,int x,int y,int right,pixel_t *fg,pixel_t bg){
@@ -49,7 +50,7 @@ main=r'''
 static void check(uint32_t a,uint32_t b,int width){
  char label[64], native[64];sweep[0]=a;sweep[1]=b;
  sub_sweep_label(label,sizeof(label),width);
- plot_printf(native,sizeof(native),"Bands / range\n%q" S_Hz " - %q" S_Hz,a,b);
+ plot_printf(native,sizeof(native),"频段/范围\n%q" S_Hz " - %q" S_Hz,a,b);
  if(aa_width(&aa_font_13,strchr(native,'\n')+1)<=width)assert(!strcmp(label,native));
  assert(strlen(label)<sizeof(label));
  assert(aa_width(&aa_font_13,strchr(label,'\n')+1)<=width);
@@ -135,5 +136,5 @@ assert 'menu_band_open_cb' in part(ui,'static const menuitem_t menu_mode_actions
 with tempfile.TemporaryDirectory(prefix='breeze-sub-labels-') as td:
     source=Path(td)/'test.c';binary=Path(td)/'test'
     source.write_text(head+formatter+metrics+stub+layout+main)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-const-variable','-fsanitize=address,undefined','-g','-no-pie','-I',str(root),str(source),'-o',str(binary)],check=True)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-const-variable','-fsanitize=address,undefined','-g','-no-pie','-I',str(root),str(source),str(root/'cjk_font.c'),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)

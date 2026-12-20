@@ -42,19 +42,19 @@ static void tdr_axes(void) {
 }
 static void tdr_info(void) {
   char s[32];
-  static const char *const windows[]={"Minimum","Normal","Maximum"};
+  static const char *const windows[]={"最小","正常","最大"};
   grid_fill(0,32,LCD_WIDTH,15,breeze_theme.background);
-  at_text(TDR_X,40,"S11 Impulse",&aa_font_13,breeze_theme.trace_1,breeze_theme.background);
-  if(td.stale)strcpy(s,"Stale / SD error");
-  else if(td.failed)strcpy(s,"SD / sweep error");
-  else if(!td.ready)strcpy(s,"Measuring...");
+  at_text(TDR_X,40,"S11 脉冲",&aa_font_13,breeze_theme.trace_1,breeze_theme.background);
+  if(td.stale)strcpy(s,"数据过期 / SD 错误");
+  else if(td.failed)strcpy(s,"SD / 扫描错误");
+  else if(!td.ready)strcpy(s,"测量中...");
   else plot_printf(s,sizeof s,"%s / %.3qHz%s",windows[td.window],td.plan.step_hz*BR_TDR_BINS,td.plan.reduced?"*":"");
   grid_text(TDR_X+TDR_W/2,40,s,&aa_font_13,170,td.failed?GRID_SECONDARY:GRID_TEXT,breeze_theme.background);
   plot_printf(s,sizeof s,"VF: %.1f%%",td.plan.vf_tenth*.1f);
   at_text(TDR_X+TDR_W-aa_width(&aa_font_13,s),40,s,&aa_font_13,GRID_SECONDARY,breeze_theme.background);
 }
 static void tdr_buttons(void) {
-  static const char *const keys[]={S_LARROW " Back","Zoom","Save","Memory"};
+  static const char *const keys[]={S_LARROW " 返回","缩放","保存","记忆"};
   char s[16];
   for(unsigned i=0;i<4;++i) {
     int x=7+118*i,border=td.controls && td.focus==i?2:1;
@@ -63,7 +63,7 @@ static void tdr_buttons(void) {
     grid_fill(x,282,113,32,border==2?breeze_theme.accent:GRID_BORDER);
     grid_fill(x+border,282+border,113-2*border,32-2*border,bg);
     const char *key=keys[i];
-    if(i==1){plot_printf(s,sizeof s,"Zoom x%u",td.zoom);key=s;}
+    if(i==1){plot_printf(s,sizeof s,"缩放 x%u",td.zoom);key=s;}
     grid_text(x+57,298,key,band_tile_font(key,110,28),110,active?breeze_theme.band_selected_text:GRID_TEXT,bg);
   }
 }
@@ -214,7 +214,7 @@ static void tdr_graph(void) {
 }
 static void tdr_background(void) {
   menu_invalidate_display();grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,breeze_theme.background);
-  breeze_header_begin("Cable TDR",31);tdr_info();tdr_axes();tdr_buttons();tdr_graph();
+  breeze_header_begin("线缆 TDR",31);tdr_info();tdr_axes();tdr_buttons();tdr_graph();
 }
 static bool tdr_memory_enabled(unsigned i) {
   return i==0?(td.ready && !td.stale):i==2||td.memory_valid;
@@ -228,13 +228,13 @@ static void tdr_memory_tiles(unsigned mask) {
     pixel_t fg=!enabled?GRID_SECONDARY:active?breeze_theme.band_selected_text:i==1?breeze_theme.band_unselected_text:GRID_TEXT;
     int border=td.focus==i?2:1;
     grid_fill(x,y,w,h,border==2?breeze_theme.accent:GRID_BORDER);grid_fill(x+border,y+border,w-2*border,h-2*border,bg);
-    const char *title=i==0?"S11 Impulse":i==1?(!td.memory_valid?"Memory: Empty":!tdr_same_grid(&td.plan,&td.stored)?"Memory: Incompatible":td.memory_visible?"Memory: ON":"Memory: OFF"):i==2?S_LARROW " Back":"Clear Memory";
+    const char *title=i==0?"S11 脉冲":i==1?(!td.memory_valid?"记忆: 空":!tdr_same_grid(&td.plan,&td.stored)?"记忆: 不兼容":td.memory_visible?"记忆: 开":"记忆: 关"):i==2?S_LARROW " 返回":"清除记忆";
     grid_text(x+w/2,y+h/2-(i==0?10:0),title,&aa_font_22,w-16,fg,bg);
-    if(i==0)grid_text(x+w/2,y+h/2+15,"Store",&aa_font_22,w-16,fg,bg);
+    if(i==0)grid_text(x+w/2,y+h/2+15,"存储",&aa_font_22,w-16,fg,bg);
   }
 }
 static void tdr_memory_draw(void) {
-  grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);breeze_header_begin("Memory Trace",33);tdr_memory_tiles(15);
+  grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,GRID_BG);breeze_header_begin("记忆迹线",33);tdr_memory_tiles(15);
 }
 static void tdr_memory_action(unsigned i) {
   if(!tdr_memory_enabled(i))return;
@@ -308,7 +308,7 @@ static void tdr_open(uint16_t data) {
   const h4_mode_range *p=h4_mode_range_for(H4_MODE_TDR);
   breeze_tdr_plan_t plan;
   if(p->swr_scale>BR_TDR_MAXIMUM || !breeze_tdr_plan(&plan,(unsigned)p->cable_len,velocity_factor*10u+p->expansion,true)) {
-    ui_message_box("Cable TDR","Range / VF error",1500);return;
+    ui_message_box("线缆 TDR","范围 / VF 错误",1500);return;
   }
   mode_disk_save(true);plot_cache_set_tdr();memset(&td,0,sizeof td);
   td.plan=plan;td.window=p->swr_scale;td.zoom=1;

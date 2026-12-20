@@ -23,6 +23,9 @@
 #include "breeze_usb.h"
 #include "chprintf.h"
 #include "spi.h"
+#include "cjk_font.h"
+
+static int lcd_draw_cjk_glyph(uint16_t code, int x, int y, uint8_t size);
 
 // Pin macros for LCD
 #define LCD_CS_LOW        palClearPad(GPIOB, GPIOB_LCD_CS)
@@ -568,7 +571,7 @@ void lcd_init(void) {
   lcd_set_colors(LCD_TRACE_2_COLOR, LCD_BG_COLOR);
   lcd_drawstring_size(BOARD_NAME, 5 , 5, 3);
   lcd_set_colors(LCD_FG_COLOR, LCD_BG_COLOR);
-  lcd_drawstring(5, sFONT_GET_HEIGHT*4+10, "Starting...");
+  lcd_drawstring(5, sFONT_GET_HEIGHT*4+10, "启动中...");
 }
 
 void lcd_setWindow(int x, int y, int w, int h, uint16_t cmd) {
@@ -818,6 +821,8 @@ typedef struct {
   int start_x, start_y;
   int x, y;
   uint16_t state;
+  uint8_t utf8_buf[5];
+  uint8_t utf8_len, utf8_need;
 } lcdPrintStream;
 
 static void put_normal(lcdPrintStream *ps, uint8_t ch) {
@@ -849,6 +854,28 @@ static msg_t lcd_put(void *ip, uint8_t ch) {
     ps->state = ch;
     return MSG_OK;
   }
+  if (ch >= 0x80) {
+    if (!ps->utf8_len) {
+      if ((ch & 0xe0) == 0xc0) ps->utf8_need = 2;
+      else if ((ch & 0xf0) == 0xe0) ps->utf8_need = 3;
+      else if ((ch & 0xf8) == 0xf0) ps->utf8_need = 4;
+      else { put_char(ps, '?'); return MSG_OK; }
+    }
+    ps->utf8_buf[ps->utf8_len++] = ch;
+    if (ps->utf8_len < ps->utf8_need) return MSG_OK;
+    ps->utf8_buf[ps->utf8_len] = 0;
+    const char *text = (const char *)ps->utf8_buf;
+    uint16_t code;
+    cjk_utf8_next(&text, &code);
+    ps->utf8_len = 0;
+    ps->utf8_need = 0;
+    ps->x += lcd_draw_cjk_glyph(code, ps->x, ps->y, 1);
+    return MSG_OK;
+  }
+  if (ps->utf8_len) {
+    ps->utf8_len = 0;
+    ps->utf8_need = 0;
+  }
   put_char(ps, ch);
   return MSG_OK;
 }
@@ -859,7 +886,7 @@ int lcd_printf(int x, int y, const char *fmt, ...) {
   struct lcd_printStreamVMT {
     _base_sequential_stream_methods
   } lcd_vmt = {NULL, NULL, lcd_put, NULL};
-  lcdPrintStream ps = {&lcd_vmt, x, y, x, y, 0};
+  lcdPrintStream ps = {&lcd_vmt, x, y, x, y, 0, {0}, 0, 0};
   // Performing the print operation using the common code.
   va_list ap;
   va_start(ap, fmt);
@@ -874,7 +901,7 @@ int lcd_printfV(int x, int y, const char *fmt, ...) {
   struct lcd_printStreamVMT {
     _base_sequential_stream_methods
   } lcd_vmt = {NULL, NULL, lcd_put, NULL};
-  lcdPrintStream ps = {&lcd_vmt, x, y, x, y, 0};
+  lcdPrintStream ps = {&lcd_vmt, x, y, x, y, 0, {0}, 0, 0};
   lcd_set_foreground(LCD_FG_COLOR);
   lcd_set_background(LCD_BG_COLOR);
   lcd_set_rotation(DISPLAY_ROTATION_270);
@@ -892,7 +919,16 @@ int lcd_printfV(int x, int y, const char *fmt, ...) {
 void lcd_drawstring(int16_t x, int16_t y, const char *str) {
   int x_pos = x;
   while (*str) {
-    uint8_t ch = *str++;
+    uint8_t ch = (uint8_t)*str;
+    if (ch >= 0x80) {
+      const char *text = str;
+      uint16_t code;
+      cjk_utf8_next(&text, &code);
+      str = text;
+      x += lcd_draw_cjk_glyph(code, x, y, 1);
+      continue;
+    }
+    str++;
     if (ch == '\n') {x = x_pos; y+=FONT_STR_HEIGHT; continue;}
     const uint8_t *char_buf = FONT_GET_DATA(ch);
     uint16_t w = FONT_GET_WIDTH(ch);
@@ -918,6 +954,24 @@ void lcd_blitBitmapScale(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_
     }
     b = ptr;
   }
+}
+
+static int lcd_draw_cjk_glyph(uint16_t code, int x, int y, uint8_t size) {
+  const uint8_t *glyph = cjk_font_lookup(code);
+  int stride = CJK_GLYPH_WIDTH * size;
+  if (!glyph) {
+    if (size == 1) lcd_drawchar('?', x, y);
+    else lcd_drawchar_size('?', x, y, size);
+    return stride;
+  }
+  if (x < 0 || y < 0 || x + stride > LCD_WIDTH ||
+      y + CJK_GLYPH_INK_HEIGHT * size > LCD_HEIGHT)
+    return stride;
+  uint8_t rows[CJK_GLYPH_HEIGHT * CJK_GLYPH_ROW_BYTES];
+  cjk_font_expand(glyph, rows);
+  lcd_blitBitmapScale(x, y, CJK_GLYPH_WIDTH, CJK_GLYPH_INK_HEIGHT, size,
+                      rows + CJK_GLYPH_ROW_BYTES);
+  return stride;
 }
 
 int lcd_drawchar_size(uint8_t ch, int x, int y, uint8_t size) {
@@ -955,8 +1009,16 @@ void lcd_drawfont(uint8_t ch, int x, int y) {
 }
 
 void lcd_drawstring_size(const char *str, int x, int y, uint8_t size) {
-  while (*str)
-    x += lcd_drawchar_size(*str++, x, y, size);
+  while (*str) {
+    if ((uint8_t)*str >= 0x80) {
+      const char *text = str;
+      uint16_t code;
+      cjk_utf8_next(&text, &code);
+      str = text;
+      x += lcd_draw_cjk_glyph(code, x, y, size);
+    } else
+      x += lcd_drawchar_size(*str++, x, y, size);
+  }
 }
 
 void lcd_vector_draw(int x, int y, const vector_data *v) {

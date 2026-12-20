@@ -2,9 +2,13 @@
 
 **Firmware 0.9.0-0066** · NanoVNA-H4 only · STM32F303 · 480 × 320 display
 
+> [简体中文说明 / Simplified Chinese UI](README-zh_CN.md) — community localization; this build adds a Chinese UI and font.
+>
+> [简体中文使用说明书 / Chinese user guide](doc/NanoVNA-H4-Breeze_User_Guide_CN.pdf)
+
 Breeze puts six measurement modes on the home screen. Choose a task with the touchscreen or joystick, set the frequency range and open the plot.
 
-**Classic NanoVNA mode and PC connectivity are preserved.** Select **Profi** on the home screen to open the original NanoVNA interface. You can also control the analyzer and transfer measurement data over USB, or access the microSD card without removing it.
+**Classic NanoVNA mode and PC connectivity are preserved.** Select **专业** on the home screen to open the original NanoVNA interface. You can also control the analyzer and transfer measurement data over USB, or access the microSD card without removing it.
 
 **[▶ Launch Interactive Demo](https://ozzysv.github.io/NanoVNA-H4-Breeze/)** · [Screenshots](#measurement-screens) · [Measurement ranges](#measurement-ranges-and-limitations) · [Installation](#installation) · [Build from source](#build-from-source) · [Report an issue](https://github.com/ozzysv/NanoVNA-H4-Breeze/issues)
 

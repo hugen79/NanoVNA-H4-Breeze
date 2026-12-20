@@ -11,11 +11,11 @@ $(BUILD)/shared.inc: $(ROOT)/breeze_icons.h extract.py $(ROOT)/ui.c $(ROOT)/plot
 	python3 extract.py $(BUILD)/shared.inc
 $(BUILD)/launcher_shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(BUILD)/navigation_shared.inc $(BUILD)/cache_shared.inc: $(BUILD)/shared.inc
 	test -f $@ || python3 extract.py $(BUILD)/shared.inc
-DEPS := $(ROOT)/breeze_cal_steps.h $(ROOT)/breeze_about.inc $(ROOT)/breeze_logo.h $(ROOT)/breeze_version.h $(ROOT)/breeze_lc.inc $(ROOT)/breeze_lc.h $(ROOT)/lc_meter.inc breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/launcher_shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/breeze_graph.inc $(ROOT)/antenna_tune.inc $(ROOT)/frequency_response.inc $(ROOT)/cable_analysis.inc $(ROOT)/cable_tdr_setup.inc $(ROOT)/breeze_tdr.c $(ROOT)/cable_calibration_menu.inc $(ROOT)/breeze_response.c $(ROOT)/breeze_theme.h $(ROOT)/breeze_plot_memory.h $(ROOT)/breeze_tdr.h $(ROOT)/breeze_response.h $(ROOT)/breeze_cable_adaptive.h $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c
+DEPS := $(ROOT)/breeze_cal_steps.h $(ROOT)/breeze_about.inc $(ROOT)/breeze_logo.h $(ROOT)/breeze_version.h $(ROOT)/breeze_lc.inc $(ROOT)/breeze_lc.h $(ROOT)/lc_meter.inc breeze_sim.c sim_rf.c sim_rf.h $(BUILD)/shared.inc $(BUILD)/launcher_shared.inc $(BUILD)/band_shared.inc $(BUILD)/header_shared.inc $(ROOT)/breeze_graph.inc $(ROOT)/antenna_tune.inc $(ROOT)/frequency_response.inc $(ROOT)/cable_analysis.inc $(ROOT)/cable_tdr_setup.inc $(ROOT)/breeze_tdr.c $(ROOT)/cable_calibration_menu.inc $(ROOT)/breeze_response.c $(ROOT)/breeze_theme.h $(ROOT)/breeze_plot_memory.h $(ROOT)/breeze_tdr.h $(ROOT)/breeze_response.h $(ROOT)/breeze_cable_adaptive.h $(ROOT)/bands.c $(ROOT)/bands.h $(ROOT)/modes.c $(ROOT)/modes.h $(ROOT)/fonts/h4_smooth_generated.h $(ROOT)/fonts/swr_bold.h $(ROOT)/icons_marker.c $(ROOT)/cjk_font.c $(ROOT)/cjk_font.h
 $(BUILD)/breeze_sim: $(DEPS)
-	$(CC) $(CFLAGS) $(COMMON) $$(pkg-config --cflags sdl2) breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c $(ROOT)/breeze_tdr.c -o $@ $$(pkg-config --libs sdl2) -lm
+	$(CC) $(CFLAGS) $(COMMON) $$(pkg-config --cflags sdl2) breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c $(ROOT)/breeze_tdr.c $(ROOT)/cjk_font.c -o $@ $$(pkg-config --libs sdl2) -lm
 $(BUILD)/breeze_headless: $(DEPS)
-	$(CC) $(CFLAGS) $(COMMON) -DHEADLESS breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c $(ROOT)/breeze_tdr.c -o $@ -lm
+	$(CC) $(CFLAGS) $(COMMON) -DHEADLESS breeze_sim.c sim_rf.c $(ROOT)/bands.c $(ROOT)/modes.c $(ROOT)/breeze_response.c $(ROOT)/breeze_tdr.c $(ROOT)/cjk_font.c -o $@ -lm
 $(BUILD)/test_rf: test_rf.c sim_rf.c sim_rf.h
 	mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(COMMON) test_rf.c sim_rf.c -o $@ -lm

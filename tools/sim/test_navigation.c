@@ -167,7 +167,7 @@ int main(void){
   assert(current_menu_get_count()==9 && !native_owned && selection==1);
   menu_invoke(5);assert(opened_mode==H4_MODE_COMPONENTS && menu_current_level==0);
   menu_invoke(2);assert(opened_mode==H4_MODE_ANTENNA_ANALYSIS && menu_current_level==0);
-  assert(!strcmp(menu_top[6].label,"Settings") && !strcmp(menu_top[7].label,"Files") && !strcmp(menu_top[8].label,"Profi"));
+  assert(!strcmp(menu_top[6].label,"设置") && !strcmp(menu_top[7].label,"文件") && !strcmp(menu_top[8].label,"专业"));
   for(int i=0;i<9;i++){
     grid_rect_t r=grid_rect(i);
     assert(r.x>=0 && r.y>=36 && r.x+r.w<=480 && r.y+r.h<=320);

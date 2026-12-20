@@ -8,7 +8,7 @@ static void cable_field(unsigned slot,int x,int y,int w,const char *s,const aa_f
   grid_text(x+w/2,y+h/2,s,font,w-2,fg,bg);
 }
 static void cable_buttons(void) {
-  static const char *const keys[]={S_LARROW " Back","Details","Save"};
+  static const char *const keys[]={S_LARROW " 返回","详情","保存"};
   unsigned n=ca.details?2:3;
   for (unsigned i=0;i<n;++i) {
     unsigned w=ca.details?231:152,x=7+i*(ca.details?236:157);
@@ -23,10 +23,10 @@ static void cable_buttons(void) {
 static const char *cable_status(void) {
   if(cable_sd_header!=1)return ""; // CAL CA is displayed in the status bar.
   switch(ca.result.status) {
-    case BR_CABLE_BAD_INPUT: return "Check VF / known length";
-    case BR_CABLE_CHECK_RANGE: return "Check range";
-    case BR_CABLE_CHECK_REFLECTION: return "Check cable / termination";
-    case BR_CABLE_CHECK_VF: return "Check known length (VF)";
+    case BR_CABLE_BAD_INPUT: return "检查 VF/已知长度";
+    case BR_CABLE_CHECK_RANGE: return "检查范围";
+    case BR_CABLE_CHECK_REFLECTION: return "检查线缆/终端";
+    case BR_CABLE_CHECK_VF: return "检查已知长度 (VF)";
     default: return "";
   }
 }
@@ -34,7 +34,7 @@ static void cable_range_text(char *s,unsigned size) {
   (void)size;strcpy(s,"50 kHz - 250 MHz");
 }
 static void cable_points_text(char *s,unsigned size) {
-  plot_printf(s,size,"%u pts / %u ms",ca.points,ca.elapsed_ms);
+  plot_printf(s,size,"%u 点 / %u ms",ca.points,ca.elapsed_ms);
 }
 // Keep the footer between the actual range and point-count labels. The
 // full diagnostic remains available in Details if it does not fit here.
@@ -58,15 +58,15 @@ static void cable_footer_status(const char *status,pixel_t fg) {
   if (aa_width(&aa_font_13,status)<=width)
     grid_text(left+width/2,274,status,&aa_font_13,width,fg,AT_BG);
 }
-static const char *const cable_detail_names[]={"Physical length","Velocity factor","Electrical length",
-  "Characteristic impedance (est.)","Propagation delay","Round-trip delay","Quarter-wave frequency",
-  "Eighth-wave frequency","Termination"};
+static const char *const cable_detail_names[]={"物理长度","速度因子","电气长度",
+  "特性阻抗 (估计)","传播时延","往返时延","四分之一波长频率",
+  "八分之一波长频率","终端"};
 static const char *cable_termination(void) {
   if (ca.ready) {
-    if (ca.result.termination==BR_CABLE_TERM_OPEN) return "OPEN";
-    if (ca.result.termination==BR_CABLE_TERM_SHORT) return "SHORT";
+    if (ca.result.termination==BR_CABLE_TERM_OPEN) return "开路";
+    if (ca.result.termination==BR_CABLE_TERM_SHORT) return "短路";
   }
-  return "Unknown";
+  return "未知";
 }
 // All values have explicit validity; input values are labelled as such on main.
 static void cable_format(char *s,unsigned i) {
@@ -77,7 +77,7 @@ static void cable_format(char *s,unsigned i) {
     case 0: if(valid&BR_CABLE_LENGTH)plot_printf(s,32,r->length_m<100000.0f?"%.3f m":"%.4Fm",r->length_m);break;
     case 1: if(valid&BR_CABLE_VF)plot_printf(s,32,"%.1f %%",r->vf_percent);break;
     case 2: if(valid&BR_CABLE_QUARTER)plot_printf(s,32,"%.3f m",r->delay_ns*0.299792458f);break;
-    case 3: if(valid&BR_CABLE_Z0)plot_printf(s,32,r->z0_ohm<10000.0f?"%.2f Ohm":"%.4FOhm",r->z0_ohm);break;
+    case 3: if(valid&BR_CABLE_Z0)plot_printf(s,32,r->z0_ohm<10000.0f?"%.2f Ω":"%.4FΩ",r->z0_ohm);break;
     case 4: case 5: if(valid&BR_CABLE_QUARTER)plot_printf(s,32,"%.2f ns",r->delay_ns*(i==5?2.0f:1.0f));break;
     case 6: case 7: if(valid&BR_CABLE_QUARTER)plot_printf(s,32,"%.4FHz",r->quarter_hz*(i==7?0.5f:1.0f));break;
     case 8: strcpy(s,cable_termination());break;
@@ -146,15 +146,15 @@ static void cable_update(void) {
 static void cable_background(void) {
   menu_invalidate_display();
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,ca.details?GRID_BG:AT_BG);
-  breeze_header_begin(ca.details?"Cable Details":"Cable Analysis",35);
+  breeze_header_begin(ca.details?"线缆详情":"线缆分析",35);
   if (ca.details) {
     for (unsigned i=0;i<9;++i) at_text(12,49+i*27,cable_detail_names[i],&aa_font_17,GRID_SECONDARY,GRID_BG);
   } else {
-    grid_text(188,51,ca.measure_vf?"Velocity factor":"Cable length",&aa_font_22,360,GRID_TEXT,AT_BG);
-    grid_text(120,183,ca.measure_vf?"Known length":"Velocity factor",&aa_font_17,224,GRID_SECONDARY,AT_BG);
-    grid_text(360,183,"Impedance Z0 (est.)",&aa_font_17,224,GRID_SECONDARY,AT_BG);
-    grid_text(120,225,"Propagation delay",&aa_font_17,224,GRID_SECONDARY,AT_BG);
-    grid_text(360,225,"Round-trip delay",&aa_font_17,224,GRID_SECONDARY,AT_BG);
+    grid_text(188,51,ca.measure_vf?"速度因子":"线缆长度",&aa_font_22,360,GRID_TEXT,AT_BG);
+    grid_text(120,183,ca.measure_vf?"已知长度":"速度因子",&aa_font_17,224,GRID_SECONDARY,AT_BG);
+    grid_text(360,183,"阻抗 Z0 (估计)",&aa_font_17,224,GRID_SECONDARY,AT_BG);
+    grid_text(120,225,"传播时延",&aa_font_17,224,GRID_SECONDARY,AT_BG);
+    grid_text(360,225,"往返时延",&aa_font_17,224,GRID_SECONDARY,AT_BG);
   }
   cable_buttons();cable_update();
 }

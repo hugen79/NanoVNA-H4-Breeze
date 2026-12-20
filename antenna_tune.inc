@@ -269,9 +269,9 @@ static void at_digits(const char *s,pixel_t color) {
 }
 
 static void tune_background(void) {
-  static const char *const keys[]={S_LARROW " Back","Bands","Zoom","Save"};
+  static const char *const keys[]={S_LARROW " 返回","频段","缩放","保存"};
   grid_fill(0,0,480,320,AT_BG);
-  breeze_header_begin("Antenna Tune",31);
+  breeze_header_begin("天线调谐",31);
   for (int i=0;i<4;i++) {
     grid_fill(188,59+25*i,285,1,GRID_BORDER);
     int x=7+118*i;
@@ -280,7 +280,7 @@ static void tune_background(void) {
     grid_fill(x+1,290,111,24,bg);
     char zoom_label[12];
     const char *key=keys[i];
-    if (i==2) {plot_printf(zoom_label,sizeof(zoom_label),"Zoom x%u",at.zoom);key=zoom_label;}
+    if (i==2) {plot_printf(zoom_label,sizeof(zoom_label),"缩放 x%u",at.zoom);key=zoom_label;}
     grid_text(x+57,302,key,band_tile_font(key,110,22),110,GRID_TEXT,bg);
   }
   grid_fill(7,177,466,94,AT_RULE);
@@ -363,13 +363,13 @@ static void tune_advice(uint32_t target) {
     uint32_t delta=best<target?target-best:best-target;
     float percent=100.0f*delta/target;
     if (delta && percent<100 && percent>=0.05f)
-      plot_printf(action,sizeof(action),"%s ~ %.1f%%",best<target?"SHORTEN":"LENGTHEN",percent);
+      plot_printf(action,sizeof(action),"%s 约 %.1f%%",best<target?"缩短":"加长",percent);
   }
   if (i>=0 && target) {
     uint32_t best=getFrequency(i);
     uint32_t delta=best<target?target-best:best-target;
-    if (delta) plot_printf(why,sizeof(why),"Minimum %qHz %s target",delta,best<target?"below":"above");
-    else strcpy(why,"Minimum at target");
+    if (delta) plot_printf(why,sizeof(why),"最低点 %qHz %s目标",delta,best<target?"低于":"高于");
+    else strcpy(why,"最低点正好在目标");
   }
   bool change=menu_tile_changed(7,0,action);
   if (menu_tile_changed(8,0,why) || change) {
@@ -571,9 +571,9 @@ static void tune_update(void) {
   at_digits(buf,color);
   if (at.best<0) strcpy(buf,"---");
   else plot_printf(buf,sizeof(buf),"%.2f @ %qHz",at.value[at.best],getFrequency(at.best));
-  tune_row(0,"Best SWR",buf);
-  if (tune_limits[tune_limit]%10) plot_printf(label,sizeof(label),"%.1f:1 bandwidth",limit);
-  else plot_printf(label,sizeof(label),"%u:1 bandwidth",tune_limits[tune_limit]/10u);
+  tune_row(0,"最低驻波比",buf);
+  if (tune_limits[tune_limit]%10) plot_printf(label,sizeof(label),"%.1f:1 带宽",limit);
+  else plot_printf(label,sizeof(label),"%u:1 带宽",tune_limits[tune_limit]/10u);
   tune_bandwidth(buf,sizeof(buf),limit);
   tune_row(1,label,buf);
   float a=0,b=0;
@@ -585,10 +585,10 @@ static void tune_update(void) {
   if (a) plot_printf(edge_a,sizeof(edge_a),"%.2f",a);
   if (b) plot_printf(edge_b,sizeof(edge_b),"%.2f",b);
   plot_printf(buf,sizeof(buf),"%s / %s",edge_a,edge_b);
-  tune_row(2,"Band edges",buf);
+  tune_row(2,"频段边界",buf);
   uint32_t f=getFrequency(m);
   plot_printf(buf,sizeof(buf),"%qHz",f);
-  tune_row(3,"Target frequency",buf);
+  tune_row(3,"目标频率",buf);
   tune_advice(f);
   tune_graph(m,limit);
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
@@ -625,7 +625,7 @@ static void multi_row(unsigned row) {
   grid_text(12+aa_width(font,name)/2,cy,name,font,175,i==mb.selected?MB_SELECT:GRID_TEXT,bg);
   unsigned swr=mb.result[id].swr;
   if (swr>=MB_HIGH) {
-    at_right(452,cy,140,"HIGH",BREEZE_STATUS_ORANGE,bg);
+    at_right(452,cy,140,"过高",BREEZE_STATUS_ORANGE,bg);
   } else if (swr) {
     unsigned n=multi_segments(swr);
     if (n) for (unsigned j=0;j<5;++j)
@@ -656,7 +656,7 @@ static void multi_draw(void) {
       grid_fill(472,y,5,h,GRID_SECONDARY);
     }
     if (!mb.count)
-      grid_text(240,150,"Select bands in Bands / range",&aa_font_17,460,GRID_TEXT,AT_BG);
+      grid_text(240,150,"请在频段/范围中选择频段",&aa_font_17,460,GRID_TEXT,AT_BG);
     mb.full=false;
   } else {
     for (unsigned row=0;row<MB_ROWS && mb.top+row<mb.count;++row)
@@ -667,10 +667,10 @@ static void multi_draw(void) {
   lcd_set_colors(LCD_FG_COLOR,LCD_BG_COLOR);
 }
 static void multi_background(void) {
-  static const char *const keys[]={S_LARROW " Back","Up","Down","Open"};
+  static const char *const keys[]={S_LARROW " 返回","上移","下移","打开"};
   menu_invalidate_display();
   grid_fill(0,0,LCD_WIDTH,LCD_HEIGHT,AT_BG);
-  breeze_header_begin("Multi Band SWR",31);
+  breeze_header_begin("多频段驻波比",31);
   for (int i=0;i<4;++i) {
     int x=7+118*i;
     pixel_t bg=i?GRID_TILE:GRID_EXIT;
